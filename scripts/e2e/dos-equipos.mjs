@@ -10,7 +10,7 @@
  * Borra al final las cuentas y carpetas que crea.
  */
 import { spawn, execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, cpSync, readlinkSync } from 'node:fs'
+import { mkdirSync, openSync, writeFileSync, readFileSync, existsSync, rmSync, cpSync, readlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -47,11 +47,17 @@ const casa = (n) => {
   return h
 }
 const entorno = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'ELECTRON_RUN_AS_NODE'))
+// Sin descargas de fondo (Chromium de Playwright, Caveman): no hacen falta aquí, y esos procesos heredan el puerto de DevTools de la
+// app y lo retienen tras un reinicio (`relanzar.ts`).
+entorno.ODESK_SIN_PLAYWRIGHT = '1'
+entorno.ODESK_SIN_CAVEMAN = '1'
 
 /** Se conecta por CDP a la ventana principal que escucha en `puerto` (la lanza si `home` se indica). */
 async function conectar(puerto, home) {
   let proc
-  if (home) proc = spawn(join(APP, 'node_modules/.bin/electron'), ['.', `--remote-debugging-port=${puerto}`], { cwd: APP, stdio: 'ignore', env: { ...entorno, HOME: home, ODESK_API_URL: API } })
+  // E2E_ELECTRON_LOG=<archivo>: la salida de Electron (y la del proceso que lance `app.relaunch`, que hereda la misma) va a ese archivo.
+  const salida = process.env.E2E_ELECTRON_LOG ? openSync(process.env.E2E_ELECTRON_LOG, 'a') : 'ignore'
+  if (home) proc = spawn(join(APP, 'node_modules/.bin/electron'), ['.', `--remote-debugging-port=${puerto}`], { cwd: APP, stdio: ['ignore', salida, salida], env: { ...entorno, HOME: home, ODESK_API_URL: API } })
   let pagina
   for (let i = 0; i < 80 && !pagina; i++) {
     await dormir(500)

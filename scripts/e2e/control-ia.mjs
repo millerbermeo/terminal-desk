@@ -231,7 +231,7 @@ try {
   fijarRespuesta('rechazar')
   const noCierra = await mcp.tool('terminal_cerrar', { terminal: t })
   const q = preguntas().at(-1)
-  paso('cerrar una terminal se pregunta en Odesk, con el nombre del cliente', q?.cliente === 'Cliente E2E' && q.pregunta.includes(t), JSON.stringify(q))
+  paso('cerrar una terminal se pregunta en Odesk, con el nombre del cliente', q?.mensaje?.includes('«Cliente E2E»') && q.pregunta.includes(t), JSON.stringify(q))
   paso('rechazado: no se cierra', noCierra.error && (await mcp.json('terminal_listar')).some((x) => x.id === t) && (await xterms()) === 2, noCierra.texto)
   fijarRespuesta('permitir')
   const cierra = await mcp.tool('terminal_cerrar', { terminal: t })
@@ -263,7 +263,10 @@ try {
   fijarRespuesta('permitir')
   await mcp.tool('ajustes_fijar', { proyecto_id: idTienda, autonomia: 'autonomo', modelo: 'auto' })
   const aj = (await mcp.json('ajustes_leer', { proyecto_id: idTienda })).ajustes
-  paso('permitido sí cambia (y «auto» vuelve al modelo por defecto)', aj.autonomia === 'autonomo' && !aj.modelo, JSON.stringify(aj))
+  paso('permitido sí cambia (y «auto» deja elegir al router)', aj.autonomia === 'autonomo' && aj.modelo === 'auto', JSON.stringify(aj))
+  await mcp.tool('ajustes_fijar', { proyecto_id: idTienda, modelo: null })
+  const ajNulo = (await mcp.json('ajustes_leer', { proyecto_id: idTienda })).ajustes
+  paso('modelo null vuelve al modelo por defecto', !ajNulo.modelo && ajNulo.autonomia === 'autonomo', JSON.stringify(ajNulo))
   paso('consumo responde', !(await mcp.tool('consumo')).error)
 
   // ───────── historial local (vigila la carpeta: cada cambio externo es una versión)
@@ -333,7 +336,7 @@ try {
   // ───────── instalar el MCP en un cliente externo desde la interfaz
   await ev(`[...document.querySelectorAll('aside button')].find((b) => b.textContent.trim().startsWith('Proveedores')).click()`)
   paso('Proveedores de IA enseña «Controlar Odesk desde otros asistentes»', await hasta(async () => /Controlar Odesk desde otros asistentes/.test(await texto()), 8000))
-  const filaCursor = `[...document.querySelectorAll('.cfg-proyecto')].find((e) => e.textContent.includes('Cursor'))`
+  const filaCursor = `[...document.querySelectorAll('.prov-fila')].find((e) => e.textContent.includes('Cursor'))`
   await ev(`${filaCursor}.querySelector('button').click()`)
   const mcpCursor = join(HOME, '.cursor', 'mcp.json')
   paso('«Instalar» en Cursor escribe la entrada «odesk»', await hasta(() => existsSync(mcpCursor) && Boolean(JSON.parse(readFileSync(mcpCursor, 'utf8')).mcpServers?.odesk), 8000))
@@ -355,7 +358,11 @@ try {
   // ───────── quitar un proyecto (último: cambia la lista)
   fijarRespuesta('permitir')
   const quitado = await mcp.tool('proyecto_quitar', { proyecto_id: idBlog })
-  paso('proyecto_quitar (permitido) lo suelta de este equipo y la interfaz se actualiza', !quitado.error && (await hasta(async () => !/\bBlog\b/.test(await ev(`document.querySelector('aside').innerText`)), 8000)) && existsSync(blog), quitado.texto)
+  // Sale de los proyectos de este equipo; sigue en la cuenta, así que pasa a «En tu cuenta» para enlazar su carpeta (no tiene repo).
+  const lateral = () => ev(`(() => { const a = document.querySelector('aside'); const n = (s) => [...a.querySelectorAll(s)].map((e) => e.textContent.trim()); return { locales: n('.fila-proyecto .item-nombre'), pendientes: n('.item-pendiente') } })()`)
+  const enCuenta = await hasta(async () => { const l = await lateral(); return !l.locales.includes('Blog') && l.pendientes.some((t) => /Blog/.test(t) && /enlazar/.test(t)) }, 8000)
+  const quedan = (await mcp.json('odesk_proyectos')).proyectos.map((p) => p.nombre)
+  paso('proyecto_quitar (permitido) lo suelta de este equipo y la interfaz se actualiza', !quitado.error && enCuenta && !quedan.includes('Blog') && existsSync(blog), `${quitado.texto} · ${JSON.stringify(await lateral())}`)
 } catch (e) {
   console.log('FALLO inesperado —', e.message)
   fallos++
