@@ -167,9 +167,9 @@ export const HERRAMIENTAS_APP: readonly DefHerramientaTareas[] = [
       type: 'object',
       properties: {
         proyecto_id: t('Proyecto (si se omite, los globales)'),
-        modelo: t('auto, haiku, sonnet, opus o un id de modelo'),
-        autonomia: { type: 'string', description: 'preguntar, ediciones o autonomo', enum: ['preguntar', 'ediciones', 'autonomo'] },
-        esfuerzo: t('auto, low, medium, high, xhigh o max')
+        modelo: { type: ['string', 'null'], description: 'auto, haiku, sonnet, opus o un id de modelo; null = por defecto' },
+        autonomia: { type: ['string', 'null'], description: 'preguntar, ediciones o autonomo; null = por defecto', enum: ['preguntar', 'ediciones', 'autonomo'] },
+        esfuerzo: { type: ['string', 'null'], description: 'auto, low, medium, high, xhigh o max; null = por defecto' }
       }
     },
     riesgo: 'escritura'

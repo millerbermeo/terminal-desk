@@ -1,7 +1,8 @@
 /** Esquema JSON (subconjunto) con el que se describe la entrada de una herramienta. */
 export interface EsquemaEntrada {
   type: 'object'
-  properties?: Record<string, { type?: string; description?: string; enum?: unknown[]; items?: unknown }>
+  /** `type` admite varios tipos (`['string', 'null']`) como JSON Schema: así un parámetro puede aceptar `null` («volver al valor por defecto»). */
+  properties?: Record<string, { type?: string | string[]; description?: string; enum?: unknown[]; items?: unknown }>
   required?: string[]
 }
 

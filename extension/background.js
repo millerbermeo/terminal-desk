@@ -85,6 +85,15 @@ const MOTIVOS = {
   cerrado: 'Odesk cerró la conexión.'
 }
 
+/** Anota un rechazo definitivo (y olvida el token si Odesk ya no lo reconoce). Devuelve el error. */
+async function fallar(r) {
+  const { token } = await local(['token'])
+  if (r.motivo === 'token' || r.motivo === 'olvidada') await chrome.storage.local.remove('token')
+  estado = r.motivo === 'token' || r.motivo === 'olvidada' || !token ? 'sin-emparejar' : 'desconectado'
+  ultimoError = MOTIVOS[r.motivo] ?? `Odesk rechazó la conexión (${r.motivo}).`
+  return ultimoError
+}
+
 /** Conecta (o empareja con `codigo`). Devuelve '' si quedó conectada, o el error. */
 async function conectar(codigo) {
   if (conectando) return conectando
@@ -102,6 +111,10 @@ async function conectar(codigo) {
       ws = null
     }
     const orden = puerto ? [puerto, ...PUERTOS.filter((p) => p !== puerto)] : PUERTOS
+    // Puede haber varios Odesk abiertos (instalado + desarrollo), cada uno en un puerto: un rechazo que solo dice «este no es»
+    // (al emparejar: no tiene ese código; al reconectar: no conoce el token y no es el Odesk recordado) pasa al siguiente puerto.
+    // Solo se informa (y se olvida el token) si ninguno acepta.
+    let rechazo = null
     for (const p of orden) {
       let s
       try {
@@ -114,15 +127,19 @@ async function conectar(codigo) {
       const r = await respuesta
       if (r.t !== 'bienvenida') {
         s.close()
-        if (r.motivo === 'token' || r.motivo === 'olvidada') await chrome.storage.local.remove('token')
-        estado = r.motivo === 'token' || r.motivo === 'olvidada' || !token ? 'sin-emparejar' : 'desconectado'
-        ultimoError = MOTIVOS[r.motivo] ?? `Odesk rechazó la conexión (${r.motivo}).`
-        return ultimoError
+        const ajeno = codigo ? ['sin-codigo', 'codigo', 'intentos'].includes(r.motivo) : r.motivo === 'token' && puerto !== undefined && p !== puerto
+        if (ajeno) {
+          // Al emparejar, «código incorrecto» o «demasiados intentos» dicen más que «sin código»: es el que se mostrará.
+          if (!rechazo || (codigo && rechazo.motivo === 'sin-codigo')) rechazo = { ...r, ajeno: !codigo }
+          continue
+        }
+        return fallar(r)
       }
       await chrome.storage.local.set({ puerto: p, ...(r.token ? { token: r.token } : {}) })
       preparar(s)
       return ''
     }
+    if (rechazo && !rechazo.ajeno) return fallar(rechazo)
     estado = 'desconectado'
     ultimoError = 'No se encuentra Odesk Code: ábrelo en este equipo.'
     return ultimoError

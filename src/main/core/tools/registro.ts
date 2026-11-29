@@ -20,7 +20,8 @@ const TIPOS: Record<string, (v: unknown) => boolean> = {
   integer: (v) => Number.isInteger(v),
   boolean: (v) => typeof v === 'boolean',
   array: (v) => Array.isArray(v),
-  object: (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
+  object: (v) => typeof v === 'object' && v !== null && !Array.isArray(v),
+  null: (v) => v === null
 }
 
 /** Valida la entrada contra el esquema (required + tipo/enum de cada propiedad). Devuelve el motivo o null. */
@@ -31,7 +32,10 @@ export function validarEntrada(esquema: EsquemaEntrada, entrada: unknown): strin
   for (const [k, def] of Object.entries(esquema.properties ?? {})) {
     const v = obj[k]
     if (v === undefined) continue
-    if (def.type && TIPOS[def.type] && !TIPOS[def.type]!(v)) return `«${k}» debe ser ${def.type}`
+    const tipos = def.type === undefined ? [] : Array.isArray(def.type) ? def.type : [def.type]
+    const conocidos = tipos.filter((t) => TIPOS[t])
+    if (conocidos.length && !conocidos.some((t) => TIPOS[t]!(v))) return `«${k}» debe ser ${conocidos.join(' o ')}`
+    if (v === null && tipos.includes('null')) continue // null permitido: no se compara con el enum
     if (def.enum && !def.enum.includes(v)) return `«${k}» debe ser uno de: ${def.enum.join(', ')}`
   }
   return null

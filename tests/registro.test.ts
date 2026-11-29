@@ -18,6 +18,15 @@ describe('validarEntrada', () => {
     expect(validarEntrada(eco.esquema, { t: 'x', n: 2, m: 'a' })).toBeNull()
     expect(validarEntrada(eco.esquema, [])).toMatch(/objeto/)
   })
+
+  it('admite varios tipos: null solo donde el esquema lo permite (y sin pasar por el enum)', () => {
+    const e = { type: 'object' as const, properties: { a: { type: ['string', 'null'], enum: ['x', 'y'] }, b: { type: 'string' } } }
+    expect(validarEntrada(e, { a: null })).toBeNull()
+    expect(validarEntrada(e, { a: 'x' })).toBeNull()
+    expect(validarEntrada(e, { a: 'z' })).toMatch(/uno de/)
+    expect(validarEntrada(e, { a: 1 })).toMatch(/string o null/)
+    expect(validarEntrada(e, { b: null })).toMatch(/string/)
+  })
 })
 
 describe('RegistroHerramientas', () => {

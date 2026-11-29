@@ -19,6 +19,7 @@ import { activarRecurso, comandoConAgentes, eliminarRecurso, guardarRecurso, lee
 import { resolverPerfil } from './migracion'
 import { mantenerCavemanActualizado } from './caveman'
 import { mantenerNavegadorPlaywright } from './playwright'
+import { relanzarApp } from './relanzar'
 import { CADA_LIMPIEZA_MS } from './core/mcp/navegador-sesion'
 import { instalarZoom } from './zoom'
 import { repararWorktrees } from './core/git/reparar'
@@ -698,11 +699,7 @@ async function conSesion(entrar: () => Promise<EstadoSesion>): Promise<Resultado
     await session.fromPartition('persist:navegador').clearStorageData().catch(() => undefined)
     await session.defaultSession.clearStorageData({ storages: ['localstorage', 'indexdb'] }).catch(() => undefined)
     terminales.cerrarTodas()
-    setTimeout(() => {
-      // En AppImage `process.execPath` apunta a un montaje que desaparece al salir: se relanza el .AppImage.
-      app.relaunch(process.env.APPIMAGE ? { execPath: process.env.APPIMAGE, args: process.argv.slice(1) } : undefined)
-      app.exit(0)
-    }, 200)
+    setTimeout(relanzarApp, 200)
     return { ok: true, estado }
   }
   cambiandoCuenta = false

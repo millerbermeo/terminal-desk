@@ -63,6 +63,7 @@ describe.skipIf(!CHROMIUM)('Chrome real con la extensión (e2e)', () => {
   let chromium: ChildProcess | undefined
   let web: Server | undefined
   let puente: PuenteChrome
+  let ajeno: PuenteChrome | undefined
   let ia: ChromeIA
   let urlPagina = ''
   const confirmaciones: string[] = []
@@ -73,9 +74,14 @@ describe.skipIf(!CHROMIUM)('Chrome real con la extensión (e2e)', () => {
     await new Promise<void>((r) => web!.listen(0, '127.0.0.1', () => r()))
     urlPagina = `http://localhost:${(web.address() as { port: number }).port}/`
 
+    // Otro Odesk abierto (p. ej. el instalado mientras se desarrolla) ocupa el primer puerto libre y no tiene código: la extensión
+    // debe pasar al siguiente puerto en vez de quedarse con «No hay ningún código en vigor».
+    ajeno = new PuenteChrome({ archivo: join(dir, 'ajeno.json') })
+    await ajeno.iniciar()
     puente = new PuenteChrome({ archivo: join(dir, 'chrome.json') })
     await puente.iniciar()
     expect(puente.puerto).not.toBeNull()
+    expect(puente.puerto).not.toBe(ajeno.puerto)
     ia = new ChromeIA({ puente, preguntarSitio: async () => 'sesion', confirmar: async (p) => (confirmaciones.push(p), true) })
 
     chromium = spawn(
@@ -125,6 +131,7 @@ describe.skipIf(!CHROMIUM)('Chrome real con la extensión (e2e)', () => {
   afterAll(async () => {
     chromium?.kill('SIGKILL')
     await puente?.detener()
+    await ajeno?.detener()
     await new Promise<void>((r) => (web ? web.close(() => r()) : r()))
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined)
   })
