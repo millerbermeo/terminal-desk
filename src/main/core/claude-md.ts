@@ -1,5 +1,6 @@
 import { readFile, stat } from 'node:fs/promises'
-import { dirname, join, parse } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, parse, relative } from 'node:path'
 
 /**
  * CLAUDE.md grandes en el Asistente (suscripción), para CUALQUIER proyecto.
@@ -119,6 +120,12 @@ const ENCABEZADO = [
   'Aquí va su comienzo y el índice del resto. Antes de tocar código de un área, lee con Read (offset = línea inicial, limit = nº de líneas) la sección que le corresponde. Hazlo una sola vez por conversación. Para preguntas que no tocan código no hace falta.'
 ].join('\n')
 
+/** `ruta` es `dir` o está dentro. */
+function dentroDe(ruta: string, dir: string): boolean {
+  const rel = relative(dir, ruta)
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
 /** CLAUDE.md que el CLI cargaría para `cwd`: los de la carpeta y los de cada carpeta padre. */
 function candidatos(cwd: string): string[] {
   const salida: string[] = []
@@ -137,10 +144,17 @@ function candidatos(cwd: string): string[] {
 const cache = new Map<string, { mtime: number; size: number; indice: string }>()
 
 /** Decide qué CLAUDE.md excluir para `cwd` y arma su guía. Nunca lanza: ante cualquier fallo, sin cambios. */
-export async function planClaudeMd(cwd: string, env: NodeJS.ProcessEnv = process.env): Promise<PlanClaudeMd> {
-  const umbral = umbralClaudeMd(env)
-  if (!umbral) return { excluir: [], guia: '' }
+export async function planClaudeMd(cwd: string, env: NodeJS.ProcessEnv = process.env, opciones: { sinMemoriaUsuario?: boolean; home?: string } = {}): Promise<PlanClaudeMd> {
   const excluir: string[] = []
+  // El Asistente va aislado del `~/.claude` del usuario (`--setting-sources project,local`), pero el CLI carga como «Project» los
+  // CLAUDE.md de las carpetas padre, y `~/.claude/CLAUDE.md` (la memoria personal de Claude Code) lo es de todo lo que hay bajo HOME.
+  if (opciones.sinMemoriaUsuario) {
+    const home = opciones.home ?? homedir()
+    const memoria = join(home, '.claude', 'CLAUDE.md')
+    if (dentroDe(cwd, home) && (await stat(memoria).then((s) => s.isFile(), () => false))) excluir.push(memoria)
+  }
+  const umbral = umbralClaudeMd(env)
+  if (!umbral) return { excluir, guia: '' }
   const partes: string[] = []
   for (const ruta of candidatos(cwd)) {
     try {
@@ -153,7 +167,7 @@ export async function planClaudeMd(cwd: string, env: NodeJS.ProcessEnv = process
         c = { mtime: s.mtimeMs, size: s.size, indice: indiceClaudeMd(texto, ruta) }
         cache.set(ruta, c)
       }
-      excluir.push(ruta)
+      if (!excluir.includes(ruta)) excluir.push(ruta)
       partes.push(c.indice)
     } catch {
       // no existe o no se puede leer: el CLI tampoco lo cargará

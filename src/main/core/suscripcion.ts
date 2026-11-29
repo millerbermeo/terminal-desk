@@ -262,7 +262,7 @@ export interface McpExterno {
 }
 
 /** Subagentes que trae el CLI de serie: el Asistente solo delega en los del proyecto (los de su plugin), no en estos. */
-export const SUBAGENTES_INTEGRADOS = ['Explore', 'general-purpose', 'Plan', 'claude-code-guide', 'statusline-setup', 'claude'].map((n) => `Agent(${n})`)
+export const SUBAGENTES_INTEGRADOS = ['Explore', 'general-purpose', 'Plan', 'claude-code-guide', 'statusline-setup', 'claude', 'web-fetch'].map((n) => `Agent(${n})`)
 
 /** Añade el bloqueo de los subagentes integrados a la lista `--disallowedTools` (que en modo autónomo ya existe y va al final). */
 export const sinSubagentesIntegrados = (permisos: string[]): string[] => [...permisos, ...(permisos.includes('--disallowedTools') ? [] : ['--disallowedTools']), ...SUBAGENTES_INTEGRADOS]
@@ -524,6 +524,28 @@ export type OpcionesProceso = Pick<
   'autonomia' | 'verificaciones' | 'cwd' | 'modelo' | 'reanudar' | 'sistemaExtra' | 'carpetasExtra' | 'excluirClaudeMd' | 'mcpTareas' | 'mcpExternos' | 'pluginDirs' | 'carpetaCuenta' | 'presupuestoUsd' | 'esfuerzo' | 'recursos'
 >
 
+/**
+ * Plugins que el propio CLI trae de serie (`<nombre>@builtin`) y no aportan nada al Asistente: describen skills y ganchos en cada
+ * llamada (~200 tokens, medido) y el modelo podía cargar `plugin-authoring` en mitad de una tarea de código. `agents-md` (lee los
+ * AGENTS.md del proyecto), `privacy` y `telemetry` se dejan. `ODESK_PLUGINS_CLI_APAGADOS` cambia la lista (`ninguno` = no apagar).
+ */
+export function pluginsIntegradosApagados(env: NodeJS.ProcessEnv = process.env): string[] {
+  const v = env.ODESK_PLUGINS_CLI_APAGADOS?.trim()
+  if (v === 'ninguno') return []
+  const lista = v ? v.split(',').map((x) => x.trim()).filter(Boolean) : ['cc-plugin-plugin-authoring', 'cc-plugin-easel']
+  return lista.map((x) => (x.includes('@') ? x : `${x}@builtin`))
+}
+
+/** Ajustes de una ejecución que van por `--settings` (fuente «flag»: el CLI los aplica aunque `--setting-sources` excluya `user`). */
+export function ajustesDeEjecucion(o: Pick<OpcionesProceso, 'excluirClaudeMd'>, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const apagados = pluginsIntegradosApagados(env)
+  const ajustes = {
+    ...(o.excluirClaudeMd?.length ? { claudeMdExcludes: o.excluirClaudeMd } : {}),
+    ...(apagados.length ? { enabledPlugins: Object.fromEntries(apagados.map((p) => [p, false])) } : {})
+  }
+  return Object.keys(ajustes).length ? JSON.stringify(ajustes) : undefined
+}
+
 /** Argumentos de `claude -p`. Con `entradaPorStream` el CLI habla por stdio (permisos, preguntas y peticiones de control). */
 export function argumentosCli(o: OpcionesProceso, entradaPorStream: boolean): string[] {
   const herramientas = herramientasCli(o.recursos)
@@ -548,7 +570,7 @@ export function argumentosCli(o: OpcionesProceso, entradaPorStream: boolean): st
     ...(o.reanudar ? ['--resume', o.reanudar] : []),
     ...(o.sistemaExtra ? ['--append-system-prompt', o.sistemaExtra] : []),
     // Ajustes de esta ejecución (fuente «flag»: el CLI los aplica aunque `--setting-sources` excluya `user`).
-    ...(o.excluirClaudeMd?.length ? ['--settings', JSON.stringify({ claudeMdExcludes: o.excluirClaudeMd })] : []),
+    ...(ajustesDeEjecucion(o) ? ['--settings', ajustesDeEjecucion(o)!] : []),
     ...(o.carpetasExtra?.length ? ['--add-dir', ...o.carpetasExtra] : [])
   ]
 }

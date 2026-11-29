@@ -194,6 +194,12 @@ function Linea({ e, todos, raiz }: { e: EventoAgente; todos: EventoAgente[]; rai
       const denegacion = explicarDenegacion({ herramienta: e.herramienta, texto: e.motivo, guardrail: true })
       return denegacion ? <AvisoPermiso d={{ ...denegacion, accion: denegacion.accion === 'Hacer esto' ? `Usar ${e.herramienta}` : denegacion.accion }} tecnico={e.motivo} /> : <div className="ag-guardrail">🛡 {e.motivo}</div>
     }
+    case 'trabajo_paralelo':
+      return (
+        <div className="ag-nota ag-paralelo" style={sangria}>
+          ⇄ La conversación «{e.conversacion}» {e.viva ? 'también está editando' : 'editó hace poco'} <code>{e.archivo}</code>. Revisa que los cambios no se pisen.
+        </div>
+      )
     case 'solicitud_humana':
       return <div className="ag-nota">Esperando tu confirmación: {e.clase === 'plan' ? 'plan' : e.clase === 'confirmacion' ? 'resultado' : e.clase === 'pregunta' ? 'una respuesta tuya' : e.herramienta}</div>
     case 'worktree':

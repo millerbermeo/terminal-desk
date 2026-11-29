@@ -30,7 +30,7 @@ teléfono llegó a 350 k tokens por llamada, 378 llamadas y 87 M de tokens en 48
 ## Ajustes por entorno
 `ODESK_CLAUDE_MD_MAX` (12000 caracteres, 0 = cargar siempre entero), `ODESK_ROTAR_CONTEXTO` (130000), `ODESK_ROTAR_IMAGENES` (10), `ODESK_ROTAR_INACTIVIDAD_MIN` (55), `ODESK_ROTAR_INACTIVO_CONTEXTO` (90000)
 — un 0 desactiva ese criterio —, `ODESK_PRESUPUESTO_TURNO_USD` (5, 0 = sin tope), `ODESK_MAX_IMAGENES` (25), `ODESK_IMAGEN_LADO` (1280),
-`ODESK_SIN_GUARDIA=1` (apaga el plugin). Las variables del CLI de `AJUSTES_CONSUMO` solo se fijan si el usuario no las definió.
+`ODESK_SIN_GUARDIA=1` (apaga el plugin), `ODESK_MODELO_AGENTES` (`sonnet`: modelo de los agentes de la biblioteca sin modelo propio; `inherit` para que hereden el de la sesión), `ODESK_PLUGINS_CLI_APAGADOS` (`cc-plugin-plugin-authoring,cc-plugin-easel`; `ninguno` = no apagar plugins de serie del CLI). El chat general trabaja en `~/.odesk-agent/general/` y no en HOME (8.264 → 5.136 tokens por llamada, medido). Las variables del CLI de `AJUSTES_CONSUMO` solo se fijan si el usuario no las definió.
 
 ## Cómo auditar
 `~/.odesk-agent/uso/uso.json` (por día y modelo, ya con diferencias), `sesiones-cli-meta.json` (contexto, imágenes y rotaciones por

@@ -15,6 +15,15 @@ import type { RecursoGuia } from './core/avisos'
 
 const SESIONES = join(DIR, 'sesiones')
 const MODELOS = new Set(['', 'inherit', 'sonnet', 'opus', 'haiku'])
+/**
+ * Modelo de los agentes que no eligen uno (`modelo: ''`). Sin esto heredaban el de la sesión (a menudo Opus) y un encargo
+ * sencillo salía caro y lento; Sonnet programa bien y cuesta menos. Un agente con modelo propio (incluido `inherit`) lo conserva.
+ * `ODESK_MODELO_AGENTES` lo cambia (`inherit` para volver a heredar).
+ */
+const MODELO_AGENTES_POR_DEFECTO = (): string => {
+  const m = process.env.ODESK_MODELO_AGENTES?.trim() ?? ''
+  return m && MODELOS.has(m) ? m : 'sonnet'
+}
 const HERRAMIENTA = /^[A-Za-z][\w:*()./ -]{0,60}$/
 const DIAS_RETENCION = 14
 
@@ -366,7 +375,7 @@ export function archivosPlugin(nombreProyecto: string, activos: Recurso[], mcp?:
   for (const a of agentes) {
     const cabecera = [campo('name', nombres.get(a.id)!), campo('description', a.descripcion)]
     if (a.herramientas?.length) cabecera.push(campo('tools', a.herramientas.join(', ')))
-    if (a.modelo) cabecera.push(campo('model', a.modelo))
+    cabecera.push(campo('model', a.modelo || MODELO_AGENTES_POR_DEFECTO()))
     archivos[`agents/${nombres.get(a.id)}.md`] = `---\n${cabecera.join('\n')}\n---\n\n${a.contenido}\n`
   }
   for (const s of skills) {
@@ -385,7 +394,11 @@ async function construirPlugin(proyectoId: string, conMcp = true): Promise<{ dir
   const datos = await leerProyectos()
   const proyecto = datos.proyectos.find((p) => p.id === proyectoId)
   if (!proyecto) return null
-  const activos = activosDe(await leerBiblioteca(), proyecto).map((a) => a.recurso)
+  // El servidor no garantiza el orden (SELECT sin ORDER BY; cambia, p. ej., al editar un recurso). Sin ordenar, el plugin y la guía
+  // del prompt de sistema cambiaban de huella sin que cambiara nada: el CLI se relanzaba y la conversación perdía la caché.
+  const activos = activosDe(await leerBiblioteca(), proyecto)
+    .map((a) => a.recurso)
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   // Además de los agentes y skills, el plugin lleva el servidor MCP de tareas: Claude Code ve las tareas del proyecto.
   const mcp = conMcp ? configMcpTareas(proyectoId) : undefined
   if (activos.length === 0 && !mcp) return null

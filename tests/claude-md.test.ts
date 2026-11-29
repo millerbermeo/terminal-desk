@@ -99,7 +99,9 @@ describe('CLAUDE.md por partes', () => {
   it('el CLI recibe la exclusión por --settings', () => {
     const args = argumentosCli({ autonomia: 'preguntar', verificaciones: [], cwd: '/p', excluirClaudeMd: ['/p/CLAUDE.md'] }, true)
     const i = args.indexOf('--settings')
-    expect(JSON.parse(args[i + 1]!)).toEqual({ claudeMdExcludes: ['/p/CLAUDE.md'] })
-    expect(argumentosCli({ autonomia: 'preguntar', verificaciones: [], cwd: '/p' }, true)).not.toContain('--settings')
+    expect(JSON.parse(args[i + 1]!)).toMatchObject({ claudeMdExcludes: ['/p/CLAUDE.md'] })
+    // Sin exclusiones, el --settings solo lleva los plugins de serie apagados (y nada si no se apaga ninguno).
+    const sin = argumentosCli({ autonomia: 'preguntar', verificaciones: [], cwd: '/p' }, true)
+    expect(JSON.parse(sin[sin.indexOf('--settings') + 1]!)).not.toHaveProperty('claudeMdExcludes')
   })
 })

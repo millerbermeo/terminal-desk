@@ -232,6 +232,9 @@ export function construirTrabajo(o: EntradaTrabajo): Trabajo {
           anotar({ t, nodo: n.id, agente: n.agente, tipo: 'guardrail', texto: sinPermiso ? `${sinPermiso.titulo} · ${corto(sinPermiso.porque, 100)}` : `Guardrail · ${corto(e.motivo, 120)}`, error: true }, i)
         }
         break
+      case 'trabajo_paralelo':
+        anotar({ t, nodo: n.id, agente: n.agente, tipo: 'guardrail', texto: `En paralelo · «${corto(e.conversacion, 40)}» ${e.viva ? 'también edita' : 'editó hace poco'} ${e.archivo}`, error: true }, i)
+        break
       case 'contexto':
         anotar({ t, nodo: n.id, agente: n.agente, tipo: 'contexto', texto: `Contexto ${e.estrategia === 'resumen' ? 'resumido' : 'podado'}: ${Math.round(e.tokensAntes / 1000)} k → ${Math.round(e.tokensDespues / 1000)} k tokens` }, i)
         break

@@ -65,6 +65,8 @@ import { MemoriaCortoPlazo, sanearTranscripcion, type Sesion } from './memory/se
 import type { Tarea } from '@shared/tareas'
 import { OrquestadorMcp } from './mcp/orquestador'
 import { Cuentas, llevarSesion } from './cuentas'
+import { prepararCarpetaGeneral, traerSesionACarpeta } from './carpeta-general'
+import { CoordinadorTrabajo } from './coordinacion'
 import { consultarUsoPlan } from './uso/plan'
 import { Repositorio } from './git/repositorio'
 import { AlmacenJson } from './memory/almacen'
@@ -156,6 +158,9 @@ interface Corrida {
 }
 
 const HERRAMIENTAS_ESCRITURA = new Set(['escribir_archivo', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
+/** Ruta que escribe una herramienta (las propias usan `ruta`; las del CLI, `file_path` o `notebook_path`). */
+const rutaEscrita = (e: Record<string, unknown>): string | undefined =>
+  [e.ruta, e.file_path, e.path, e.notebook_path].find((v): v is string => typeof v === 'string' && v !== '')
 
 export class Nucleo {
   readonly registro = new RegistroHerramientas()
@@ -165,6 +170,10 @@ export class Nucleo {
     if (nuevo) this.sync.encolar(nuevo.proyectoId, 'chat', id, nuevo as unknown as Record<string, unknown>, Date.parse(nuevo.actualizada) || Date.now())
   })
   readonly memoria = new MemoriaLargoPlazo(join(DIR, 'memoria'))
+  /** Conversaciones que trabajan a la vez en un mismo proyecto: qué hace cada una, para que no se pisen (`coordinacion.ts`). */
+  readonly coordinacion = new CoordinadorTrabajo()
+  /** Cómo emitir un evento en cada ejecución coordinada (para avisar a la otra conversación de un choque). */
+  private readonly emisoresCoordinados = new Map<string, (e: Record<string, unknown>) => void>()
   /** Conversaciones donde ya se escribió la contraseña del equipo para leer credenciales (solo en memoria). */
   private readonly credencialesAutorizadas = new Set<string>()
   private readonly monitor = new MonitorContexto()
@@ -406,8 +415,15 @@ export class Nucleo {
         }
         const previa = await this.sesiones.obtener(sesionId)
         const traspaso = !previa && sol.contextoPrevio?.trim() ? `${bloqueContextoPrevio(sol.contextoPrevio.slice(0, 20_000), 'traspaso')}\n\n` : ''
+        // Coordinación con otras conversaciones del proyecto (igual que en suscripción): qué hacen y avisos de choque.
+        const paralelo = proyecto ? this.coordinacion.bloqueContexto(sesionId, proyecto.id) : ''
+        this.coordinar(id, sesionId, proyecto, previa?.titulo || sol.prompt, (e) => alEvento({ ejecucionId: id, agente: agente.nombre, profundidad: 0, ...e } as EventoAgente))
+        const alEventoCoordinado = (ev: EventoAgente): void => {
+          alEvento(ev)
+          this.vigilarEscritura(ev)
+        }
         const r = await harness.ejecutar(agente, {
-          prompt: traspaso + sol.prompt,
+          prompt: (paralelo ? `${paralelo}\n\n` : '') + traspaso + sol.prompt,
           cwd: proyecto?.ruta ?? process.cwd(),
           ejecucionId: id,
           modelo,
@@ -418,8 +434,8 @@ export class Nucleo {
           aprobar: aprobarHumano,
           contexto,
           senal: ctl.signal,
-          alEvento
-        })
+          alEvento: alEventoCoordinado
+        }).finally(() => this.soltarCoordinacion(id))
         await this.sesiones.guardar(sesionId, sinUsoPendiente(r.mensajes), r.uso, sol.proyectoId)
       })()
       const libre = tarea.catch(() => undefined)
@@ -610,6 +626,7 @@ export class Nucleo {
       bitacora.registrar(ev)
       this.trazador.registrarEvento(ev)
       alEvento(ev)
+      this.vigilarEscritura(ev)
     }
     const autonomia: ModoAutonomia = sol.autonomia === 'ediciones' || sol.autonomia === 'autonomo' ? sol.autonomia : 'preguntar'
     const verificaciones = autonomia === 'autonomo' && proyecto ? (await detectarVerificaciones(proyecto.ruta)).map((v) => v.comando.join(' ')) : []
@@ -629,6 +646,10 @@ export class Nucleo {
       let estado: 'completado' | 'cancelado' | 'error' | 'limite_pasos' = 'completado'
       try {
         if (anterior) await esperarTurnoAnterior(anterior, ctl.signal)
+        // Qué hacen ahora otras conversaciones de este proyecto (se mira al empezar de verdad, tras la espera).
+        const paralelo = proyecto ? this.coordinacion.bloqueContexto(sesionId, proyecto.id) : ''
+        const dinamicoTurno = [dinamico, paralelo].filter(Boolean).join('\n\n')
+        this.coordinar(id, sesionId, proyecto, (await this.sesiones.obtener(sesionId).catch(() => undefined))?.titulo || sol.prompt, emitir)
         // Playwright de serie y los servidores de mcp.json también llegan al CLI (antes solo existían en modo API).
         // Playwright y Chrome DevTools comparten el navegador de esta conversación (puerto CDP estable por conversación).
         const sueltos = servidoresExternos((await leerConfigMcp().catch(() => ({ servidores: {} }))).servidores)
@@ -638,12 +659,17 @@ export class Nucleo {
         const pluginDirs = [pluginProyecto, await pluginCavemanLigero(), await pluginGuardia()].filter((d): d is string => Boolean(d))
         // Dentro de un grupo, el Asistente puede leer y editar también las carpetas de los demás proyectos del grupo.
         const hermanas = await carpetasHermanas(proyecto?.id)
+        // Sin proyecto, el CLI trabaja en su carpeta propia (no en HOME: cargaba los ajustes y la memoria personales del usuario).
+        const cwd = proyecto?.ruta ?? (await prepararCarpetaGeneral())
+        const extras = hermanas.map((h) => h.ruta)
         const extraGrupo = hermanas.length
           ? `Este proyecto pertenece a un grupo. Tienes acceso completo (leer, crear y modificar archivos) a las carpetas de los demás proyectos del grupo:\n${hermanas.map((h) => `- ${h.nombre}: ${h.ruta}`).join('\n')}`
           : ''
         // CLAUDE.md demasiado grandes (de cualquier proyecto): el CLI no los carga y aquí va su comienzo + índice.
-        const claudeMd = await planClaudeMd(proyecto?.ruta ?? process.cwd())
-        const sistema = [sistemaExtra, claudeMd.guia, guiaRecursos(recursos), guiaNavegador(mcpTareas ? Object.keys(externos) : []), extraGrupo].filter(Boolean).join('\n\n')
+        const claudeMd = await planClaudeMd(cwd, process.env, { sinMemoriaUsuario: true })
+        // Texto fijo por equipo (no cambia entre mensajes): no rompe la caché del proceso persistente.
+        const extraGeneral = proyecto ? '' : `Esta conversación no es de ningún proyecto: tu carpeta de trabajo (${cwd}) está vacía a propósito. Para trabajar con archivos del usuario usa rutas absolutas (su carpeta personal es ${homedir()}).`
+        const sistema = [sistemaExtra, claudeMd.guia, guiaRecursos(recursos), guiaNavegador(mcpTareas ? Object.keys(externos) : []), extraGrupo, extraGeneral].filter(Boolean).join('\n\n')
         // Permisos y preguntas del CLI: salen como confirmaciones del modal (antes, en `-p`, lo no permitido se denegaba sin avisar).
         const alPermiso = crearPermisoCli({
           puerta: this.puerta,
@@ -683,7 +709,7 @@ export class Nucleo {
             motivo,
             ...(meta?.resumen ? { resumenAnterior: meta.resumen } : {}),
             ...(this.cuentas.carpetaDe(cuenta) ? { carpeta: this.cuentas.carpetaDe(cuenta)! } : {}),
-            cwd: proyecto?.ruta ?? process.cwd(),
+            cwd,
             senal: ctl.signal,
             alUso: (u) => (u.forEach((x) => void this.medidor.registrar(x.modelo, x.uso, { cache: x.cache, costo: x.costo })), this.planPronto())
           }).catch(() => undefined)
@@ -703,7 +729,7 @@ export class Nucleo {
         if (previa && motivoRotacion) await rotar(motivoRotacion)
         // Lo que cambia entre mensajes (memoria relevante, tareas, estado de git) va delante del mensaje y solo si cambió desde la última vez;
         // los avisos pendientes (p. ej. archivos deshechos) también. Una sesión nueva (o recién resumida) lo necesita todo.
-        const hashDinamico = dinamico ? createHash('sha1').update(dinamico).digest('hex') : undefined
+        const hashDinamico = dinamicoTurno ? createHash('sha1').update(dinamicoTurno).digest('hex') : undefined
         // Preguntas laterales respondidas durante un mensaje anterior: este proceso no las vio. Las que lleguen DURANTE este turno
         // quedan para el siguiente (por eso al guardar solo se quitan las que se entregaron aquí).
         let lateralesEntregadas = meta?.laterales?.length ?? 0
@@ -711,7 +737,7 @@ export class Nucleo {
           prefijoPrompt,
           meta?.aviso,
           bloqueLaterales(meta?.laterales),
-          dinamico && (!previa || meta?.hashDinamico !== hashDinamico) ? `<contexto_actual>\n${dinamico}\n</contexto_actual>` : undefined
+          dinamicoTurno && (!previa || meta?.hashDinamico !== hashDinamico) ? `<contexto_actual>\n${dinamicoTurno}\n</contexto_actual>` : undefined
         ].filter(Boolean)
         prefijoPrompt = delante.length ? delante.join('\n\n') : undefined
         const eraNueva = !meta
@@ -719,9 +745,9 @@ export class Nucleo {
           bitacora,
           sesionId,
           contexto: meta?.contexto ?? 0,
-          cwd: proyecto?.ruta ?? process.cwd(),
+          cwd,
           ...(proyecto ? { proyecto } : {}),
-          carpetasExtra: [...(carpeta ? [carpeta] : []), ...hermanas.map((h) => h.ruta)],
+          carpetasExtra: [...(carpeta ? [carpeta] : []), ...extras],
           ajustes: []
         }
         this.vivas.set(id, viva)
@@ -738,6 +764,8 @@ export class Nucleo {
           probadas.add(cuenta)
           // Con otra cuenta la conversación sigue: se copia su archivo a la carpeta de esa cuenta (sin reenviar el historial).
           if (previa) await llevarSesion(previa, this.cuentas.carpetaEfectiva(cuenta), await this.carpetasDeCuentas()).catch(() => false)
+          // Conversación general de antes de la carpeta propia: su sesión del CLI está en la carpeta de sesiones de HOME.
+          if (previa && !proyecto) await traerSesionACarpeta(previa, this.cuentas.carpetaEfectiva(cuenta), cwd).catch(() => false)
           const carpetaCuenta = this.cuentas.carpetaDe(cuenta)
           if (carpetaCuenta) viva.carpetaCuenta = carpetaCuenta
           else delete viva.carpetaCuenta
@@ -764,14 +792,14 @@ export class Nucleo {
             alProceso: (c) => void (viva.control = c),
             ...(presupuesto > 0 ? { presupuestoUsd: presupuesto } : {}),
             ...(previa && meta?.acumulado ? { acumulado: meta.acumulado } : {}),
-            cwd: proyecto?.ruta ?? process.cwd(),
+            cwd,
             ...(sol.modelo ? { modelo: sol.modelo } : {}),
             ...(previa ? { reanudar: previa } : {}),
             autonomia,
             verificaciones,
             ...(sistema ? { sistemaExtra: sistema } : {}),
             ...(claudeMd.excluir.length ? { excluirClaudeMd: claudeMd.excluir } : {}),
-            ...(carpeta || hermanas.length ? { carpetasExtra: [...(carpeta ? [carpeta] : []), ...hermanas.map((h) => h.ruta)] } : {}),
+            ...(carpeta || extras.length ? { carpetasExtra: [...(carpeta ? [carpeta] : []), ...extras] } : {}),
             ...(carpetaCuenta ? { carpetaCuenta } : {}),
             ...(mcpTareas ? { mcpTareas, mcpExternos: Object.entries(externos).map(([nombre, s]) => ({ nombre, riesgo: s.riesgo })) } : {}),
             ...(pluginDirs.length ? { pluginDirs } : {}),
@@ -927,6 +955,7 @@ export class Nucleo {
         await this.trazador.finalizar(id, estado).catch(() => undefined)
         this.activas.delete(id)
         this.vivas.delete(id)
+        this.soltarCoordinacion(id)
       }
     })()
     const libre = ejecucion.catch(() => undefined)
@@ -1007,7 +1036,7 @@ export class Nucleo {
       motivo: 'traspaso',
       ...(meta?.resumen ? { resumenAnterior: meta.resumen } : {}),
       ...(carpeta ? { carpeta } : {}),
-      ...(proyecto ? { cwd: proyecto.ruta } : {}),
+      cwd: proyecto?.ruta ?? (await prepararCarpetaGeneral()),
       alUso: (u) => u.forEach((x) => void this.medidor.registrar(x.modelo, x.uso, { cache: x.cache, costo: x.costo }))
     })
     if (!r) throw new Error('La conversación está vacía: no hay contexto que pasar.')
@@ -1023,10 +1052,12 @@ export class Nucleo {
     const proyecto = s?.proyectoId ? (await leerProyectos()).proyectos.find((p) => p.id === s.proyectoId) : undefined
     const cuenta = await this.cuentaParaEjecutar()
     const carpetaCuenta = this.cuentas.carpetaDe(cuenta)
+    const cwd = proyecto?.ruta ?? (await prepararCarpetaGeneral())
+    if (!proyecto) await traerSesionACarpeta(claudeId, this.cuentas.carpetaEfectiva(cuenta), cwd).catch(() => false)
     const r = await rebobinarArchivos({
       claudeId,
       mensajeId,
-      cwd: proyecto?.ruta ?? process.cwd(),
+      cwd,
       soloVer,
       ...(carpetaCuenta ? { carpetaCuenta } : {}),
       ...(this.procesos.get(sesionId) ? { vivo: this.procesos.get(sesionId)! } : {})
@@ -1158,7 +1189,7 @@ export class Nucleo {
       const pluginDirs = [await pluginCavemanLigero(), await pluginGuardia()].filter((d): d is string => Boolean(d))
       const carpetaCuenta = this.cuentas.carpetaDe(await this.cuentas.activa())
       // Pregunta lateral (Haiku, pocas líneas): un CLAUDE.md enorme no aporta y costaría más que la propia respuesta.
-      const claudeMd = await planClaudeMd(viva.cwd)
+      const claudeMd = await planClaudeMd(viva.cwd, process.env, { sinMemoriaUsuario: true })
       await ejecutarSuscripcion({
         ...(claudeMd.excluir.length ? { excluirClaudeMd: claudeMd.excluir } : {}),
         alUso: (u) => (u.forEach((x) => void this.medidor.registrar(x.modelo, x.uso, { cache: x.cache, costo: x.costo })), this.planPronto()),
@@ -1549,10 +1580,33 @@ export class Nucleo {
   alEscribirIA?: (momento: 'antes' | 'despues', proyectoId: string, ruta: string, meta: { herramienta: string; ejecucionId?: string }) => void
 
   /** Anota en el servidor qué archivos modificó la IA (herramientas propias y las de Claude Code). */
+  /** Da de alta una ejecución con proyecto en el coordinador (sin proyecto no hay con quién chocar). */
+  private coordinar(id: string, sesionId: string, proyecto: Proyecto | undefined, titulo: string, emitir: (e: Record<string, unknown>) => void): void {
+    if (!proyecto) return
+    this.coordinacion.iniciar(id, { sesionId, proyectoId: proyecto.id, titulo, raiz: proyecto.ruta })
+    this.emisoresCoordinados.set(id, emitir)
+  }
+
+  private soltarCoordinacion(id: string): void {
+    this.coordinacion.terminar(id)
+    this.emisoresCoordinados.delete(id)
+  }
+
+  /** Una escritura de la IA: si otra conversación del proyecto ya escribió ese archivo, se avisa en las dos (una vez por archivo). */
+  private vigilarEscritura(ev: EventoAgente): void {
+    if (ev.tipo !== 'herramienta_inicio' || !HERRAMIENTAS_ESCRITURA.has(ev.llamada.nombre)) return
+    const ruta = rutaEscrita(ev.llamada.entrada)
+    if (!ruta) return
+    for (const c of this.coordinacion.anotarEscritura(ev.ejecucionId, ruta)) {
+      this.emisoresCoordinados.get(ev.ejecucionId)?.({ tipo: 'trabajo_paralelo', conversacion: c.otra.titulo, archivo: c.archivo, viva: c.otra.viva })
+      if (c.otra.viva) this.emisoresCoordinados.get(c.otra.ejecucionId)?.({ tipo: 'trabajo_paralelo', conversacion: c.propia, archivo: c.archivo, viva: true })
+    }
+  }
+
   registrarArchivoTocado(proyectoId: string | undefined, ev: EventoAgente): void {
     if ((ev.tipo !== 'herramienta_inicio' && ev.tipo !== 'herramienta_fin') || !HERRAMIENTAS_ESCRITURA.has(ev.llamada.nombre)) return
     const e = ev.llamada.entrada
-    const cruda = [e.ruta, e.file_path, e.path, e.notebook_path].find((v): v is string => typeof v === 'string' && v !== '')
+    const cruda = rutaEscrita(e)
     if (!cruda || !proyectoId) return
     const ejecucionId = 'ejecucionId' in ev ? ev.ejecucionId : undefined
     if (ev.tipo === 'herramienta_inicio') {

@@ -133,7 +133,8 @@ export function guiaRecursos(r: { agentes: boolean; skills: boolean; lista?: rea
       ? '- Skill: si lo que vas a hacer cae en lo que describe una skill (una convención, un formato, un procedimiento del proyecto), cárgala ANTES de hacerlo y síguela. Una sola vez por conversación: si ya la cargaste, sus instrucciones siguen en el contexto; no la vuelvas a cargar.'
       : '',
     r.agentes
-      ? '- Agente: si la tarea es la especialidad de un agente (revisar, auditar, analizar, probar…), delégala en él aunque parezca pequeña. No ve esta conversación: dale en el encargo todo lo que necesita (qué hacer, archivos, criterios). Cuando responda, usa su resultado tal cual y resúmelo: no repitas su trabajo ni releas lo que ya revisó.'
+      ? '- Agente: si lo que se pide ES la especialidad de un agente (revisar, auditar, analizar, probar…), delégalo en él aunque sea un solo archivo: lo que se pide es su criterio. No delegues lo que solo se le parece (preguntar qué hace un código, un cambio pequeño, leer algo para ti mismo): eso lo haces tú, porque un agente empieza sin contexto y vuelve a leerlo todo. No ve esta conversación: dale en el encargo todo lo que necesita (qué hacer, archivos exactos, criterios) y pide un resultado breve y concreto, para que no explore el repositorio entero. Cuando responda, usa su resultado tal cual y resúmelo: no repitas su trabajo ni releas lo que ya revisó.'
+
       : '',
     r.agentes && r.skills ? '- Si coinciden una skill y un agente, carga la skill y delega: son compatibles.' : '',
     '- Si el usuario nombra un agente o una skill, úsalo.',
