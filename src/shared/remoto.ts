@@ -15,7 +15,11 @@ export const METODOS_REMOTOS = [
   'cancelar',
   'responder',
   'herramientas',
-  'herramienta'
+  'herramienta',
+  'opciones',
+  'adjunto',
+  'lateral',
+  'deshacer'
 ] as const
 export type MetodoRemoto = (typeof METODOS_REMOTOS)[number]
 

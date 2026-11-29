@@ -27,7 +27,7 @@ Los dos lados abren la conexión hacia el API: funciona detrás de cualquier NAT
 
 `{ id, ts, k: 'req', metodo, params }` → `{ id, ts, k: 'res', ref, ok, datos | error, codigo }`; eventos `{ k: 'evt', canal: 'asistente' | 'ejecucion' | 'resuelta', datos }`; `{ k: 'suscribir', activo }`.
 
-Métodos: `info`, `proyectos`, `conversaciones`, `transcripcion`, `ejecuciones`, `enviar`, `cancelar`, `responder`, `herramientas`, `herramienta`.
+Métodos: `info`, `proyectos`, `conversaciones`, `transcripcion`, `ejecuciones`, `enviar`, `cancelar`, `responder`, `herramientas`, `herramienta`, `opciones`, `adjunto`, `lateral`, `deshacer`.
 
 Los eventos del Asistente viajan reducidos (`reducirEvento`): sin entradas enormes, resultados de herramientas recortados, trozos de texto agrupados cada 120 ms. Celular y PC arman los turnos con el mismo `aplicarEvento`.
 
@@ -38,6 +38,19 @@ El método `herramienta` expone `HERRAMIENTAS_APP` (las mismas que usa la IA por
 - **Proyectos y grupos**: `odesk_proyectos` (con `grupo_id` por proyecto), `grupo_crear`, `grupo_renombrar` (`PUT /groups/:id/name` del API; no puede chocar con otro grupo), `grupo_eliminar` (contraseña), `proyecto_agregar` (carpeta que ya existe en el PC), `proyecto_renombrar`, `proyecto_mover_grupo`, `proyecto_quitar` (contraseña), `proyecto_clonar`, `proyecto_abrir`.
 - **Servicios**: `servicios_listar` (se relee cada 2,5 s), `servicios_arrancar` (`esperar: false`), `servicios_detener`/`servicios_reiniciar`/`servicio_eliminar` (contraseña), `servicio_guardar`; «Salida» abre la terminal del servicio.
 - **Terminales**: `terminal_listar`, `terminal_abrir`, `terminal_leer` (cada 1 s, 400 líneas, sin colores), `terminal_escribir` (texto o teclas; desbloqueo de 15 min) y `terminal_cerrar` (contraseña).
+
+## Asistente desde el celular (igual que en el PC)
+
+- **`enviar`** acepta `proyectoId` o `grupoId` (chat de grupo; solo modo API), `sesionId`, `modo: 'flujo'` y `adjuntos` (ids, máx. 5). Los comandos «/» se interpretan en el PC con `main/remoto/comandos.ts#interpretarComando` (lo mismo que `ChatAgente#comandoSlash`): `/flujo`, `/plan`, `/explicar`, `/tareas`, plantillas incluidas, comandos del usuario (prompt) y los de Claude Code que van al CLI; los ejecutables del proyecto van por `nucleo.ejecutarComando`; los que solo tienen sentido en la interfaz (`/modo`, `/nueva`…) responden con qué botón usar.
+- **`opciones`**: modelos, ajustes del ámbito (`modelo: null` = por defecto) y la lista de comandos «/» para autocompletar. Los ajustes se cambian con la herramienta `ajustes_fijar` («autónomo» pide la contraseña).
+- **`adjunto`**: subida por trozos (`inicio` → `trozo` con `n` en orden, base64 de ≤ 256 KB → `fin`), 20 MB máx., caduca a los 10 min; al final `nucleo.adjuntos.guardar` comprueba el tipo real y los límites.
+- **`lateral`** («Preguntar ahora»): `nucleo.preguntarLateral` sobre una ejecución viva; su turno se guarda con `lateral: true` y, si la conversación aún no estaba guardada, espera al turno de la tarea (`lateralesPendientes`).
+- **`deshacer`**: sin `confirmar` devuelve qué archivos cambiarían (`rebobinar` con `soloVer`); con `confirmar` y la contraseña los devuelve. No con la conversación trabajando.
+- Turnos: `remoto-turnos.ts` lleva `mensajeId` (para deshacer), `lateral` y el último plan de `TodoWrite` (`plan`).
+
+## Tareas, git, GitHub y memoria
+
+`herramienta` admite además las del MCP `odesk` que no son de la app (`HERRAMIENTAS_EXTRA`: tablero de tareas, git, GitHub y memoria; nunca credenciales ni navegadores) por `nucleo.ejecutarHerramienta`. Lo que `esDestructiva` marca y lo de riesgo «ejecucion» (`git_enviar`, `git_traer`…) pide la contraseña. `herramientas` devuelve también su `esquema`: la app móvil genera con él un formulario para cualquier herramienta («Todo»).
 
 ## Ejecuciones
 

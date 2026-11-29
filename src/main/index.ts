@@ -619,9 +619,16 @@ const servicioRemoto = new ServicioRemoto({
       guardarTranscripcion: (id, turnos, p) => nucleo.sesiones.guardarTranscripcion(id, turnos, p)
     },
     modelos: async () => (await nucleo.modelos()) as readonly { id: string }[],
-    registrarArchivoTocado: (p, ev) => nucleo.registrarArchivoTocado(p, ev)
+    registrarArchivoTocado: (p, ev) => nucleo.registrarArchivoTocado(p, ev),
+    comandos: (p) => nucleo.comandos.efectivos(p),
+    ejecutarComando: (p, nombre, args, alEvento) => nucleo.ejecutarComando(p, nombre, args, alEvento),
+    preguntarLateral: (id, prompt, alEvento, adjuntos) => nucleo.preguntarLateral(id, prompt, alEvento, adjuntos),
+    rebobinar: (sesionId, mensajeId, soloVer) => nucleo.rebobinar(sesionId, mensajeId, soloVer),
+    adjuntos: { guardar: (nombre, datos) => nucleo.adjuntos.guardar(nombre, datos) },
+    ejecutarOdesk: (nombre, entrada, ctx) => nucleo.ejecutarHerramienta(nombre, entrada, ctx)
   },
-  proyectos: async () => (await leerProyectos()).proyectos,
+  // El escritorio guarda el grupo en `grupo`; el control remoto lo usa como `grupoId` (chat de grupo, lista de proyectos).
+  proyectos: async () => (await leerProyectos()).proyectos.map((p) => ({ id: p.id, nombre: p.nombre, ruta: p.ruta, ...(p.grupo ? { grupoId: p.grupo } : {}) })),
   ajustes: (clave) => leerAjustes(clave),
   control: () => controlApp,
   ejecutarHerramienta: (control, nombre, entrada, ctx, confirmar) => ejecutarHerramientaApp(control, nombre, entrada, ctx, confirmar),

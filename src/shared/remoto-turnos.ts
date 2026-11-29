@@ -8,10 +8,10 @@
 
 /** Subconjunto de `EventoAgente` que viaja al celular. */
 export type EventoRemoto = { ejecucionId: string; agente?: string; profundidad?: number } & (
-  | { tipo: 'inicio'; prompt: string }
+  | { tipo: 'inicio'; prompt: string; mensajeId?: string }
   | { tipo: 'texto'; texto: string }
   | { tipo: 'texto_delta'; texto: string }
-  | { tipo: 'herramienta_inicio'; id: string; nombre: string; resumen: string }
+  | { tipo: 'herramienta_inicio'; id: string; nombre: string; resumen: string; plan?: PasoPlan[] }
   | { tipo: 'herramienta_fin'; id: string; nombre: string; ok: boolean; resultado: string }
   | {
       tipo: 'solicitud_humana'
@@ -29,6 +29,12 @@ export type EventoRemoto = { ejecucionId: string; agente?: string; profundidad?:
   | { tipo: 'fin'; estado: string; error?: string }
 )
 
+/** Una etapa del plan del Asistente (`TodoWrite`). */
+export interface PasoPlan {
+  texto: string
+  estado: 'pendiente' | 'en_curso' | 'hecho'
+}
+
 export type BloqueTurno =
   | { t: 'texto'; texto: string }
   | { t: 'herramienta'; id: string; nombre: string; resumen: string; estado: 'en_curso' | 'ok' | 'error'; resultado?: string; profundidad: number }
@@ -43,6 +49,12 @@ export interface TurnoRemoto {
   /** Texto que se está escribiendo (se reemplaza por el bloque de texto al terminar el paso). */
   parcial: string
   error?: string
+  /** Id del mensaje en el CLI: con él se deshacen los cambios de archivos del turno. */
+  mensajeId?: string
+  /** Respuesta de «Preguntar ahora» (no forma parte de la tarea). */
+  lateral?: boolean
+  /** Plan más reciente del turno (`TodoWrite`). */
+  plan?: PasoPlan[]
 }
 
 const MAX_RESULTADO = 2000
@@ -73,6 +85,7 @@ export interface EventoCrudo {
   agente?: string
   profundidad?: number
   prompt?: unknown
+  mensajeId?: unknown
   texto?: unknown
   llamada?: { id?: unknown; nombre?: unknown; entrada?: Record<string, unknown> }
   resultado?: { texto?: unknown; error?: unknown; estado?: unknown }
@@ -89,17 +102,37 @@ export interface EventoCrudo {
   a?: unknown
 }
 
+/** Etapas de un `TodoWrite` ({ todos: [{ content, status }] }), acotadas. */
+function planDe(entrada: Record<string, unknown> | undefined): PasoPlan[] | undefined {
+  const todos = entrada?.todos
+  if (!Array.isArray(todos)) return undefined
+  const estados: Record<string, PasoPlan['estado']> = { pending: 'pendiente', in_progress: 'en_curso', completed: 'hecho' }
+  return todos.slice(0, 30).map((x) => {
+    const o = (x ?? {}) as Record<string, unknown>
+    return { texto: recortar(String(o.activeForm && o.status === 'in_progress' ? o.activeForm : (o.content ?? '')), 200), estado: estados[String(o.status)] ?? 'pendiente' }
+  })
+}
+
 export function reducirEvento(ev: EventoCrudo): EventoRemoto | undefined {
   const base = { ejecucionId: ev.ejecucionId, ...(ev.agente ? { agente: ev.agente } : {}), ...(ev.profundidad ? { profundidad: ev.profundidad } : {}) }
   switch (ev.tipo) {
     case 'inicio':
-      return { ...base, tipo: 'inicio', prompt: recortar(String(ev.prompt ?? ''), MAX_TEXTO) }
+      return { ...base, tipo: 'inicio', prompt: recortar(String(ev.prompt ?? ''), MAX_TEXTO), ...(typeof ev.mensajeId === 'string' && !ev.profundidad ? { mensajeId: ev.mensajeId } : {}) }
     case 'texto':
     case 'texto_delta':
       if (ev.profundidad) return undefined // el texto de los subagentes no se pinta en la respuesta
       return { ...base, tipo: ev.tipo, texto: String(ev.texto ?? '') }
-    case 'herramienta_inicio':
-      return { ...base, tipo: 'herramienta_inicio', id: String(ev.llamada?.id ?? ''), nombre: String(ev.llamada?.nombre ?? ''), resumen: resumenHerramienta(String(ev.llamada?.nombre ?? ''), ev.llamada?.entrada) }
+    case 'herramienta_inicio': {
+      const plan = ev.llamada?.nombre === 'TodoWrite' && !ev.profundidad ? planDe(ev.llamada.entrada) : undefined
+      return {
+        ...base,
+        tipo: 'herramienta_inicio',
+        id: String(ev.llamada?.id ?? ''),
+        nombre: String(ev.llamada?.nombre ?? ''),
+        resumen: resumenHerramienta(String(ev.llamada?.nombre ?? ''), ev.llamada?.entrada),
+        ...(plan ? { plan } : {})
+      }
+    }
     case 'herramienta_fin':
       return {
         ...base,
@@ -144,13 +177,17 @@ export const turnoNuevo = (prompt: string, ejecucionId?: string): TurnoRemoto =>
 export function aplicarEvento(t: TurnoRemoto, ev: EventoRemoto): TurnoRemoto {
   switch (ev.tipo) {
     case 'inicio':
-      return { ...t, ejecucionId: ev.ejecucionId, prompt: t.prompt || ev.prompt }
+      return { ...t, ejecucionId: ev.ejecucionId, prompt: t.prompt || ev.prompt, ...(ev.mensajeId && !t.mensajeId ? { mensajeId: ev.mensajeId } : {}) }
     case 'texto_delta':
       return { ...t, parcial: recortar(t.parcial + ev.texto, MAX_TEXTO) }
     case 'texto':
       return ev.texto.trim() ? { ...t, parcial: '', bloques: [...t.bloques, { t: 'texto', texto: recortar(ev.texto, MAX_TEXTO) }] } : { ...t, parcial: '' }
     case 'herramienta_inicio':
-      return { ...t, bloques: [...t.bloques, { t: 'herramienta', id: ev.id, nombre: ev.nombre, resumen: ev.resumen, estado: 'en_curso', profundidad: ev.profundidad ?? 0 }] }
+      return {
+        ...t,
+        ...(ev.plan ? { plan: ev.plan } : {}),
+        bloques: [...t.bloques, { t: 'herramienta', id: ev.id, nombre: ev.nombre, resumen: ev.resumen, estado: 'en_curso', profundidad: ev.profundidad ?? 0 }]
+      }
     case 'herramienta_fin': {
       let hecho = false
       const bloques = t.bloques.map((b) => {
@@ -178,8 +215,8 @@ export function resolverSolicitud(t: TurnoRemoto, solicitudId: string): TurnoRem
 }
 
 /** Turno guardado (transcripción) → turno compacto. */
-export function turnoDesdeGuardado(g: { prompt: string; estado: string; error?: string; eventos: unknown[]; lateral?: boolean; descartado?: boolean }): TurnoRemoto {
-  let t = turnoNuevo(g.prompt)
+export function turnoDesdeGuardado(g: { prompt: string; estado: string; error?: string; eventos: unknown[]; lateral?: boolean; descartado?: boolean; mensajeId?: string }): TurnoRemoto {
+  let t: TurnoRemoto = { ...turnoNuevo(g.prompt), ...(g.mensajeId ? { mensajeId: g.mensajeId } : {}), ...(g.lateral ? { lateral: true } : {}) }
   for (const e of g.eventos) {
     const r = reducirEvento(e as never)
     if (r && r.tipo !== 'fin') t = aplicarEvento(t, r)

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -6,6 +7,12 @@ import { HERRAMIENTAS_APP, confirmacionApp } from '@shared/app-herramientas'
 import type { DecisionHumana, EjecucionIniciada, EventoAgente, SolicitudAgente } from '@shared/core/agente'
 import type { ResumenSesion, SesionGuardada, TurnoGuardado } from '@shared/core/sesion'
 import type { ResultadoHerramienta } from '@shared/core/herramientas'
+import type { Adjunto } from '@shared/core/adjuntos'
+import type { ComandoUsuario } from '@shared/core/comandos'
+import { HERRAMIENTAS_GIT } from '@shared/git-herramientas'
+import { HERRAMIENTAS_GITHUB } from '@shared/github-herramientas'
+import { HERRAMIENTAS_MEMORIA } from '@shared/memoria-herramientas'
+import { HERRAMIENTAS_TAREAS } from '@shared/tareas-herramientas'
 import {
   BLOQUEO_CONTRASENA_MS,
   MAX_FALLOS_CONTRASENA,
@@ -37,6 +44,8 @@ import {
 } from '@shared/remoto-cripto'
 import { aplicarEvento, reducirEvento, resolverSolicitud, turnoDesdeGuardado, turnoNuevo, type EventoRemoto, type TurnoRemoto } from '@shared/remoto-turnos'
 import type { Cifrador } from '../github/token'
+import { esDestructiva } from '../core/guardrails/destructivo'
+import { interpretarComando, listaComandos } from './comandos'
 import { busAsistente, type AvisoBus } from './bus'
 import { ConexionRemota, type DepsConexionRemota, type EstadoConexion, type MensajeServidor } from './conexion'
 
@@ -63,6 +72,14 @@ export interface DepsRemoto {
     }
     modelos(): Promise<readonly { id: string }[]>
     registrarArchivoTocado?(proyectoId: string | undefined, ev: EventoAgente): void
+    /** Comandos «/» del usuario (globales + los del proyecto). */
+    comandos?(proyectoId?: string): Promise<ComandoUsuario[]>
+    ejecutarComando?(proyectoId: string, nombre: string, argumentos: string, alEvento: (e: EventoAgente) => void): Promise<{ ejecucionId: string }>
+    preguntarLateral?(ejecucionId: string, prompt: string, alEvento: (e: EventoAgente) => void, adjuntos?: string[]): Promise<EjecucionIniciada>
+    rebobinar?(sesionId: string, mensajeId: string, soloVer: boolean): Promise<unknown>
+    adjuntos?: { guardar(nombre: string, datos: Uint8Array): Promise<Adjunto> }
+    /** Herramientas del MCP `odesk` (tareas, git, GitHub, memoria). */
+    ejecutarOdesk?(nombre: string, entrada: unknown, ctx: { proyectoId?: string; cliente?: string }): Promise<ResultadoHerramienta>
   }
   proyectos(): Promise<{ id: string; nombre: string; ruta: string; grupoId?: string | null }[]>
   ajustes(clave: string): Promise<AjustesAsistente>
@@ -106,6 +123,12 @@ class ErrorRemoto extends Error {
 
 const ID_CONTROLADOR = /^[A-Za-z0-9._-]{8,64}$/
 const MAX_RESPUESTA = 400_000
+/** Tope de un adjunto subido desde el celular y de cada trozo (los sobres del relevo tienen 512 KB en base64 cifrado). */
+const MAX_ADJUNTO_BYTES = 20 * 1024 * 1024
+const TROZO_ADJUNTO_BYTES = 256 * 1024
+/** Del MCP `odesk`, además de las de la app: tablero de tareas, git, GitHub y memoria. Nunca credenciales ni navegadores. */
+const HERRAMIENTAS_EXTRA = [...HERRAMIENTAS_TAREAS, ...HERRAMIENTAS_GIT, ...HERRAMIENTAS_GITHUB, ...HERRAMIENTAS_MEMORIA]
+const idsAdjuntos = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^[A-Za-z0-9_.-]{1,100}$/.test(x)).slice(0, 5) : [])
 const MAX_ACTIVIDAD = 40
 /** Los trozos de texto del Asistente se juntan antes de cifrarlos y mandarlos (menos sobres, mismo efecto en pantalla). */
 const AGRUPAR_DELTAS_MS = 120
@@ -138,6 +161,10 @@ export class ServicioRemoto {
   private readonly vivas = new Map<string, Viva>()
   private readonly huerfanos = new Map<string, EventoRemoto[]>()
   private readonly fallos = new Map<string, { n: number; hasta: number }>()
+  /** Turnos de «Preguntar ahora» que esperan a que se guarde el turno de su tarea (conversación aún sin guardar). */
+  private readonly lateralesPendientes = new Map<string, TurnoGuardado[]>()
+  /** Adjuntos que un celular está subiendo por trozos. */
+  private readonly subidas = new Map<string, { de: string; nombre: string; bytes: number; trozos: Buffer[]; recibidos: number; caduca: number }>()
   /** Hasta cuándo puede cada celular escribir en las terminales sin volver a dar la contraseña. */
   private readonly terminalesHasta = new Map<string, number>()
   private readonly deltas = new Map<string, { ev: EventoRemoto & { tipo: 'texto_delta' }; proyectoId?: string; t: ReturnType<typeof setTimeout> }>()
@@ -466,7 +493,15 @@ export class ServicioRemoto {
       case 'responder':
         return this.responder(controladorId, p)
       case 'herramientas':
-        return HERRAMIENTAS_APP.map((h) => ({ nombre: h.nombre, descripcion: h.descripcion }))
+        return [...HERRAMIENTAS_APP, ...HERRAMIENTAS_EXTRA].map((h) => ({ nombre: h.nombre, descripcion: h.descripcion, riesgo: h.riesgo, esquema: h.esquema }))
+      case 'opciones':
+        return this.opciones(p)
+      case 'adjunto':
+        return this.adjunto(controladorId, p)
+      case 'lateral':
+        return this.lateral(controladorId, p)
+      case 'deshacer':
+        return this.deshacer(controladorId, p)
       case 'herramienta':
         return this.herramienta(controladorId, p)
     }
@@ -478,11 +513,27 @@ export class ServicioRemoto {
   }
 
   private async enviar(controladorId: string, p: Record<string, unknown>): Promise<EjecucionIniciada> {
-    const prompt = texto(p.prompt, 100_000)?.trim()
+    const adjuntos = idsAdjuntos(p.adjuntos)
+    let prompt = texto(p.prompt, 100_000)?.trim() || (adjuntos.length ? 'Revisa los archivos adjuntos.' : '')
     if (!prompt) throw new ErrorRemoto('El mensaje está vacío.', 'entrada')
     const proyectoId = texto(p.proyectoId, 64) || undefined
+    const grupoId = texto(p.grupoId, 64) || undefined
     const sesionId = texto(p.sesionId, 100) || undefined
-    if (proyectoId && !(await this.d.proyectos()).some((x) => x.id === proyectoId)) throw new ErrorRemoto('Ese proyecto no está en este equipo.', 'no-encontrado')
+    const proyectos = await this.d.proyectos()
+    if (proyectoId && grupoId) throw new ErrorRemoto('Elige un proyecto o un grupo, no los dos.', 'entrada')
+    if (proyectoId && !proyectos.some((x) => x.id === proyectoId)) throw new ErrorRemoto('Ese proyecto no está en este equipo.', 'no-encontrado')
+    if (grupoId && !proyectos.some((x) => x.grupoId === grupoId)) throw new ErrorRemoto('Ese grupo no tiene proyectos en este equipo.', 'no-encontrado')
+    let modo: 'chat' | 'flujo' = p.modo === 'flujo' ? 'flujo' : 'chat'
+    let linea: string | undefined
+    if (/^\/[a-z0-9_-]+(\s|$)/i.test(prompt)) {
+      const c = interpretarComando(prompt, { proyecto: !!proyectoId, grupo: !!grupoId, comandos: (await this.d.nucleo.comandos?.(proyectoId).catch(() => [])) ?? [] })
+      if (c.tipo === 'error') throw new ErrorRemoto(c.mensaje, 'entrada')
+      if (c.tipo === 'ejecutable') return this.ejecutarComando(controladorId, proyectoId!, c.nombre, c.argumentos, prompt)
+      linea = prompt
+      prompt = c.prompt
+      if (c.modo) modo = c.modo
+    }
+    if (modo === 'flujo' && !proyectoId) throw new ErrorRemoto('El flujo necesita un proyecto.', 'entrada')
     const aj = await this.d.ajustes(proyectoId ?? 'global').catch((): AjustesAsistente => ({}))
     const modelo = aj.modelo || sonnetMasAvanzado(await this.d.nucleo.modelos().catch(() => [])) || 'auto'
     const autonomia = aj.autonomia ?? AUTONOMIA_POR_DEFECTO
@@ -490,45 +541,171 @@ export class ServicioRemoto {
     const sol: SolicitudAgente = {
       prompt,
       ...(proyectoId ? { proyectoId } : {}),
+      ...(grupoId ? { grupoId } : {}),
       ...(sesionId ? { sesionId } : {}),
+      ...(modo === 'flujo' ? { modo } : {}),
+      ...(adjuntos.length ? { adjuntos } : {}),
       ...(autonomia !== 'preguntar' ? { autonomia } : {}),
       ...(modelo !== 'auto' ? { modelo } : {}),
       ...(esfuerzo !== 'auto' ? { esfuerzo } : {})
     }
-    // La interfaz guarda sus turnos; los del celular se guardan aquí al terminar (antes de avisar del fin, para que el celular
-    // encuentre el turno al releer la transcripción).
+    const visible = linea ?? prompt
+    const destino = proyectoId ? proyectos.find((x) => x.id === proyectoId)?.nombre : grupoId ? `grupo ${grupoId}` : undefined
+    const seguir = this.seguidor({ prompt: visible, modo, destino, proyectoId, autonomia })
+    const r = await this.d.nucleo.ejecutar(sol, seguir.alEvento)
+    seguir.iniciada(r.ejecucionId, r.sesionId)
+    this.anotar(controladorId, `Envió un mensaje al Asistente: «${visible.slice(0, 60)}${visible.length > 60 ? '…' : ''}»`)
+    return r
+  }
+
+  /**
+   * Lleva los eventos de una ejecución lanzada desde el celular al bus (para los celulares suscritos y el registro de archivos) y,
+   * al terminar, guarda su turno en la transcripción antes de avisar del fin (así el celular lo encuentra al releer).
+   */
+  private seguidor(o: { prompt: string; modo: 'chat' | 'flujo'; destino?: string | undefined; proyectoId?: string | undefined; autonomia?: string; lateral?: boolean; sesionId?: string }) {
     const eventos: EventoAgente[] = []
-    let sesionFinal = sesionId
-    const nombreProyecto = proyectoId ? (await this.d.proyectos()).find((x) => x.id === proyectoId)?.nombre : undefined
+    let sesionFinal = o.sesionId
     const guardar = async (fin: Extract<EventoAgente, { tipo: 'fin' }>): Promise<void> => {
       if (!sesionFinal) return
       const mensajeId = eventos.find((e): e is Extract<EventoAgente, { tipo: 'inicio' }> => e.tipo === 'inicio' && !e.profundidad)?.mensajeId
       const turno: TurnoGuardado = {
-        prompt,
-        modo: 'chat',
-        destino: nombreProyecto ?? 'general',
+        prompt: o.prompt,
+        modo: o.modo,
+        destino: o.destino ?? 'general',
         raiz: 'asistente',
         eventos: eventos.filter((e) => e.tipo !== 'texto_delta'),
         estado: fin.resultado.estado,
         ...(fin.resultado.error ? { error: fin.resultado.error } : {}),
-        ...(proyectoId ? { proyectoId } : {}),
-        ...(autonomia !== 'preguntar' ? { autonomia } : {}),
-        ...(mensajeId ? { mensajeId } : {})
+        ...(o.proyectoId ? { proyectoId: o.proyectoId } : {}),
+        ...(o.autonomia && o.autonomia !== 'preguntar' ? { autonomia: o.autonomia as never } : {}),
+        ...(mensajeId && !o.lateral ? { mensajeId } : {}),
+        ...(o.lateral ? { lateral: true } : {})
       }
       const previa = await this.d.nucleo.sesiones.transcripcion(sesionFinal).catch(() => undefined)
-      await this.d.nucleo.sesiones.guardarTranscripcion(sesionFinal, [...(previa?.transcripcion ?? []), turno], proyectoId)
+      // Una pregunta lateral suele acabar antes que la tarea a la que pregunta: si la conversación aún no está guardada, espera y
+      // se guarda tras el turno de la tarea (si no, abriría la conversación con su título y saldría antes que la tarea).
+      if (o.lateral && !previa?.transcripcion.length) {
+        this.lateralesPendientes.set(sesionFinal, [...(this.lateralesPendientes.get(sesionFinal) ?? []), turno])
+        return
+      }
+      const laterales = o.lateral ? [] : (this.lateralesPendientes.get(sesionFinal) ?? [])
+      this.lateralesPendientes.delete(sesionFinal)
+      await this.d.nucleo.sesiones.guardarTranscripcion(sesionFinal, [...(previa?.transcripcion ?? []), turno, ...laterales], o.proyectoId)
     }
-    const r = await this.d.nucleo.ejecutar(sol, (ev) => {
-      this.d.nucleo.registrarArchivoTocado?.(proyectoId, ev)
-      eventos.push(ev)
-      const emitir = () => busAsistente.emitir({ tipo: 'evento', evento: ev, ...(proyectoId ? { proyectoId } : {}) })
-      if (ev.tipo === 'fin' && !ev.profundidad) void guardar(ev).catch(() => undefined).finally(emitir)
-      else emitir()
-    })
-    sesionFinal = r.sesionId
-    busAsistente.emitir({ tipo: 'iniciada', ejecucionId: r.ejecucionId, sesionId: r.sesionId, prompt, origen: 'celular', ...(proyectoId ? { proyectoId } : {}) })
-    this.anotar(controladorId, `Envió un mensaje al Asistente: «${prompt.slice(0, 60)}${prompt.length > 60 ? '…' : ''}»`)
+    return {
+      alEvento: (ev: EventoAgente): void => {
+        if (!o.lateral) this.d.nucleo.registrarArchivoTocado?.(o.proyectoId, ev)
+        eventos.push(ev)
+        const emitir = () => busAsistente.emitir({ tipo: 'evento', evento: ev, ...(o.proyectoId ? { proyectoId: o.proyectoId } : {}) })
+        if (ev.tipo === 'fin' && !ev.profundidad) void guardar(ev).catch(() => undefined).finally(emitir)
+        else emitir()
+      },
+      iniciada: (ejecucionId: string, sesionId: string | undefined): void => {
+        sesionFinal = sesionId || sesionFinal
+        busAsistente.emitir({ tipo: 'iniciada', ejecucionId, sesionId: sesionFinal ?? '', prompt: o.prompt, origen: 'celular', ...(o.proyectoId ? { proyectoId: o.proyectoId } : {}) })
+      }
+    }
+  }
+
+  /** `/nombre` de un comando ejecutable del proyecto: la misma tubería que en el escritorio (lo destructivo pide aprobación). */
+  private async ejecutarComando(controladorId: string, proyectoId: string, nombre: string, argumentos: string, linea: string): Promise<EjecucionIniciada> {
+    if (!this.d.nucleo.ejecutarComando) throw new ErrorRemoto('Este Odesk Code no puede ejecutar comandos desde el celular.', 'metodo')
+    const seguir = this.seguidor({ prompt: linea, modo: 'chat', proyectoId })
+    const r = await this.d.nucleo.ejecutarComando(proyectoId, nombre, argumentos, seguir.alEvento)
+    seguir.iniciada(r.ejecucionId, undefined)
+    this.anotar(controladorId, `Ejecutó /${nombre}`)
+    return { ejecucionId: r.ejecucionId, sesionId: '' }
+  }
+
+  /** «Preguntar ahora»: responde sobre la tarea en marcha sin pararla (o la ajusta). Se guarda como turno lateral. */
+  private async lateral(controladorId: string, p: Record<string, unknown>): Promise<EjecucionIniciada> {
+    const ejecucionId = texto(p.ejecucionId, 100)
+    const prompt = texto(p.prompt, 20_000)?.trim()
+    if (!ejecucionId || !prompt) throw new ErrorRemoto('Falta la pregunta o la tarea.', 'entrada')
+    const viva = this.vivas.get(ejecucionId)
+    if (!viva) throw new ErrorRemoto('Esa tarea ya terminó: envíalo como mensaje normal.', 'no-encontrado')
+    if (!this.d.nucleo.preguntarLateral) throw new ErrorRemoto('Este Odesk Code no admite preguntas laterales.', 'metodo')
+    const seguir = this.seguidor({ prompt, modo: 'chat', proyectoId: viva.proyectoId, lateral: true, ...(viva.sesionId ? { sesionId: viva.sesionId } : {}) })
+    let r: EjecucionIniciada
+    try {
+      r = await this.d.nucleo.preguntarLateral(ejecucionId, prompt, seguir.alEvento, idsAdjuntos(p.adjuntos))
+    } catch (e) {
+      throw new ErrorRemoto((e as Error).message, 'entrada')
+    }
+    seguir.iniciada(r.ejecucionId, viva.sesionId)
+    this.anotar(controladorId, `Preguntó sobre la tarea: «${prompt.slice(0, 60)}»`)
     return r
+  }
+
+  /**
+   * «Deshacer cambios» de un turno: sin `confirmar` solo informa de qué archivos cambiarían; con `confirmar` (y la contraseña del
+   * equipo) devuelve los archivos a como estaban antes de ese mensaje.
+   */
+  private async deshacer(controladorId: string, p: Record<string, unknown>): Promise<unknown> {
+    const sesionId = texto(p.sesionId, 100)
+    const mensajeId = texto(p.mensajeId, 100)
+    if (!sesionId || !mensajeId) throw new ErrorRemoto('Falta la conversación o el mensaje.', 'entrada')
+    if (!this.d.nucleo.rebobinar) throw new ErrorRemoto('Este Odesk Code no puede deshacer cambios desde el celular.', 'metodo')
+    if ([...this.vivas.values()].some((v) => v.sesionId === sesionId)) throw new ErrorRemoto('Esa conversación sigue trabajando: detenla antes de deshacer.', 'entrada')
+    if (p.confirmar !== true) return this.d.nucleo.rebobinar(sesionId, mensajeId, true)
+    if (p.password === undefined) throw new ErrorRemoto('Deshacer devuelve archivos del proyecto a como estaban antes de ese mensaje.', 'confirmar')
+    await this.comprobarContrasena(controladorId, p.password, (pw) => this.d.verificarPassword(pw))
+    const r = await this.d.nucleo.rebobinar(sesionId, mensajeId, false)
+    this.anotar(controladorId, 'Deshizo los cambios de un mensaje')
+    return r
+  }
+
+  /** Subida de un adjunto por trozos (los sobres del relevo tienen tope): inicio → trozos en orden → fin. */
+  private async adjunto(controladorId: string, p: Record<string, unknown>): Promise<unknown> {
+    const ahora = this.ahora()
+    for (const [id, s] of this.subidas) if (s.caduca < ahora) this.subidas.delete(id)
+    if (p.accion === 'inicio') {
+      const nombre = texto(p.nombre, 200)?.replace(/[\\/]/g, '_')
+      const bytes = Number(p.bytes)
+      if (!nombre || !Number.isInteger(bytes) || bytes <= 0) throw new ErrorRemoto('Falta el nombre o el tamaño del archivo.', 'entrada')
+      if (bytes > MAX_ADJUNTO_BYTES) throw new ErrorRemoto(`El archivo es demasiado grande (máximo ${MAX_ADJUNTO_BYTES / 1024 / 1024} MB).`, 'entrada')
+      if ([...this.subidas.values()].filter((s) => s.de === controladorId).length >= 5) throw new ErrorRemoto('Hay demasiadas subidas a medias.', 'entrada')
+      const id = randomUUID()
+      this.subidas.set(id, { de: controladorId, nombre, bytes, trozos: [], recibidos: 0, caduca: ahora + 10 * 60_000 })
+      return { id, trozo: TROZO_ADJUNTO_BYTES }
+    }
+    const id = texto(p.id, 64)
+    const s = id ? this.subidas.get(id) : undefined
+    if (!id || !s || s.de !== controladorId) throw new ErrorRemoto('Esa subida no existe o caducó.', 'no-encontrado')
+    if (p.accion === 'trozo') {
+      if (Number(p.n) !== s.trozos.length) throw new ErrorRemoto('Trozo fuera de orden.', 'entrada')
+      const datos = Buffer.from(String(p.datos ?? ''), 'base64')
+      if (!datos.length || datos.length > TROZO_ADJUNTO_BYTES || s.recibidos + datos.length > s.bytes) throw new ErrorRemoto('Trozo no válido.', 'entrada')
+      s.trozos.push(datos)
+      s.recibidos += datos.length
+      return { recibidos: s.recibidos }
+    }
+    if (p.accion === 'fin') {
+      this.subidas.delete(id)
+      if (s.recibidos !== s.bytes) throw new ErrorRemoto('El archivo llegó incompleto.', 'entrada')
+      if (!this.d.nucleo.adjuntos) throw new ErrorRemoto('Este Odesk Code no admite adjuntos desde el celular.', 'metodo')
+      try {
+        return await this.d.nucleo.adjuntos.guardar(s.nombre, new Uint8Array(Buffer.concat(s.trozos)))
+      } catch (e) {
+        throw new ErrorRemoto((e as Error).message, 'entrada')
+      }
+    }
+    throw new ErrorRemoto('Acción desconocida.', 'entrada')
+  }
+
+  /** Lo que necesita el chat del celular: modelos, ajustes del ámbito y comandos «/». */
+  private async opciones(p: Record<string, unknown>): Promise<unknown> {
+    const proyectoId = texto(p.proyectoId, 64) || undefined
+    const [modelos, ajustes, comandos] = await Promise.all([
+      this.d.nucleo.modelos().catch(() => []),
+      this.d.ajustes(proyectoId ?? 'global').catch((): AjustesAsistente => ({})),
+      this.d.nucleo.comandos?.(proyectoId).catch(() => []) ?? Promise.resolve([])
+    ])
+    return {
+      modelos: modelos.map((m) => ({ id: m.id, ...('nombre' in m && typeof m.nombre === 'string' ? { nombre: m.nombre } : {}) })),
+      ajustes: { modelo: ajustes.modelo ?? null, autonomia: ajustes.autonomia ?? AUTONOMIA_POR_DEFECTO, esfuerzo: ajustes.esfuerzo ?? ESFUERZO_POR_DEFECTO },
+      comandos: listaComandos(comandos)
+    }
   }
 
   /** Verifica la contraseña del equipo con freno de fuerza bruta por celular. */
@@ -572,8 +749,10 @@ export class ServicioRemoto {
 
   private async herramienta(controladorId: string, p: Record<string, unknown>): Promise<ResultadoHerramienta> {
     const nombre = texto(p.nombre, 64)
-    if (!nombre || !HERRAMIENTAS_APP.some((h) => h.nombre === nombre)) throw new ErrorRemoto('Herramienta no permitida.', 'metodo')
     const args = p.args && typeof p.args === 'object' ? (p.args as Record<string, unknown>) : {}
+    const extra = HERRAMIENTAS_EXTRA.find((h) => h.nombre === nombre)
+    if (nombre && extra) return this.herramientaExtra(controladorId, extra, args, p.password)
+    if (!nombre || !HERRAMIENTAS_APP.some((h) => h.nombre === nombre)) throw new ErrorRemoto('Herramienta no permitida.', 'metodo')
     // Lo que cierra, para, quita… pide la contraseña del equipo (antes de tocar nada).
     const pregunta = confirmacionApp(nombre, args)
     if (pregunta) {
@@ -590,6 +769,24 @@ export class ServicioRemoto {
     const nombreCel = this.cargar().autorizados[controladorId]?.nombre ?? 'Celular'
     const r = await this.d.ejecutarHerramienta(this.d.control(), nombre, args, { cliente: `Celular «${nombreCel}»` }, async () => !!pregunta)
     this.anotar(controladorId, `Usó ${nombre}`)
+    return r
+  }
+
+  /**
+   * Tareas, git, GitHub y memoria (las del MCP `odesk` que no son de la app). Lo que publica o es destructivo
+   * (`esDestructiva`) y lo de riesgo «ejecucion» (enviar, traer) piden la contraseña del equipo.
+   */
+  private async herramientaExtra(controladorId: string, def: (typeof HERRAMIENTAS_EXTRA)[number], args: Record<string, unknown>, password: unknown): Promise<ResultadoHerramienta> {
+    if (!this.d.nucleo.ejecutarOdesk) throw new ErrorRemoto('Este Odesk Code no expone esa herramienta al celular.', 'metodo')
+    const pregunta = esDestructiva(def.nombre, args) ?? (def.riesgo === 'ejecucion' ? `${def.descripcion.split('.')[0]}.` : null)
+    if (pregunta) {
+      if (password === undefined) throw new ErrorRemoto(pregunta, 'confirmar')
+      await this.comprobarContrasena(controladorId, password, (pw) => this.d.verificarPassword(pw))
+    }
+    const proyectoId = typeof args.proyecto_id === 'string' && args.proyecto_id ? args.proyecto_id : undefined
+    const nombreCel = this.cargar().autorizados[controladorId]?.nombre ?? 'Celular'
+    const r = await this.d.nucleo.ejecutarOdesk(def.nombre, args, { ...(proyectoId ? { proyectoId } : {}), cliente: `Celular «${nombreCel}»` })
+    if (def.riesgo !== 'lectura') this.anotar(controladorId, `Usó ${def.nombre}`)
     return r
   }
 

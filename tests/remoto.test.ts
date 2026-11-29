@@ -72,6 +72,25 @@ describe('cifrado del control remoto', () => {
 })
 
 describe('turnos compactos para el celular', () => {
+  it('lleva el mensajeId (para deshacer) y el plan de TodoWrite; el turno guardado conserva mensajeId y lateral', () => {
+    const base = { ejecucionId: 'e', agente: 'a', profundidad: 0 }
+    let t = turnoNuevo('haz algo')
+    t = aplicarEvento(t, reducirEvento({ ...base, tipo: 'inicio', prompt: 'haz algo', mensajeId: 'm-1' })!)
+    t = aplicarEvento(
+      t,
+      reducirEvento({
+        ...base,
+        tipo: 'herramienta_inicio',
+        llamada: { id: 'h1', nombre: 'TodoWrite', entrada: { todos: [{ content: 'Leer', status: 'completed' }, { content: 'Editar', activeForm: 'Editando', status: 'in_progress' }, { content: 'Probar', status: 'pending' }] } }
+      })!
+    )
+    expect(t.mensajeId).toBe('m-1')
+    expect(t.plan).toEqual([{ texto: 'Leer', estado: 'hecho' }, { texto: 'Editando', estado: 'en_curso' }, { texto: 'Probar', estado: 'pendiente' }])
+    // El inicio de un subagente no pisa el mensajeId.
+    expect(reducirEvento({ ...base, profundidad: 1, tipo: 'inicio', prompt: 'sub', mensajeId: 'm-sub' })).not.toHaveProperty('mensajeId')
+    expect(turnoDesdeGuardado({ prompt: 'p', estado: 'completado', eventos: [], mensajeId: 'm-9', lateral: true })).toMatchObject({ mensajeId: 'm-9', lateral: true })
+  })
+
   it('reduce los eventos y arma el turno igual en vivo que desde la transcripción', () => {
     const eventos = [
       { tipo: 'inicio', ejecucionId: 'e1', agente: 'asistente', profundidad: 0, prompt: 'hola' },
@@ -145,6 +164,8 @@ function montar(extra: Partial<DepsRemoto> = {}) {
   const herramientas: string[] = []
   const estados: unknown[] = []
   const guardadas: { id: string; turnos: number }[] = []
+  const llamadas: { que: string; args: unknown[] }[] = []
+  const anotar = (que: string, ...args: unknown[]) => void llamadas.push({ que, args })
   const deps: DepsRemoto = {
     archivo: join(dir, 'remoto.json'),
     cifrador: { disponible: () => true, cifrar: (t) => `cif:${Buffer.from(t).toString('base64')}`, descifrar: (c) => Buffer.from(c.slice(4), 'base64').toString() },
@@ -168,9 +189,18 @@ function montar(extra: Partial<DepsRemoto> = {}) {
             : undefined,
         guardarTranscripcion: async (id, turnos) => void guardadas.push({ id, turnos: turnos.length })
       },
-      modelos: async () => [{ id: 'claude-sonnet-5-5' }]
+      modelos: async () => [{ id: 'claude-sonnet-5-5' }],
+      comandos: async () => [
+        { nombre: 'resumen', descripcion: 'Resume', tipo: 'prompt', plantilla: 'Resume esto: $ARGUMENTOS' },
+        { nombre: 'pruebas', descripcion: 'Corre las pruebas', tipo: 'ejecutable', comando: ['pnpm', 'test'] }
+      ],
+      ejecutarComando: async (p, nombre, args, alEvento) => (anotar('comando', p, nombre, args), emisores.push(alEvento), { ejecucionId: 'ej-cmd' }),
+      preguntarLateral: async (id, prompt, alEvento) => (anotar('lateral', id, prompt), emisores.push(alEvento), { ejecucionId: 'ej-lat', sesionId: 'ses-nueva' }),
+      rebobinar: async (sesionId, mensajeId, soloVer) => (anotar('rebobinar', sesionId, mensajeId, soloVer), { archivos: ['a.ts'], soloVer }),
+      adjuntos: { guardar: async (nombre, datos) => (anotar('adjunto', nombre, Buffer.from(datos).toString()), { id: 'adj1', nombre, tipo: 'texto', mime: 'text/plain', bytes: datos.length, tokens: 1 }) },
+      ejecutarOdesk: async (nombre, entrada, ctx) => (anotar('odesk', nombre, entrada, ctx), { texto: `odesk ${nombre}` })
     },
-    proyectos: async () => [{ id: 'p1', nombre: 'Web', ruta: '/home/x/dev/web' }],
+    proyectos: async () => [{ id: 'p1', nombre: 'Web', ruta: '/home/x/dev/web', grupoId: 'g1' }],
     ajustes: async () => ({ autonomia: 'preguntar' }),
     control: () => ({ ejecutar: async (n) => (herramientas.push(n), { texto: `hecho ${n}` }) }),
     ejecutarHerramienta: async (control, nombre, entrada, ctx, confirmar) => {
@@ -185,7 +215,7 @@ function montar(extra: Partial<DepsRemoto> = {}) {
     ...extra
   }
   const servicio = new ServicioRemoto(deps)
-  return { servicio, deps, dir, conexion: () => conexion, ejecutadas, emisores, respuestas, herramientas, estados, guardadas }
+  return { servicio, deps, dir, conexion: () => conexion, ejecutadas, emisores, respuestas, herramientas, estados, guardadas, llamadas }
 }
 
 /** Celular emulado: guarda su identidad, se vincula con el QR y habla por sobres cifrados. */
@@ -423,6 +453,103 @@ describe('ServicioRemoto', () => {
     expect(await escribir()).toMatchObject({ ok: false, codigo: 'confirmar' })
     expect(m.herramientas).toEqual(['terminal_leer', 'terminal_escribir', 'terminal_escribir'])
     expect(m.servicio.estado().actividad.map((a) => a.accion)).toContain('Desbloqueó las terminales')
+  })
+
+  it('enviar: comandos «/», adjuntos, flujo y grupo como en el escritorio', async () => {
+    const cel = await vinculado()
+    expect(await cel.pedir('enviar', { prompt: '/resumen el login', proyectoId: 'p1' })).toMatchObject({ ok: true })
+    expect(m.ejecutadas.at(-1)).toMatchObject({ prompt: 'Resume esto: el login', proyectoId: 'p1' })
+    expect(await cel.pedir('enviar', { prompt: '/flujo añade logout', proyectoId: 'p1' })).toMatchObject({ ok: true })
+    expect(m.ejecutadas.at(-1)).toMatchObject({ prompt: 'añade logout', modo: 'flujo' })
+    expect(await cel.pedir('enviar', { prompt: '/flujo algo' })).toMatchObject({ ok: false, codigo: 'entrada', error: expect.stringContaining('proyecto') })
+    expect(await cel.pedir('enviar', { prompt: '/modo autonomo' })).toMatchObject({ ok: false, error: expect.stringContaining('selector') })
+    expect(await cel.pedir('enviar', { prompt: '/inventado' })).toMatchObject({ ok: false, error: expect.stringContaining('No existe') })
+    expect(await cel.pedir('enviar', { prompt: '/compact' })).toMatchObject({ ok: true })
+    expect(m.ejecutadas.at(-1)!.prompt).toBe('/compact')
+    expect(await cel.pedir('enviar', { prompt: '/pruebas --watch', proyectoId: 'p1' })).toMatchObject({ ok: true, datos: { ejecucionId: 'ej-cmd' } })
+    expect(m.llamadas.find((l) => l.que === 'comando')!.args).toEqual(['p1', 'pruebas', '--watch'])
+    expect(await cel.pedir('enviar', { prompt: '', adjuntos: ['adj1', '../malo', 7] })).toMatchObject({ ok: true })
+    expect(m.ejecutadas.at(-1)).toMatchObject({ prompt: 'Revisa los archivos adjuntos.', adjuntos: ['adj1'] })
+    expect(await cel.pedir('enviar', { prompt: 'hola', grupoId: 'g-no' })).toMatchObject({ ok: false, codigo: 'no-encontrado' })
+    expect(await cel.pedir('enviar', { prompt: 'hola grupo', grupoId: 'g1' })).toMatchObject({ ok: true })
+    expect(m.ejecutadas.at(-1)).toMatchObject({ prompt: 'hola grupo', grupoId: 'g1' })
+    expect(m.ejecutadas.at(-1)).not.toHaveProperty('proyectoId')
+  })
+
+  it('opciones del chat: modelos, ajustes y comandos «/» (sin los que solo valen en la interfaz)', async () => {
+    const cel = await vinculado()
+    const r = await cel.pedir('opciones', { proyectoId: 'p1' })
+    expect(r).toMatchObject({ ok: true, datos: { modelos: [{ id: 'claude-sonnet-5-5' }], ajustes: { autonomia: 'preguntar' } } })
+    const nombres = ((r as { datos: { comandos: { nombre: string }[] } }).datos.comandos).map((c) => c.nombre)
+    expect(nombres).toEqual(expect.arrayContaining(['flujo', 'plan', 'compact', 'resumen', 'pruebas']))
+    expect(nombres).not.toContain('modo')
+  })
+
+  it('adjuntos por trozos: en orden, completos y del mismo celular', async () => {
+    const cel = await vinculado()
+    const ini = (await cel.pedir('adjunto', { accion: 'inicio', nombre: 'notas/../x.txt', bytes: 10 })) as { ok: true; datos: { id: string } }
+    const id = ini.datos.id
+    expect(await cel.pedir('adjunto', { accion: 'trozo', id, n: 1, datos: Buffer.from('hola').toString('base64') })).toMatchObject({ ok: false, error: 'Trozo fuera de orden.' })
+    expect(await cel.pedir('adjunto', { accion: 'trozo', id, n: 0, datos: Buffer.from('hola ').toString('base64') })).toMatchObject({ ok: true, datos: { recibidos: 5 } })
+    expect(await cel.pedir('adjunto', { accion: 'trozo', id, n: 1, datos: Buffer.from('mundo').toString('base64') })).toMatchObject({ ok: true, datos: { recibidos: 10 } })
+    expect(await cel.pedir('adjunto', { accion: 'fin', id })).toMatchObject({ ok: true, datos: { id: 'adj1' } })
+    expect(m.llamadas.find((l) => l.que === 'adjunto')!.args).toEqual(['notas_.._x.txt', 'hola mundo'])
+    expect(await cel.pedir('adjunto', { accion: 'fin', id })).toMatchObject({ ok: false, codigo: 'no-encontrado' })
+    expect(await cel.pedir('adjunto', { accion: 'inicio', nombre: 'grande.pdf', bytes: 30 * 1024 * 1024 })).toMatchObject({ ok: false, error: expect.stringContaining('demasiado grande') })
+    const otro = (await cel.pedir('adjunto', { accion: 'inicio', nombre: 'a.txt', bytes: 3 })) as { datos: { id: string } }
+    expect(await cel.pedir('adjunto', { accion: 'fin', id: otro.datos.id })).toMatchObject({ ok: false, error: 'El archivo llegó incompleto.' })
+  })
+
+  it('«Preguntar ahora» solo con una tarea viva; «Deshacer» informa sin contraseña y deshace con ella', async () => {
+    const cel = await vinculado()
+    expect(await cel.pedir('lateral', { ejecucionId: 'nada', prompt: '¿vas bien?' })).toMatchObject({ ok: false, codigo: 'no-encontrado' })
+    expect(await cel.pedir('enviar', { prompt: 'tarea larga', sesionId: 's1' })).toMatchObject({ ok: true })
+    expect(await cel.pedir('lateral', { ejecucionId: 'ej1', prompt: '¿vas bien?' })).toMatchObject({ ok: true, datos: { ejecucionId: 'ej-lat' } })
+    expect(m.llamadas.find((l) => l.que === 'lateral')!.args).toEqual(['ej1', '¿vas bien?'])
+    // Con la conversación trabajando no se deshace.
+    expect(await cel.pedir('deshacer', { sesionId: 's1', mensajeId: 'm1' })).toMatchObject({ ok: false, error: expect.stringContaining('sigue trabajando') })
+    m.emisores[0]!({ tipo: 'fin', ejecucionId: 'ej1', agente: 'a', profundidad: 0, resultado: { estado: 'completado' } } as unknown as EventoAgente)
+    m.emisores[1]!({ tipo: 'fin', ejecucionId: 'ej-lat', agente: 'a', profundidad: 0, resultado: { estado: 'completado' } } as unknown as EventoAgente)
+    await esperar(20)
+    // s1 ya estaba guardada: la lateral se guarda al terminar (su turno, luego el de la tarea).
+    expect(m.guardadas.map((g) => g.id)).toEqual(['s1', 's1'])
+    expect(await cel.pedir('deshacer', { sesionId: 's1', mensajeId: 'm1' })).toMatchObject({ ok: true, datos: { soloVer: true } })
+    expect(await cel.pedir('deshacer', { sesionId: 's1', mensajeId: 'm1', confirmar: true })).toMatchObject({ ok: false, codigo: 'confirmar' })
+    expect(await cel.pedir('deshacer', { sesionId: 's1', mensajeId: 'm1', confirmar: true, password: 'clave-buena' })).toMatchObject({ ok: true, datos: { soloVer: false } })
+  })
+
+  it('una pregunta lateral en una conversación nueva se guarda después del turno de su tarea', async () => {
+    const guardados: { id: string; prompts: string[] }[] = []
+    let transcripciones: Record<string, { prompt: string }[]> = {}
+    m = montar()
+    m.deps.nucleo.sesiones.transcripcion = async (id) => (transcripciones[id] ? ({ id, titulo: '', creada: '', actualizada: '', transcripcion: transcripciones[id] } as never) : undefined)
+    m.deps.nucleo.sesiones.guardarTranscripcion = async (id, turnos) => {
+      transcripciones = { ...transcripciones, [id]: turnos as never }
+      guardados.push({ id, prompts: turnos.map((t) => t.prompt) })
+    }
+    const cel = await vinculado()
+    expect(await cel.pedir('enviar', { prompt: 'tarea nueva' })).toMatchObject({ ok: true, datos: { sesionId: 'ses-nueva' } })
+    expect(await cel.pedir('lateral', { ejecucionId: 'ej1', prompt: '¿qué haces?' })).toMatchObject({ ok: true })
+    const fin = (ejecucionId: string) => ({ tipo: 'fin', ejecucionId, agente: 'a', profundidad: 0, resultado: { estado: 'completado' } }) as unknown as EventoAgente
+    m.emisores[1]!(fin('ej-lat')) // la lateral acaba primero
+    await esperar(20)
+    expect(guardados).toEqual([])
+    m.emisores[0]!(fin('ej1'))
+    await esperar(20)
+    expect(guardados).toEqual([{ id: 'ses-nueva', prompts: ['tarea nueva', '¿qué haces?'] }])
+  })
+
+  it('tareas, git y memoria por «herramienta»: lo que publica o es destructivo pide contraseña; credenciales nunca', async () => {
+    const cel = await vinculado()
+    expect(await cel.pedir('herramienta', { nombre: 'git_estado', args: { proyecto_id: 'p1' } })).toMatchObject({ ok: true, datos: { texto: 'odesk git_estado' } })
+    expect(m.llamadas.find((l) => l.que === 'odesk')!.args[2]).toEqual({ proyectoId: 'p1', cliente: 'Celular «Pixel»' })
+    expect(await cel.pedir('herramienta', { nombre: 'listar_tareas', args: {} })).toMatchObject({ ok: true })
+    expect(await cel.pedir('herramienta', { nombre: 'git_enviar', args: { proyecto_id: 'p1' } })).toMatchObject({ ok: false, codigo: 'confirmar' })
+    expect(await cel.pedir('herramienta', { nombre: 'git_enviar', args: { proyecto_id: 'p1' }, password: 'clave-buena' })).toMatchObject({ ok: true })
+    expect(await cel.pedir('herramienta', { nombre: 'credenciales_obtener', args: { nombre: 'x' } })).toMatchObject({ ok: false, codigo: 'metodo' })
+    const lista = (await cel.pedir('herramientas')) as { datos: { nombre: string }[] }
+    expect(lista.datos.map((h) => h.nombre)).toEqual(expect.arrayContaining(['git_commit', 'listar_tareas', 'odesk_proyectos']))
+    expect(lista.datos.map((h) => h.nombre)).not.toContain('credenciales_obtener')
   })
 
   it('ve las ejecuciones lanzadas desde la interfaz del escritorio (bus) y puede aprobarlas', async () => {
