@@ -89,6 +89,7 @@ import { planClaudeMd } from './claude-md'
 import { AVISO_SUBAGENTES, GUIA_ACCIONES, GUIA_COPIABLE, GUIA_CREDENCIALES, GUIA_RESPUESTAS, GUIA_TRABAJO, guiaNavegador, guiaRecursos } from './avisos'
 import { registrarIntegradas } from './tools/integradas'
 import { RegistroHerramientas } from './tools/registro'
+import { tituloDeRespuesta } from './titulo'
 
 /** Clave de API: variable de entorno o `ANTHROPIC_API_KEY` en el `env` del proveedor «claude». */
 async function claveAnthropic(): Promise<string | undefined> {
@@ -986,7 +987,7 @@ export class Nucleo {
         { ...(carpeta ? { carpeta } : {}), timeoutMs: 40_000 }
       )
       r.uso.forEach((x) => void this.medidor.registrar(x.modelo, x.uso, { cache: x.cache, costo: x.costo }))
-      const titulo = r.texto.split('\n')[0]!.replace(/^["'«“]+|["'»”.]+$/g, '').trim().slice(0, 70)
+      const titulo = tituloDeRespuesta(r.texto)
       if (!titulo) return
       this.titulosPendientes.set(sesionId, titulo)
       await this.aplicarTitulo(sesionId)
