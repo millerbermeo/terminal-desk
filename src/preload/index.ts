@@ -85,6 +85,7 @@ const api: ApiCentro = {
     programadas: (o) => ipcRenderer.invoke(Canales.coreProgramadas, o),
     sesionTranscripcion: (id, turnos, proyectoId) => ipcRenderer.invoke(Canales.coreSesionTranscripcion, id, turnos, proyectoId),
     sesionBorrar: (id) => ipcRenderer.invoke(Canales.coreSesionBorrar, id),
+    navegadorSesion: (id, vaciar) => ipcRenderer.invoke(Canales.coreNavegadorSesion, id, vaciar),
     memoriaListar: (proyectoId) => ipcRenderer.invoke(Canales.coreMemoriaListar, proyectoId),
     memoriaGuardar: (entrada, proyectoId) => ipcRenderer.invoke(Canales.coreMemoriaGuardar, entrada, proyectoId),
     memoriaEliminar: (id, proyectoId) => ipcRenderer.invoke(Canales.coreMemoriaEliminar, id, proyectoId),

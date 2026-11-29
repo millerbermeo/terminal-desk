@@ -36,6 +36,7 @@ import { alExterno, tomarExternos } from '../agente/externos'
 import { Cargando } from './Cargando'
 import { EstadoVivo, GrupoHerramientas } from './ActividadAgente'
 import { IconoTrabajo, PanelTrabajo } from './PanelTrabajo'
+import { ItemVaciarCapturas } from './VaciarCapturas'
 import { agruparEventos } from '../agente/actividad'
 import { AccionesChat, Markdown } from './Markdown'
 import { RevisionCambios } from './RevisionCambios'
@@ -1728,6 +1729,7 @@ export function ChatAgente({ datos, agente, proyectoFijo }: Props) {
                   <ItemMenu indice={3} icono={<IconoChincheta />} texto="Contexto fijado" detalle="Archivos y notas que tiene siempre presentes" activo={editarFijado} onClick={() => { cerrar(); setEditarFijado(true) }} />
                   <ItemMenu indice={4} icono={<IconoProgramada />} texto="Tareas programadas" detalle="Que el Asistente haga algo solo, cada cierto tiempo" disabled={proyectosProgramables.length === 0} onClick={() => { cerrar(); setVerProgramadas(true) }} />
                   <ItemMenu indice={5} icono={<IconoDescargar />} texto="Exportar a Markdown" atajo="Ctrl ⇧ E" disabled={!agente.turnos.some((t) => t.estado !== 'en_curso')} onClick={() => { cerrar(); exportarConversacion() }} />
+                  <ItemVaciarCapturas indice={6} {...(agente.sesionId ? { sesionId: agente.sesionId } : {})} />
                   <div className="cmp-sep" role="separator" />
                   <ItemMenu
                     indice={6}

@@ -19,6 +19,7 @@ import { activarRecurso, comandoConAgentes, eliminarRecurso, guardarRecurso, lee
 import { resolverPerfil } from './migracion'
 import { mantenerCavemanActualizado } from './caveman'
 import { mantenerNavegadorPlaywright } from './playwright'
+import { CADA_LIMPIEZA_MS } from './core/mcp/navegador-sesion'
 import { instalarZoom } from './zoom'
 import { repararWorktrees } from './core/git/reparar'
 import { ejecutarOperacionGitHub } from './github/operaciones'
@@ -1033,6 +1034,9 @@ app.whenReady().then(() => {
   void limpiarSesiones()
   mantenerCavemanActualizado()
   mantenerNavegadorPlaywright()
+  // Capturas y demás archivos de Playwright de conversaciones borradas o sin uso hace días: al arrancar (sin frenarlo) y cada 6 h.
+  setTimeout(() => void nucleo.limpiarNavegadores(), 20_000).unref()
+  setInterval(() => void nucleo.limpiarNavegadores(), CADA_LIMPIEZA_MS).unref()
   void nucleo.iniciarMcp()
   void nucleo.adjuntos.limpiar().catch(() => undefined) // adjuntos de más de 30 días
   principal = crearVentana()

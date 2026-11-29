@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { DIR } from '../../proyectos'
+import { dirNavegadorSesion, dirSalidaSesion } from './navegador-sesion'
 
 const ARCHIVO = join(DIR, 'mcp.json')
 
@@ -52,32 +53,46 @@ export function puertoNavegador(clave: string): number {
 
 const mismosArgs = (a: string[], b: string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])
 
+/** Tope de lo que guarda Playwright por conversación: al pasarlo borra él mismo lo más viejo. */
+export const MAX_SALIDA_PLAYWRIGHT = 64 * 1024 * 1024
+
 /**
- * Une Playwright y Chrome DevTools en un solo navegador: el Chromium de Playwright abre además un puerto de depuración (solo
- * 127.0.0.1) y chrome-devtools-mcp se conecta a él (`--browserUrl`). La conexión es perezosa: hasta que Playwright abre una página,
- * las herramientas de DevTools responden «Could not connect to Chrome». Solo si ambos son los de serie (sin args propios en mcp.json).
+ * Prepara el Playwright de serie de una conversación (`clave`):
+ * - Todo lo que genera (capturas, snapshots, logs, PDFs) va a `~/.odesk-agent/navegador/<clave>/salida/` (`navegador-sesion.ts`), nunca
+ *   al proyecto: `outputDir` para los nombres automáticos y `cwd` del servidor para los explícitos («header.png»), que Playwright
+ *   resuelve contra su directorio de trabajo. Rutas absolutas en sus respuestas para que el modelo pueda leerlas con `Read`.
+ * - Une Playwright y Chrome DevTools en un solo navegador: el Chromium de Playwright abre además un puerto de depuración (solo
+ *   127.0.0.1) y chrome-devtools-mcp se conecta a él (`--browserUrl`). La conexión es perezosa: hasta que Playwright abre una página,
+ *   las herramientas de DevTools responden «Could not connect to Chrome».
+ * Solo si son los de serie (sin args propios en mcp.json); DevTools apagado = sin puerto CDP, pero con la carpeta por conversación.
  */
 export async function navegadorCompartido(servidores: Record<string, ServidorMcpConfig>, clave: string, dir: string = DIR): Promise<Record<string, ServidorMcpConfig>> {
   const pw = servidores.playwright
   const dt = servidores['chrome-devtools']
-  const seriePw = SERVIDORES_DE_SERIE.playwright!
-  const serieDt = SERVIDORES_DE_SERIE['chrome-devtools']!
-  if (!pw || !dt || pw.deshabilitado || dt.deshabilitado) return servidores
-  if (!mismosArgs(pw.args, seriePw.args) || !mismosArgs(dt.args, serieDt.args)) return servidores
+  if (!pw || pw.deshabilitado || pw.cwd || !mismosArgs(pw.args, SERVIDORES_DE_SERIE.playwright!.args)) return servidores
+  const unir = !!dt && !dt.deshabilitado && mismosArgs(dt.args, SERVIDORES_DE_SERIE['chrome-devtools']!.args)
   const puerto = puertoNavegador(clave)
-  const archivo = join(dir, 'mcp', `playwright-cdp-${puerto}.json`)
-  try {
-    await stat(archivo)
-  } catch {
-    await mkdir(join(dir, 'mcp'), { recursive: true })
+  const salida = dirSalidaSesion(clave, dir)
+  const archivo = join(dirNavegadorSesion(clave, dir), 'playwright.json')
+  const config = {
+    ...(unir ? { browser: { launchOptions: { args: [`--remote-debugging-port=${puerto}`, '--remote-debugging-address=127.0.0.1'] } } } : {}),
+    outputDir: salida,
+    outputMaxSize: MAX_SALIDA_PLAYWRIGHT,
+    filePaths: 'absolute',
+    // Con el cwd en la carpeta de la conversación, sin esto no podría subir (browser_file_upload) archivos del proyecto.
+    allowUnrestrictedFileAccess: true
+  }
+  await mkdir(salida, { recursive: true })
+  const contenido = JSON.stringify(config, null, 2) + '\n'
+  if ((await readFile(archivo, 'utf8').catch(() => '')) !== contenido) {
     const tmp = `${archivo}.${process.pid}.tmp`
-    await writeFile(tmp, JSON.stringify({ browser: { launchOptions: { args: [`--remote-debugging-port=${puerto}`, '--remote-debugging-address=127.0.0.1'] } } }, null, 2) + '\n', 'utf8')
+    await writeFile(tmp, contenido, 'utf8')
     await rename(tmp, archivo)
   }
   return {
     ...servidores,
-    playwright: { ...pw, args: [...pw.args, '--config', archivo] },
-    'chrome-devtools': { ...dt, args: [...dt.args, '--browserUrl', `http://127.0.0.1:${puerto}`] }
+    playwright: { ...pw, args: [...pw.args, '--config', archivo], cwd: salida },
+    ...(unir ? { 'chrome-devtools': { ...dt!, args: [...dt!.args, '--browserUrl', `http://127.0.0.1:${puerto}`] } } : {})
   }
 }
 

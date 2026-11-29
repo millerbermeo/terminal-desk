@@ -158,6 +158,7 @@ export const Canales = {
   coreProgramadas: 'core:programadas',
   coreSesionTranscripcion: 'core:sesion-transcripcion',
   coreSesionBorrar: 'core:sesion-borrar',
+  coreNavegadorSesion: 'core:navegador-sesion',
   coreMemoriaListar: 'core:memoria-listar',
   coreMemoriaGuardar: 'core:memoria-guardar',
   coreMemoriaEliminar: 'core:memoria-eliminar',
@@ -411,6 +412,8 @@ export interface ApiCentro {
     sesionTranscripcion(sesionId: string, turnos: TurnoGuardado[], proyectoId?: string): Promise<void>
     /** Elimina una conversación del historial. */
     sesionBorrar(sesionId: string): Promise<void>
+    /** Bytes de capturas/archivos del navegador de Playwright de la conversación; con `vaciar`, los borra y devuelve lo liberado. */
+    navegadorSesion(sesionId: string, vaciar?: boolean): Promise<number>
     /** Memoria de largo plazo: proyectoId vacío = global (todos los proyectos). */
     memoriaListar(proyectoId?: string): Promise<EntradaMemoria[]>
     memoriaGuardar(entrada: NuevaEntradaMemoria, proyectoId?: string): Promise<EntradaMemoria[]>

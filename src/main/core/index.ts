@@ -58,6 +58,7 @@ import { MODELOS_POR_DEFECTO, Router } from './router/router'
 import { CompresorContexto } from './context/compresion'
 import { MonitorContexto } from './context/monitor'
 import { leerConfigMcp, navegadorCompartido } from './mcp/config'
+import { borrarNavegadorSesion, limpiarNavegadores, tamanoNavegadorSesion, vaciarNavegadorSesion } from './mcp/navegador-sesion'
 import { validarId } from './memory/almacen'
 import { herramientasMemoria } from './memory/herramientas'
 import { MemoriaLargoPlazo } from './memory/largo-plazo'
@@ -168,6 +169,8 @@ export class Nucleo {
   readonly sync = new Sincronizador(servidor)
   readonly sesiones = new MemoriaCortoPlazo(join(DIR, 'conversaciones'), (id, nuevo) => {
     if (nuevo) this.sync.encolar(nuevo.proyectoId, 'chat', id, nuevo as unknown as Record<string, unknown>, Date.parse(nuevo.actualizada) || Date.now())
+    // Borrada (a mano o por la poda): sus capturas y demás archivos del navegador se van con ella.
+    else void borrarNavegadorSesion(id)
   })
   readonly memoria = new MemoriaLargoPlazo(join(DIR, 'memoria'))
   /** Conversaciones que trabajan a la vez en un mismo proyecto: qué hace cada una, para que no se pisen (`coordinacion.ts`). */
@@ -669,7 +672,7 @@ export class Nucleo {
         const claudeMd = await planClaudeMd(cwd, process.env, { sinMemoriaUsuario: true })
         // Texto fijo por equipo (no cambia entre mensajes): no rompe la caché del proceso persistente.
         const extraGeneral = proyecto ? '' : `Esta conversación no es de ningún proyecto: tu carpeta de trabajo (${cwd}) está vacía a propósito. Para trabajar con archivos del usuario usa rutas absolutas (su carpeta personal es ${homedir()}).`
-        const sistema = [sistemaExtra, claudeMd.guia, guiaRecursos(recursos), guiaNavegador(mcpTareas ? Object.keys(externos) : []), extraGrupo, extraGeneral].filter(Boolean).join('\n\n')
+        const sistema = [sistemaExtra, claudeMd.guia, guiaRecursos(recursos), guiaNavegador(mcpTareas ? Object.keys(externos) : [], externos.playwright?.cwd), extraGrupo, extraGeneral].filter(Boolean).join('\n\n')
         // Permisos y preguntas del CLI: salen como confirmaciones del modal (antes, en `-p`, lo no permitido se denegaba sin avisar).
         const alPermiso = crearPermisoCli({
           puerta: this.puerta,
@@ -1455,6 +1458,23 @@ export class Nucleo {
     this.sync.borrar(t?.proyectoId, 'trace', id)
   }
 
+  /** Bytes que ocupan las capturas y demás archivos del navegador de Playwright de una conversación. */
+  navegadorSesionTamano(id: string): Promise<number> {
+    return tamanoNavegadorSesion(validarId(id))
+  }
+
+  /** Vacía las capturas y demás archivos del navegador de una conversación (el navegador sigue funcionando). Bytes liberados. */
+  navegadorSesionVaciar(id: string): Promise<number> {
+    return vaciarNavegadorSesion(validarId(id))
+  }
+
+  /** Al arrancar y cada 6 h: quita lo del navegador de conversaciones que ya no existen y vacía lo viejo (`navegador-sesion.ts`). Nunca lanza. */
+  async limpiarNavegadores(): Promise<void> {
+    const vivas = new Set((await this.sesiones.listar().catch(() => [])).map((s) => s.id))
+    if (vivas.size === 0) return // sin poder listar no se sabe cuáles viven: mejor no borrar nada
+    await limpiarNavegadores(vivas)
+  }
+
   /** Borra una conversación aquí y en los demás equipos (la poda automática de las viejas es solo local). */
   async borrarSesion(id: string): Promise<void> {
     const s = await this.sesiones.obtener(validarId(id))
@@ -1746,6 +1766,7 @@ export function registrarIpcCore(nucleo: Nucleo): void {
   ipcMain.handle(Canales.coreContextoUso, (_e, sesionId: string) => nucleo.contextoUso(validarId(String(sesionId))))
   ipcMain.handle(Canales.coreRebobinar, (_e, sesionId: string, mensajeId: string, soloVer: boolean) => nucleo.rebobinar(validarId(String(sesionId)), String(mensajeId), soloVer === true))
   ipcMain.handle(Canales.coreSesionBorrar, (_e, id: string) => nucleo.borrarSesion(String(id)))
+  ipcMain.handle(Canales.coreNavegadorSesion, (_e, id: string, vaciar?: boolean) => (vaciar ? nucleo.navegadorSesionVaciar(String(id)) : nucleo.navegadorSesionTamano(String(id))))
   ipcMain.handle(Canales.coreMemoriaListar, (_e, proyectoId?: string) => nucleo.memoria.listar(proyectoId || undefined))
   ipcMain.handle(Canales.coreMemoriaGuardar, (_e, entrada: NuevaEntradaMemoria, proyectoId?: string) =>
     nucleo.memoria.guardar(entrada, proyectoId || undefined)

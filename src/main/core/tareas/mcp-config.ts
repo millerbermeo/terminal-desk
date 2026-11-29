@@ -50,13 +50,36 @@ export function servidoresExternos(servidores: Record<string, ServidorMcpConfig>
   return Object.fromEntries(Object.entries(servidores).filter(([nombre, s]) => !s.deshabilitado && nombre !== SERVIDOR_MCP))
 }
 
+/**
+ * Lanzador con `cwd`: el CLI de Claude Code ignora `cwd` en los servidores stdio de `--mcp-config` (probado: arrancan en la carpeta
+ * del proyecto). Este guion de Node se cambia a la carpeta pedida y ejecuta el comando con la misma entrada/salida; reenvía las
+ * señales y sale con el mismo código. En Windows `npx`/`pnpm` son `.cmd` y hace falta el shell (argumentos entre comillas).
+ */
+export const LANZADOR_CWD = [
+  "const { spawn } = require('child_process')",
+  'const [dir, cmd, ...args] = process.argv.slice(1)',
+  'process.chdir(dir)',
+  "const win = process.platform === 'win32'",
+  "const q = (a) => (/[\\s\"&|<>^]/.test(a) ? '\"' + a.replace(/\"/g, '\"\"') + '\"' : a)",
+  "const h = win ? spawn([cmd, ...args].map(q).join(' '), { stdio: 'inherit', shell: true, windowsHide: true }) : spawn(cmd, args, { stdio: 'inherit' })",
+  "h.on('error', (e) => { console.error(String(e)); process.exit(1) })",
+  "h.on('exit', (c, s) => process.exit(c ?? (s ? 1 : 0)))",
+  "for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => h.kill(s))"
+].join('\n')
+
+/** Entrada de `mcpServers` para el CLI; con `cwd`, envuelta en `LANZADOR_CWD` (el CLI no lo aplica por su cuenta). */
+export function entradaCli(s: ServidorMcpConfig): { command: string; args: string[]; env: Record<string, string> } {
+  if (!s.cwd) return { command: s.comando, args: s.args, env: s.env }
+  return { command: 'node', args: ['-e', LANZADOR_CWD, s.cwd, s.comando, ...s.args], env: s.env }
+}
+
 /** Archivo de configuración para `claude --mcp-config` (el nombre lleva el hash del contenido: inmutable, varias sesiones no se pisan). */
 export async function archivoMcpTareas(proyectoId?: string, externos: Record<string, ServidorMcpConfig> = {}): Promise<string | undefined> {
   const base = configMcpTareas(proyectoId)?.mcpServers ?? {}
   if (Object.keys(base).length === 0 && Object.keys(externos).length === 0) return undefined
   const config: ConfigMcpTareas = {
     mcpServers: {
-      ...Object.fromEntries(Object.entries(externos).map(([n, s]) => [n, { command: s.comando, args: s.args, env: s.env, ...(s.cwd ? { cwd: s.cwd } : {}) }])),
+      ...Object.fromEntries(Object.entries(externos).map(([n, s]) => [n, entradaCli(s)])),
       ...base
     }
   }
