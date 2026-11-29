@@ -102,3 +102,7 @@ export const VIGENCIA_QR_MS = 5 * 60_000
 /** Intentos de contraseña fallidos por celular antes de bloquear las aprobaciones un rato. */
 export const MAX_FALLOS_CONTRASENA = 5
 export const BLOQUEO_CONTRASENA_MS = 5 * 60_000
+/** Tras dar la contraseña para escribir en una terminal, ese celular puede seguir escribiendo este tiempo sin repetirla. */
+export const DESBLOQUEO_TERMINALES_MS = 15 * 60_000
+/** Herramientas que, desde el celular, exigen tener las terminales desbloqueadas (ejecutan lo que se escriba). */
+export const HERRAMIENTAS_CON_DESBLOQUEO: ReadonlySet<string> = new Set(['terminal_escribir'])

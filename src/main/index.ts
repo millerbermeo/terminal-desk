@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Notification, session, shell, webContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { homedir, hostname } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import icono from '../../resources/icon.png?asset'
 import type { Proveedor, Recurso } from '@shared/modelos'
 import type { AccionNavegador } from '@shared/navegador'
@@ -41,7 +41,7 @@ import { cambiarPerfil } from './perfiles'
 import { Boveda } from './servidor/boveda'
 import { seccionesSecretas } from './servidor/secretos'
 import { FuenteArchivos, FuenteTareas, SincronizadorCuenta } from './servidor/sync-cuenta'
-import { DIR, MIGRACION_DATOS, rutasLocales, agregarProyectos, carpetaDeProyecto, cambiarCarpetaProyecto, cambiarModo, enlazarCarpetaExistente, fijarEquipoActual, migrarProyectosLocales, eliminarGrupo, eliminarProyecto, moverProyectoAGrupo, renombrarProyecto, leerProyectos, proyectosSinCarpeta, sugerirRutas, validarRuta } from './proyectos'
+import { DIR, MIGRACION_DATOS, rutasLocales, agregarProyectos, carpetaDeProyecto, cambiarCarpetaProyecto, cambiarModo, enlazarCarpetaExistente, fijarEquipoActual, migrarProyectosLocales, crearGrupo, eliminarGrupo, eliminarProyecto, moverProyectoAGrupo, renombrarGrupo, renombrarProyecto, leerProyectos, proyectosSinCarpeta, sugerirRutas, validarRuta } from './proyectos'
 import { configurarMcpTareas } from './core/tareas/mcp-config'
 import { ejecutarOperacionGit } from './core/git/operaciones'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
@@ -538,7 +538,19 @@ const controlApp = new ControlApp({
   consumo: () => nucleo.medidor.resumen(),
   historial: (op, entrada) => ejecutarOperacionHistorial(historial, op, entrada),
   interfaz: (a) => avisarPrincipal(Canales.iaAccion, a),
-  proyectosEdicion: { renombrar: (id, nombre) => renombrarProyecto(id, nombre), moverGrupo: (id, grupoId) => moverProyectoAGrupo(id, grupoId) },
+  proyectosEdicion: {
+    renombrar: (id, nombre) => renombrarProyecto(id, nombre),
+    moverGrupo: (id, grupoId) => moverProyectoAGrupo(id, grupoId),
+    crearGrupo: async (nombre) => ({ id: (await crearGrupo(nombre)).id }),
+    renombrarGrupo: (id, nombre) => renombrarGrupo(id, nombre),
+    eliminarGrupo: (id) => eliminarGrupo(id),
+    agregar: async ({ ruta, nombre, grupoId, modo }) => {
+      const r = await agregarProyectos({ modo: modo ?? 'compartido', ...(grupoId ? { grupoId } : {}), proyectos: [{ nombre, ruta }] })
+      const absoluta = resolve(ruta.replace(/^~(?=$|[\\/])/, homedir()))
+      const p = r.datos.proyectos.find((x) => resolve(x.ruta) === absoluta)
+      return { proyectos: p ? [{ id: p.id, nombre: p.nombre }] : [], errores: [...r.errores.map((x) => x.mensaje), ...(r.avisos ?? [])] }
+    }
+  },
   arranqueConfig: {
     guardar: (proyectoId, comando) => operarArranque('guardar', { proyectoId, comando }),
     eliminar: (proyectoId, id) => operarArranque('eliminar', { proyectoId, id })

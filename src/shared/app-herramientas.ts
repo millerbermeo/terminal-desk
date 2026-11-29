@@ -224,6 +224,41 @@ export const HERRAMIENTAS_APP: readonly DefHerramientaTareas[] = [
     esquema: { type: 'object', properties: { proyecto_id: PROYECTO, grupo_id: t('Id del grupo; vacío o «ninguno» = sin grupo') } },
     riesgo: 'escritura'
   },
+  // ── Grupos y alta de proyectos ──
+  {
+    nombre: 'grupo_crear',
+    descripcion: 'Crea un grupo de proyectos vacío en la cuenta (si ya hay uno con ese nombre, devuelve ese). Luego proyecto_mover_grupo mete proyectos.',
+    esquema: { type: 'object', properties: { nombre: t('Nombre del grupo') }, required: ['nombre'] },
+    riesgo: 'escritura'
+  },
+  {
+    nombre: 'grupo_renombrar',
+    descripcion: 'Cambia el nombre de un grupo (odesk_proyectos da los ids de grupo). No puede chocar con otro grupo.',
+    esquema: { type: 'object', properties: { grupo_id: t('Id del grupo'), nombre: t('Nombre nuevo') }, required: ['grupo_id', 'nombre'] },
+    riesgo: 'escritura'
+  },
+  {
+    nombre: 'grupo_eliminar',
+    descripcion: 'Borra un grupo de la cuenta. Sus proyectos NO se borran: quedan sin grupo.',
+    esquema: { type: 'object', properties: { grupo_id: t('Id del grupo') }, required: ['grupo_id'] },
+    riesgo: 'escritura'
+  },
+  {
+    nombre: 'proyecto_agregar',
+    descripcion:
+      'Añade como proyecto una carpeta que ya existe en este equipo (ruta absoluta o con ~). Si la carpeta ya era un proyecto de la cuenta (.odesk/project.json o mismo remoto git), lo reanuda.',
+    esquema: {
+      type: 'object',
+      properties: {
+        ruta: t('Ruta de la carpeta en este equipo'),
+        nombre: t('Nombre del proyecto (por defecto, el de la carpeta)'),
+        grupo_id: t('Id de un grupo existente (opcional)'),
+        modo: { type: 'string', enum: ['compartido', 'local'], description: 'compartido (por defecto: en la cuenta) o local (solo este equipo)' }
+      },
+      required: ['ruta']
+    },
+    riesgo: 'escritura'
+  },
   // ── Servicios de arranque: configurar ──
   {
     nombre: 'servicio_guardar',
@@ -408,6 +443,8 @@ export function confirmacionApp(nombre: string, e: Record<string, unknown>): str
       return `Restaurar ${String(e.ruta)} a la versión ${String(e.version)} (el estado actual se guarda antes).`
     case 'ajustes_fijar':
       return e.autonomia === 'autonomo' ? 'Poner el Asistente en modo «Autónomo» (ejecuta comandos y edita sin preguntar).' : undefined
+    case 'grupo_eliminar':
+      return `Borrar el grupo ${String(e.grupo_id)} de la cuenta (sus proyectos quedan sin grupo).`
     case 'servicio_eliminar':
       return `Borrar el comando de arranque ${String(e.id)} del proyecto (de la cuenta).`
     case 'comando_eliminar':

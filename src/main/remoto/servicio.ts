@@ -9,6 +9,8 @@ import type { ResultadoHerramienta } from '@shared/core/herramientas'
 import {
   BLOQUEO_CONTRASENA_MS,
   MAX_FALLOS_CONTRASENA,
+  DESBLOQUEO_TERMINALES_MS,
+  HERRAMIENTAS_CON_DESBLOQUEO,
   METODOS_REMOTOS,
   VIGENCIA_QR_MS,
   type ActividadRemota,
@@ -136,6 +138,8 @@ export class ServicioRemoto {
   private readonly vivas = new Map<string, Viva>()
   private readonly huerfanos = new Map<string, EventoRemoto[]>()
   private readonly fallos = new Map<string, { n: number; hasta: number }>()
+  /** Hasta cuándo puede cada celular escribir en las terminales sin volver a dar la contraseña. */
+  private readonly terminalesHasta = new Map<string, number>()
   private readonly deltas = new Map<string, { ev: EventoRemoto & { tipo: 'texto_delta' }; proyectoId?: string; t: ReturnType<typeof setTimeout> }>()
   private actividad: ActividadRemota[] = []
   private error?: string
@@ -575,6 +579,13 @@ export class ServicioRemoto {
     if (pregunta) {
       if (p.password === undefined) throw new ErrorRemoto(pregunta, 'confirmar')
       await this.comprobarContrasena(controladorId, p.password, (pw) => this.d.verificarPassword(pw))
+    }
+    // Escribir en una terminal es ejecutar cualquier comando en este equipo: contraseña la primera vez y queda abierto un rato.
+    if (HERRAMIENTAS_CON_DESBLOQUEO.has(nombre) && !pregunta && (this.terminalesHasta.get(controladorId) ?? 0) <= this.ahora()) {
+      if (p.password === undefined) throw new ErrorRemoto(`Escribir en una terminal ejecuta comandos en este equipo. Escribe la contraseña (queda desbloqueado ${DESBLOQUEO_TERMINALES_MS / 60_000} min).`, 'confirmar')
+      await this.comprobarContrasena(controladorId, p.password, (pw) => this.d.verificarPassword(pw))
+      this.terminalesHasta.set(controladorId, this.ahora() + DESBLOQUEO_TERMINALES_MS)
+      this.anotar(controladorId, 'Desbloqueó las terminales')
     }
     const nombreCel = this.cargar().autorizados[controladorId]?.nombre ?? 'Celular'
     const r = await this.d.ejecutarHerramienta(this.d.control(), nombre, args, { cliente: `Celular «${nombreCel}»` }, async () => !!pregunta)

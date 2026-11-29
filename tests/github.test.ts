@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { confirmacionApp } from '@shared/app-herramientas'
 import { HERRAMIENTAS_GIT } from '@shared/git-herramientas'
 import { HERRAMIENTAS_GITHUB } from '@shared/github-herramientas'
 import { HERRAMIENTAS_ODESK } from '@shared/herramientas-odesk'
@@ -619,9 +620,11 @@ describe('seguridad de las herramientas', () => {
 
   it('no hay herramientas para borrar, descartar, forzar ni fusionar pull requests', () => {
     const nombres = HERRAMIENTAS_ODESK.map((h) => h.nombre)
-    // Excepciones: configuración de Odesk que se gestiona desde el chat (credenciales de prueba, comandos de arranque, comandos «/»).
+    // Excepciones: configuración de Odesk que se gestiona desde el chat (credenciales de prueba, comandos de arranque, comandos «/»,
+    // grupos: borrar uno deja sus proyectos sin grupo, no borra proyectos ni carpetas).
     // Borrar cualquiera pide confirmación siempre (`esDestructiva` / `confirmacionApp`); nada de git ni GitHub.
-    expect(nombres.filter((n) => /borrar|eliminar|descartar|forzar|reset|fusionar|merge|delete/i.test(n)).sort()).toEqual(['comando_eliminar', 'credenciales_eliminar', 'servicio_eliminar'])
+    expect(nombres.filter((n) => /borrar|eliminar|descartar|forzar|reset|fusionar|merge|delete/i.test(n)).sort()).toEqual(['comando_eliminar', 'credenciales_eliminar', 'grupo_eliminar', 'servicio_eliminar'])
+    for (const n of ['comando_eliminar', 'grupo_eliminar', 'servicio_eliminar']) expect(confirmacionApp(n, {}), n).toBeTruthy()
     expect(new Set(nombres).size).toBe(nombres.length)
     for (const h of [...HERRAMIENTAS_GIT, ...HERRAMIENTAS_GITHUB]) expect(['lectura', 'escritura', 'ejecucion']).toContain(h.riesgo)
     expect(HERRAMIENTAS_GIT.filter((h) => h.riesgo === 'ejecucion').map((h) => h.nombre).sort()).toEqual(['git_enviar', 'git_traer'])

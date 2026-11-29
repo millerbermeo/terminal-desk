@@ -20,6 +20,7 @@ Los dos lados abren la conexión hacia el API: funciona detrás de cualquier NAT
 | Servidor comprometido o MITM | El QR lleva la clave pública del PC y un secreto que el servidor nunca ve; el celular prueba conocerlo con HMAC. Todo va en sobres X25519 + HKDF + AES-256-GCM. |
 | Sobre alterado, redirigido o repetido | AAD `dirección|equipo|controlador` y filtro de `id` + `ts` (±5 min). |
 | Acciones peligrosas desde el celular | Toda aprobación del Asistente y toda herramienta de `confirmacionApp` piden la **contraseña del usuario del PC**, verificada en el PC (`sudo -S -k -v`). 5 fallos → bloqueo de 5 min. Rechazar no la pide. |
+| Celular desbloqueado en manos ajenas | Escribir en una terminal (`terminal_escribir`, `HERRAMIENTAS_CON_DESBLOQUEO`) pide la contraseña del PC y deja escribir `DESBLOQUEO_TERMINALES_MS` (15 min) desde ese celular; después la vuelve a pedir. En el shell sigue la barrera de `motivoBloqueoAutonomo`. |
 | Celular perdido | «Desvincular» en el panel del PC (o desde otro celular): deja de enrutarse al momento. |
 
 ## Protocolo dentro de los sobres
@@ -29,6 +30,14 @@ Los dos lados abren la conexión hacia el API: funciona detrás de cualquier NAT
 Métodos: `info`, `proyectos`, `conversaciones`, `transcripcion`, `ejecuciones`, `enviar`, `cancelar`, `responder`, `herramientas`, `herramienta`.
 
 Los eventos del Asistente viajan reducidos (`reducirEvento`): sin entradas enormes, resultados de herramientas recortados, trozos de texto agrupados cada 120 ms. Celular y PC arman los turnos con el mismo `aplicarEvento`.
+
+## Gestión desde el celular
+
+El método `herramienta` expone `HERRAMIENTAS_APP` (las mismas que usa la IA por el MCP `odesk`) y la app móvil construye encima sus pantallas (`terminal-desk-mobile/src/features/remoto/herramientas.ts`: interpreta el JSON del resultado y, ante `confirmar`, pide la contraseña con un modal común y reintenta):
+
+- **Proyectos y grupos**: `odesk_proyectos` (con `grupo_id` por proyecto), `grupo_crear`, `grupo_renombrar` (`PUT /groups/:id/name` del API; no puede chocar con otro grupo), `grupo_eliminar` (contraseña), `proyecto_agregar` (carpeta que ya existe en el PC), `proyecto_renombrar`, `proyecto_mover_grupo`, `proyecto_quitar` (contraseña), `proyecto_clonar`, `proyecto_abrir`.
+- **Servicios**: `servicios_listar` (se relee cada 2,5 s), `servicios_arrancar` (`esperar: false`), `servicios_detener`/`servicios_reiniciar`/`servicio_eliminar` (contraseña), `servicio_guardar`; «Salida» abre la terminal del servicio.
+- **Terminales**: `terminal_listar`, `terminal_abrir`, `terminal_leer` (cada 1 s, 400 líneas, sin colores), `terminal_escribir` (texto o teclas; desbloqueo de 15 min) y `terminal_cerrar` (contraseña).
 
 ## Ejecuciones
 

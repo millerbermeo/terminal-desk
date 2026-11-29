@@ -271,3 +271,46 @@ describe('módulos de Odesk conectados por MCP', () => {
     expect(r.texto).toMatch(/no está disponible/)
   })
 })
+
+describe('grupos y alta de proyectos', () => {
+  it('crea, renombra y borra grupos (borrar pide confirmación) y avisa a la interfaz', async () => {
+    const hechas: string[] = []
+    const f = falso({
+      proyectosEdicion: {
+        renombrar: async () => undefined,
+        moverGrupo: async () => undefined,
+        crearGrupo: async (n) => (hechas.push(`crear ${n}`), { id: 'g2' }),
+        renombrarGrupo: async (id, n) => void hechas.push(`renombrar ${id} ${n}`),
+        eliminarGrupo: async (id) => void hechas.push(`eliminar ${id}`)
+      }
+    })
+    const c = new ControlApp(f.d)
+    expect(JSON.parse((await c.ejecutar('grupo_crear', { nombre: ' Móvil ' }, {})).texto)).toEqual({ grupo_id: 'g2', nombre: 'Móvil' })
+    expect((await c.ejecutar('grupo_renombrar', { grupo_id: 'g1', nombre: 'Frontend' }, {})).texto).toMatch(/«Web» ahora se llama «Frontend»/)
+    expect((await c.ejecutar('grupo_renombrar', { grupo_id: 'nada', nombre: 'X' }, {})).error).toBe(true)
+    expect((await c.ejecutar('grupo_crear', { nombre: '  ' }, {})).error).toBe(true)
+    expect(confirmacionApp('grupo_eliminar', { grupo_id: 'g1' })).toMatch(/quedan sin grupo/)
+    expect((await c.ejecutar('grupo_eliminar', { grupo_id: 'g1' }, {})).texto).toMatch(/borrado/)
+    expect(hechas).toEqual(['crear Móvil', 'renombrar g1 Frontend', 'eliminar g1'])
+    expect(f.acciones.filter((a) => a.tipo === 'proyectos-cambiados')).toHaveLength(3)
+  })
+
+  it('proyecto_agregar usa el nombre de la carpeta por defecto, valida el grupo y falla con los errores', async () => {
+    const pedidas: unknown[] = []
+    let errores: string[] = []
+    const f = falso({
+      proyectosEdicion: {
+        renombrar: async () => undefined,
+        moverGrupo: async () => undefined,
+        agregar: async (sol) => (pedidas.push(sol), errores.length ? { proyectos: [], errores } : { proyectos: [{ id: 'p9', nombre: sol.nombre }], errores: [] })
+      }
+    })
+    const c = new ControlApp(f.d)
+    expect(JSON.parse((await c.ejecutar('proyecto_agregar', { ruta: '~/dev/blog/', grupo_id: 'g1' }, {})).texto)).toEqual({ agregado: { id: 'p9', nombre: 'blog' } })
+    expect(pedidas[0]).toEqual({ ruta: '~/dev/blog/', nombre: 'blog', grupoId: 'g1', modo: 'compartido' })
+    expect((await c.ejecutar('proyecto_agregar', { ruta: '/x', grupo_id: 'no-existe' }, {})).error).toBe(true)
+    errores = ['La carpeta no existe']
+    const r = await c.ejecutar('proyecto_agregar', { ruta: '/no/hay', modo: 'local' }, {})
+    expect(r).toMatchObject({ error: true, texto: expect.stringMatching(/no existe/) })
+  })
+})

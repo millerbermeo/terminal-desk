@@ -192,6 +192,8 @@ function montar(extra: Partial<DepsRemoto> = {}) {
 class CelularFalso {
   readonly yo = nuevaIdentidad()
   clave?: Uint8Array
+  /** Reloj con el que fecha sus sobres (el del escritorio, si la prueba lo adelanta). */
+  reloj: () => number = Date.now
   constructor(
     private readonly m: ReturnType<typeof montar>,
     readonly id = CEL
@@ -205,7 +207,7 @@ class CelularFalso {
   }
 
   mandar(m: Record<string, unknown>, opciones: { id?: string; ts?: number } = {}) {
-    const msg = { id: opciones.id ?? azar(9), ts: opciones.ts ?? Date.now(), ...m }
+    const msg = { id: opciones.id ?? azar(9), ts: opciones.ts ?? this.reloj(), ...m }
     this.m.conexion().llega({ t: 'sobre', de: this.id, d: cifrarSobre(this.clave!, 'c2e', EQUIPO, this.id, msg) })
     return msg.id
   }
@@ -402,6 +404,25 @@ describe('ServicioRemoto', () => {
     expect(await cel.pedir('herramienta', { nombre: 'proyecto_quitar', args: { proyecto_id: 'p1' }, password: 'clave-buena' })).toMatchObject({ ok: true })
     expect(m.herramientas).toEqual(['odesk_proyectos', 'proyecto_quitar'])
     expect(await cel.pedir('herramienta', { nombre: 'inventada', args: {} })).toMatchObject({ ok: false, codigo: 'metodo' })
+  })
+
+  it('escribir en una terminal pide la contraseña una vez y queda desbloqueado 15 min para ese celular', async () => {
+    let ahora = Date.now()
+    m = montar({ ahora: () => ahora })
+    const cel = await vinculado()
+    cel.reloj = () => ahora
+    const escribir = (extra: Record<string, unknown> = {}) => cel.pedir('herramienta', { nombre: 'terminal_escribir', args: { terminal: 'pty1', texto: 'ls' }, ...extra })
+    expect(await cel.pedir('herramienta', { nombre: 'terminal_leer', args: { terminal: 'pty1' } })).toMatchObject({ ok: true }) // leer no
+    expect(await escribir()).toMatchObject({ ok: false, codigo: 'confirmar', error: expect.stringContaining('15 min') })
+    expect(await escribir({ password: 'mala' })).toMatchObject({ ok: false, codigo: 'contrasena' })
+    expect(m.herramientas).toEqual(['terminal_leer'])
+    expect(await escribir({ password: 'clave-buena' })).toMatchObject({ ok: true })
+    ahora += 14 * 60_000
+    expect(await escribir()).toMatchObject({ ok: true })
+    ahora += 2 * 60_000
+    expect(await escribir()).toMatchObject({ ok: false, codigo: 'confirmar' })
+    expect(m.herramientas).toEqual(['terminal_leer', 'terminal_escribir', 'terminal_escribir'])
+    expect(m.servicio.estado().actividad.map((a) => a.accion)).toContain('Desbloqueó las terminales')
   })
 
   it('ve las ejecuciones lanzadas desde la interfaz del escritorio (bus) y puede aprobarlas', async () => {

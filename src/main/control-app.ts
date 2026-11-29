@@ -54,7 +54,14 @@ export interface DependenciasApp {
   interfaz(a: AccionIa): void
   esperar?(ms: number): Promise<void>
   // Módulos que se conectaron después. Opcionales: sin ellos la herramienta responde que no está disponible.
-  proyectosEdicion?: { renombrar(id: string, nombre: string): Promise<unknown>; moverGrupo(id: string, grupoId: string | null): Promise<unknown> }
+  proyectosEdicion?: {
+    renombrar(id: string, nombre: string): Promise<unknown>
+    moverGrupo(id: string, grupoId: string | null): Promise<unknown>
+    crearGrupo?(nombre: string): Promise<{ id: string }>
+    renombrarGrupo?(id: string, nombre: string): Promise<unknown>
+    eliminarGrupo?(id: string): Promise<unknown>
+    agregar?(sol: { ruta: string; nombre: string; grupoId?: string; modo?: 'compartido' | 'local' }): Promise<{ proyectos: { id: string; nombre: string }[]; errores: string[] }>
+  }
   arranqueConfig?: { guardar(proyectoId: string, comando: EntradaComandoArranque): Promise<ResultadoGuardarArranque>; eliminar(proyectoId: string, id: string): Promise<unknown> }
   /** `ambito` = 'global' o el id del proyecto. */
   comandos?: { listar(ambito: string): Promise<ComandoUsuario[]>; guardar(c: ComandoUsuario, ambito: string): Promise<unknown>; eliminar(nombre: string, ambito: string): Promise<unknown> }
@@ -129,6 +136,13 @@ export class ControlApp {
     return p
   }
 
+  private async grupo(e: Entrada): Promise<{ id: string; nombre: string }> {
+    const id = typeof e.grupo_id === 'string' ? e.grupo_id : ''
+    const g = (await this.d.proyectos()).grupos.find((x) => x.id === id)
+    if (!g) throw new Error(`No hay un grupo con id ${id} (odesk_proyectos da los grupos).`)
+    return g
+  }
+
   private terminal(e: Entrada): string {
     const id = String(e.terminal ?? '')
     if (!this.d.terminales.vivas().includes(id)) throw new Error(`No hay una terminal abierta con id ${id} (terminal_listar da los ids).`)
@@ -157,7 +171,7 @@ export class ControlApp {
             id: p.id,
             nombre: p.nombre,
             carpeta: p.ruta,
-            ...(p.grupo ? { grupo: datos.grupos.find((g) => g.id === p.grupo)?.nombre ?? p.grupo } : {}),
+            ...(p.grupo ? { grupo: datos.grupos.find((g) => g.id === p.grupo)?.nombre ?? p.grupo, grupo_id: p.grupo } : {}),
             terminales: vivas.filter((m) => m?.proyectoId === p.id).length,
             servicios_en_marcha: estados[i]!.filter((x) => x.estado === 'listo' || x.estado === 'arrancando').length
           })),
@@ -385,6 +399,39 @@ export class ControlApp {
         await falta(d.proyectosEdicion, 'Editar proyectos').moverGrupo(p.id, g)
         d.interfaz({ tipo: 'proyectos-cambiados' })
         return g ? `«${p.nombre}» movido al grupo «${grupos.find((x) => x.id === g)?.nombre}».` : `«${p.nombre}» quedó sin grupo.`
+      }
+      case 'grupo_crear': {
+        const nombre = String(e.nombre ?? '').trim()
+        if (!nombre) throw new Error('El nombre está vacío.')
+        const g = await falta(falta(d.proyectosEdicion, 'Editar proyectos').crearGrupo, 'Crear grupos')(nombre)
+        d.interfaz({ tipo: 'proyectos-cambiados' })
+        return { grupo_id: g.id, nombre }
+      }
+      case 'grupo_renombrar': {
+        const g = await this.grupo(e)
+        const nombre = String(e.nombre ?? '').trim()
+        if (!nombre) throw new Error('El nombre está vacío.')
+        await falta(falta(d.proyectosEdicion, 'Editar proyectos').renombrarGrupo, 'Renombrar grupos')(g.id, nombre)
+        d.interfaz({ tipo: 'proyectos-cambiados' })
+        return `El grupo «${g.nombre}» ahora se llama «${nombre}».`
+      }
+      case 'grupo_eliminar': {
+        const g = await this.grupo(e)
+        await falta(falta(d.proyectosEdicion, 'Editar proyectos').eliminarGrupo, 'Borrar grupos')(g.id)
+        d.interfaz({ tipo: 'proyectos-cambiados' })
+        return `Grupo «${g.nombre}» borrado; sus proyectos quedaron sin grupo.`
+      }
+      case 'proyecto_agregar': {
+        const ruta = String(e.ruta ?? '').trim()
+        if (!ruta) throw new Error('Falta la ruta de la carpeta.')
+        const grupoId = typeof e.grupo_id === 'string' && e.grupo_id ? e.grupo_id : undefined
+        if (grupoId && !(await d.proyectos()).grupos.some((x) => x.id === grupoId)) throw new Error(`No hay un grupo con id ${grupoId} (odesk_proyectos da los grupos).`)
+        const nombre = String(e.nombre ?? '').trim() || ruta.split(/[\\/]/).filter(Boolean).pop() || ruta
+        const modo = e.modo === 'local' ? 'local' : 'compartido'
+        const r = await falta(falta(d.proyectosEdicion, 'Editar proyectos').agregar, 'Agregar proyectos')({ ruta, nombre, ...(grupoId ? { grupoId } : {}), modo })
+        d.interfaz({ tipo: 'proyectos-cambiados' })
+        if (!r.proyectos.length) throw new Error(r.errores.join(' · ') || 'No se pudo agregar la carpeta.')
+        return { agregado: r.proyectos[0], ...(r.errores.length ? { avisos: r.errores } : {}) }
       }
       case 'servicio_guardar': {
         const p = await this.proyecto(e, ctxProyecto)

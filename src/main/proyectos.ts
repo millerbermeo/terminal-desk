@@ -445,6 +445,37 @@ export async function moverProyectoAGrupo(id: string, grupoId: string | null): P
 }
 
 /** Borra el grupo; sus proyectos pasan a "sin grupo". */
+/** Crea un grupo vacío de la cuenta (los grupos se reutilizan por nombre: si ya hay uno con ese nombre, se devuelve ese). */
+export async function crearGrupo(nombre: string): Promise<{ id: string; datos: DatosProyectos }> {
+  const limpio = nombre.trim()
+  if (!limpio) throw new Error('Falta el nombre.')
+  if (limpio.length > 120) throw new Error('El nombre es demasiado largo (máximo 120 caracteres).')
+  let creado: { id: string }
+  try {
+    creado = await servidor.post<{ id: string }>('/groups', { name: limpio })
+  } finally {
+    olvidarProyectos()
+  }
+  return { id: creado.id, datos: await leerProyectos() }
+}
+
+export async function renombrarGrupo(id: string, nombre: string): Promise<DatosProyectos> {
+  const limpio = nombre.trim()
+  if (!limpio) throw new Error('Falta el nombre.')
+  if (limpio.length > 120) throw new Error('El nombre es demasiado largo (máximo 120 caracteres).')
+  if (esGrupoLocal(id)) {
+    await cambiarArchivoLocales((a) => ({ ...a, grupos: a.grupos.map((g) => (g.id === id ? { ...g, nombre: limpio } : g)) }))
+  } else {
+    try {
+      await servidor.put(`/groups/${encodeURIComponent(id)}/name`, { name: limpio })
+    } finally {
+      olvidarProyectos()
+    }
+  }
+  olvidarProyectos()
+  return leerProyectos()
+}
+
 export async function eliminarGrupo(id: string): Promise<DatosProyectos> {
   if (esGrupoLocal(id)) {
     await cambiarArchivoLocales((a) => ({ grupos: a.grupos.filter((g) => g.id !== id), proyectos: a.proyectos.map((p) => (p.grupo === id ? { id: p.id, nombre: p.nombre, ruta: p.ruta } : p)) }))
