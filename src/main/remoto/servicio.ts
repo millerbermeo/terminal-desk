@@ -4,7 +4,7 @@ import { dirname } from 'node:path'
 import { AUTONOMIA_POR_DEFECTO, ESFUERZO_POR_DEFECTO, sonnetMasAvanzado, type AjustesAsistente } from '@shared/ajustes'
 import { HERRAMIENTAS_APP, confirmacionApp } from '@shared/app-herramientas'
 import type { DecisionHumana, EjecucionIniciada, EventoAgente, SolicitudAgente } from '@shared/core/agente'
-import type { ResumenSesion, SesionGuardada } from '@shared/core/sesion'
+import type { ResumenSesion, SesionGuardada, TurnoGuardado } from '@shared/core/sesion'
 import type { ResultadoHerramienta } from '@shared/core/herramientas'
 import {
   BLOQUEO_CONTRASENA_MS,
@@ -53,7 +53,12 @@ export interface DepsRemoto {
     ejecutar(sol: SolicitudAgente, alEvento: (e: EventoAgente) => void): Promise<EjecucionIniciada>
     cancelar(id: string): void
     responder(solicitudId: string, d: DecisionHumana): boolean
-    sesiones: { listar(proyectoId?: string): Promise<ResumenSesion[]>; transcripcion(id: string): Promise<SesionGuardada | undefined> }
+    sesiones: {
+      listar(proyectoId?: string): Promise<ResumenSesion[]>
+      transcripcion(id: string): Promise<SesionGuardada | undefined>
+      /** Reemplaza la transcripción visible (la interfaz guarda la suya; las ejecuciones del celular se guardan aquí). */
+      guardarTranscripcion(id: string, turnos: readonly TurnoGuardado[], proyectoId?: string): Promise<void>
+    }
     modelos(): Promise<readonly { id: string }[]>
     registrarArchivoTocado?(proyectoId: string | undefined, ev: EventoAgente): void
   }
@@ -315,8 +320,11 @@ export class ServicioRemoto {
         return void this.cambio()
       case 'controlador':
         if (typeof m.id !== 'string') return
-        if (m.enLinea === true) this.enLinea.add(m.id)
-        else {
+        if (m.enLinea === true) {
+          this.enLinea.add(m.id)
+          // Recién vinculado: el servidor lo confirma después de guardar el vínculo; ahora sí aparece en la lista.
+          if (this.cargar().autorizados[m.id] && !this.vinculos.some((v) => v.controladorId === m.id)) await this.refrescarVinculos()
+        } else {
           this.enLinea.delete(m.id)
           this.suscritos.delete(m.id)
         }
@@ -483,10 +491,37 @@ export class ServicioRemoto {
       ...(modelo !== 'auto' ? { modelo } : {}),
       ...(esfuerzo !== 'auto' ? { esfuerzo } : {})
     }
+    // La interfaz guarda sus turnos; los del celular se guardan aquí al terminar (antes de avisar del fin, para que el celular
+    // encuentre el turno al releer la transcripción).
+    const eventos: EventoAgente[] = []
+    let sesionFinal = sesionId
+    const nombreProyecto = proyectoId ? (await this.d.proyectos()).find((x) => x.id === proyectoId)?.nombre : undefined
+    const guardar = async (fin: Extract<EventoAgente, { tipo: 'fin' }>): Promise<void> => {
+      if (!sesionFinal) return
+      const mensajeId = eventos.find((e): e is Extract<EventoAgente, { tipo: 'inicio' }> => e.tipo === 'inicio' && !e.profundidad)?.mensajeId
+      const turno: TurnoGuardado = {
+        prompt,
+        modo: 'chat',
+        destino: nombreProyecto ?? 'general',
+        raiz: 'asistente',
+        eventos: eventos.filter((e) => e.tipo !== 'texto_delta'),
+        estado: fin.resultado.estado,
+        ...(fin.resultado.error ? { error: fin.resultado.error } : {}),
+        ...(proyectoId ? { proyectoId } : {}),
+        ...(autonomia !== 'preguntar' ? { autonomia } : {}),
+        ...(mensajeId ? { mensajeId } : {})
+      }
+      const previa = await this.d.nucleo.sesiones.transcripcion(sesionFinal).catch(() => undefined)
+      await this.d.nucleo.sesiones.guardarTranscripcion(sesionFinal, [...(previa?.transcripcion ?? []), turno], proyectoId)
+    }
     const r = await this.d.nucleo.ejecutar(sol, (ev) => {
       this.d.nucleo.registrarArchivoTocado?.(proyectoId, ev)
-      busAsistente.emitir({ tipo: 'evento', evento: ev, ...(proyectoId ? { proyectoId } : {}) })
+      eventos.push(ev)
+      const emitir = () => busAsistente.emitir({ tipo: 'evento', evento: ev, ...(proyectoId ? { proyectoId } : {}) })
+      if (ev.tipo === 'fin' && !ev.profundidad) void guardar(ev).catch(() => undefined).finally(emitir)
+      else emitir()
     })
+    sesionFinal = r.sesionId
     busAsistente.emitir({ tipo: 'iniciada', ejecucionId: r.ejecucionId, sesionId: r.sesionId, prompt, origen: 'celular', ...(proyectoId ? { proyectoId } : {}) })
     this.anotar(controladorId, `Envió un mensaje al Asistente: «${prompt.slice(0, 60)}${prompt.length > 60 ? '…' : ''}»`)
     return r

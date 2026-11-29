@@ -601,7 +601,11 @@ const servicioRemoto = new ServicioRemoto({
     ejecutar: (sol, alEvento) => nucleo.ejecutar(sol, alEvento),
     cancelar: (id) => nucleo.cancelar(id),
     responder: (id, d) => nucleo.responder(id, d),
-    sesiones: { listar: (p) => nucleo.sesiones.listar(p), transcripcion: (id) => nucleo.sesiones.transcripcion(id) },
+    sesiones: {
+      listar: (p) => nucleo.sesiones.listar(p),
+      transcripcion: (id) => nucleo.sesiones.transcripcion(id),
+      guardarTranscripcion: (id, turnos, p) => nucleo.sesiones.guardarTranscripcion(id, turnos, p)
+    },
     modelos: async () => (await nucleo.modelos()) as readonly { id: string }[],
     registrarArchivoTocado: (p, ev) => nucleo.registrarArchivoTocado(p, ev)
   },

@@ -135,3 +135,13 @@ Biblioteca de recursos (compartidos o individuales de un proyecto) con activaci�
 - Un proyecto local ahora **está en tu cuenta** (agentes, skills, tablero y conversaciones funcionan y se sincronizan) pero el servidor solo lo devuelve al equipo que lo creó (el id de `~/.odesk-agent/equipo.json`). Si borras ese archivo o reinstalas el sistema, el equipo tendrá otro id y **dejará de ver sus proyectos locales**: haz copia de `equipo.json` si te importan.
 - Los proyectos locales antiguos (`proyectos-locales.json`, ids `local-…`) se suben solos al iniciar sesión, con sus tareas, conversaciones y agentes; sin conexión se reintenta en el siguiente inicio.
 - Una app antigua conectada al API nuevo no ve ningún proyecto local (ni siquiera los suyos): actualiza todos los equipos.
+
+## 16. Control desde el celular (app móvil)
+
+- Aplica la migración `0017_control_remoto` del API (`pnpm migration:ejecutar` en `terminal-desk-api`).
+- El proxy debe dejar pasar WebSocket en `/remoto/ws` (el `location /` de `deploy/nginx-backend_odesk.conf` ya lo hace; latido cada 25 s).
+- En cada PC: **Ajustes → Control desde el celular** → activar → «Mostrar código QR» y escanearlo con la app móvil (misma cuenta y mismo servidor).
+- Las aprobaciones desde el celular piden la contraseña del usuario del PC (`sudo`): ese usuario debe poder usar `sudo` (en Windows, su contraseña de sesión).
+- Sin llavero seguro del sistema (Linux sin gnome-keyring/kwallet) la vinculación solo dura mientras Odesk esté abierto.
+- Avisos push en el celular: requieren un proyecto EAS (`extra.eas.projectId` en la app móvil) y build nativo; en web y Expo Go no hay push.
+

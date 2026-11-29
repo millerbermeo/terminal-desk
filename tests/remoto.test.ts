@@ -144,6 +144,7 @@ function montar(extra: Partial<DepsRemoto> = {}) {
   const respuestas: { id: string; aprobado: boolean }[] = []
   const herramientas: string[] = []
   const estados: unknown[] = []
+  const guardadas: { id: string; turnos: number }[] = []
   const deps: DepsRemoto = {
     archivo: join(dir, 'remoto.json'),
     cifrador: { disponible: () => true, cifrar: (t) => `cif:${Buffer.from(t).toString('base64')}`, descifrar: (c) => Buffer.from(c.slice(4), 'base64').toString() },
@@ -164,7 +165,8 @@ function montar(extra: Partial<DepsRemoto> = {}) {
         transcripcion: async (id) =>
           id === 's1'
             ? { id: 's1', titulo: 'Arreglar login', creada: '', actualizada: '', transcripcion: [{ prompt: 'hola', modo: 'chat', destino: '', raiz: '', estado: 'completado', eventos: [{ tipo: 'texto', ejecucionId: 'x', agente: 'a', profundidad: 0, texto: 'Hola!' }] }] }
-            : undefined
+            : undefined,
+        guardarTranscripcion: async (id, turnos) => void guardadas.push({ id, turnos: turnos.length })
       },
       modelos: async () => [{ id: 'claude-sonnet-5-5' }]
     },
@@ -183,7 +185,7 @@ function montar(extra: Partial<DepsRemoto> = {}) {
     ...extra
   }
   const servicio = new ServicioRemoto(deps)
-  return { servicio, deps, dir, conexion: () => conexion, ejecutadas, emisores, respuestas, herramientas, estados }
+  return { servicio, deps, dir, conexion: () => conexion, ejecutadas, emisores, respuestas, herramientas, estados, guardadas }
 }
 
 /** Celular emulado: guarda su identidad, se vincula con el QR y habla por sobres cifrados. */
@@ -352,6 +354,13 @@ describe('ServicioRemoto', () => {
 
     const vivas = await cel.pedir('ejecuciones')
     expect(vivas).toMatchObject({ ok: true, datos: [{ ejecucionId: 'ej1', sesionId: 's1', origen: 'celular', pendientes: [{ solicitudId: 'sol1' }] }] })
+
+    // Al terminar, el turno del celular se añade a la transcripción ANTES de avisar del fin.
+    emitir({ ...base, tipo: 'fin', resultado: { estado: 'completado', texto: '', mensajes: [], uso: { tokensEntrada: 0, tokensSalida: 0 }, pasos: 1 } } as EventoAgente)
+    await esperar(30)
+    expect(m.guardadas).toEqual([{ id: 's1', turnos: 2 }])
+    const fin = cel.recibidos().find((x) => x.k === 'evt' && (x.datos as { evento: { tipo: string } }).evento?.tipo === 'fin')
+    expect(fin).toBeTruthy()
   })
 
   it('aprobar exige la contraseña del equipo, con bloqueo tras 5 fallos; rechazar no la pide', async () => {

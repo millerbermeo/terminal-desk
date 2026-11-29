@@ -53,8 +53,18 @@ export function deBase64url(s: string): Uint8Array {
   return out
 }
 
-const utf8 = (s: string): Uint8Array => new TextEncoder().encode(s)
-const deUtf8 = (b: Uint8Array): string => new TextDecoder().decode(b)
+// Hermes (React Native) puede no traer TextEncoder/TextDecoder: con ellos se usan, sin ellos se codifica a mano.
+const utf8 = (s: string): Uint8Array => {
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s)
+  const bin = unescape(encodeURIComponent(s))
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0))
+}
+const deUtf8 = (b: Uint8Array): string => {
+  if (typeof TextDecoder !== 'undefined') return new TextDecoder().decode(b)
+  let bin = ''
+  for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode(...b.subarray(i, i + 0x8000))
+  return decodeURIComponent(escape(bin))
+}
 
 export interface Identidad {
   secreta: string
@@ -141,7 +151,10 @@ export function leerQr(texto: string): DatosQr | undefined {
  */
 export class FiltroRepeticion {
   private readonly vistos = new Map<string, number>()
-  constructor(private readonly ahora: () => number = Date.now) {}
+  private readonly ahora: () => number
+  constructor(ahora: () => number = Date.now) {
+    this.ahora = ahora
+  }
 
   aceptar(id: unknown, ts: unknown): boolean {
     if (typeof id !== 'string' || id.length > 64 || typeof ts !== 'number') return false

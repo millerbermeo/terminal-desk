@@ -1,0 +1,48 @@
+# Control desde el celular
+
+La app móvil **Odesk** (`terminal-desk-mobile`, Expo) controla un PC con Odesk Code abierto: ver sus proyectos y conversaciones, hablar con su Asistente en vivo, detenerlo y responder sus aprobaciones. Una cuenta puede tener varios PCs; el celular elige cuál maneja, y varios celulares pueden manejar el mismo PC a la vez.
+
+## Arquitectura
+
+```
+Celular ──WS saliente──►  API /remoto/ws  ◄──WS saliente── PC (Odesk Code)
+          sobres cifrados   (relevo: auth, presencia,       main/remoto/servicio.ts
+          extremo a extremo  vinculación, enrutado)
+```
+
+Los dos lados abren la conexión hacia el API: funciona detrás de cualquier NAT, sin abrir puertos ni estar en la misma red.
+
+## Seguridad
+
+| Amenaza | Defensa |
+|---|---|
+| Token de la cuenta robado | No basta: el PC solo obedece a celulares vinculados por QR (su clave pública, guardada aquí con el llavero). |
+| Servidor comprometido o MITM | El QR lleva la clave pública del PC y un secreto que el servidor nunca ve; el celular prueba conocerlo con HMAC. Todo va en sobres X25519 + HKDF + AES-256-GCM. |
+| Sobre alterado, redirigido o repetido | AAD `dirección|equipo|controlador` y filtro de `id` + `ts` (±5 min). |
+| Acciones peligrosas desde el celular | Toda aprobación del Asistente y toda herramienta de `confirmacionApp` piden la **contraseña del usuario del PC**, verificada en el PC (`sudo -S -k -v`). 5 fallos → bloqueo de 5 min. Rechazar no la pide. |
+| Celular perdido | «Desvincular» en el panel del PC (o desde otro celular): deja de enrutarse al momento. |
+
+## Protocolo dentro de los sobres
+
+`{ id, ts, k: 'req', metodo, params }` → `{ id, ts, k: 'res', ref, ok, datos | error, codigo }`; eventos `{ k: 'evt', canal: 'asistente' | 'ejecucion' | 'resuelta', datos }`; `{ k: 'suscribir', activo }`.
+
+Métodos: `info`, `proyectos`, `conversaciones`, `transcripcion`, `ejecuciones`, `enviar`, `cancelar`, `responder`, `herramientas`, `herramienta`.
+
+Los eventos del Asistente viajan reducidos (`reducirEvento`): sin entradas enormes, resultados de herramientas recortados, trozos de texto agrupados cada 120 ms. Celular y PC arman los turnos con el mismo `aplicarEvento`.
+
+## Ejecuciones
+
+- Lanzadas desde el celular: main llama a `nucleo.ejecutar` con los ajustes del proyecto (modelo, autonomía, esfuerzo) y guarda el turno en la transcripción al terminar.
+- Lanzadas desde la interfaz del PC: `busAsistente` copia sus eventos; el celular las ve en «En curso» y puede aprobarlas.
+- Avisos push (solo metadatos) cuando el Asistente pide aprobación o termina una tarea pedida desde el celular.
+
+## Pruebas
+
+- `tests/remoto.test.ts`: cifrado, QR, repeticiones, turnos y el servicio con un relevo y un celular falsos.
+- `pnpm build && pnpm e2e:control-remoto`: API real, Electron real, `claude` y `sudo` falsos y dos celulares emulados.
+- API: `tests/remoto.test.ts` en `terminal-desk-api`.
+
+## Límites conocidos
+
+- Si la interfaz del PC tiene abierta la misma conversación y la sigue usando, al guardar su lista de turnos puede pisar un turno enviado desde el celular mientras tanto.
+- Sin secreto hacia adelante (claves estáticas, igual que el chat).
