@@ -1,0 +1,652 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { AUTONOMIA_POR_DEFECTO, ESFUERZO_POR_DEFECTO, sonnetMasAvanzado, type AjustesAsistente } from '@shared/ajustes'
+import { HERRAMIENTAS_APP, confirmacionApp } from '@shared/app-herramientas'
+import type { DecisionHumana, EjecucionIniciada, EventoAgente, SolicitudAgente } from '@shared/core/agente'
+import type { ResumenSesion, SesionGuardada } from '@shared/core/sesion'
+import type { ResultadoHerramienta } from '@shared/core/herramientas'
+import {
+  BLOQUEO_CONTRASENA_MS,
+  MAX_FALLOS_CONTRASENA,
+  METODOS_REMOTOS,
+  VIGENCIA_QR_MS,
+  type ActividadRemota,
+  type CanalRemoto,
+  type CodigoErrorRemoto,
+  type EjecucionRemota,
+  type EstadoRemoto,
+  type MensajeRemoto,
+  type MetodoRemoto,
+  type SolicitudPendiente,
+  type VinculoRemoto
+} from '@shared/remoto'
+import {
+  FiltroRepeticion,
+  abrirSobre,
+  azar,
+  cifrarSobre,
+  claveDePareja,
+  codificarQr,
+  igualesSeguro,
+  nuevaIdentidad,
+  publicaDe,
+  pruebaVinculacion
+} from '@shared/remoto-cripto'
+import { aplicarEvento, reducirEvento, resolverSolicitud, turnoDesdeGuardado, turnoNuevo, type EventoRemoto, type TurnoRemoto } from '@shared/remoto-turnos'
+import type { Cifrador } from '../github/token'
+import { busAsistente, type AvisoBus } from './bus'
+import { ConexionRemota, type DepsConexionRemota, type EstadoConexion, type MensajeServidor } from './conexion'
+
+type ResultadoAuth = { ok: true } | { ok: false; motivo: string }
+type ControlApp = { ejecutar(nombre: string, e: Record<string, unknown>, ctx: { proyectoId?: string; cliente?: string }): Promise<ResultadoHerramienta> }
+
+export interface DepsRemoto {
+  /** Archivo donde se guarda la identidad y los celulares autorizados (cifrado con el llavero del sistema). */
+  archivo: string
+  cifrador: Cifrador
+  equipo(): Promise<{ id: string; nombre: string }>
+  plataforma: string
+  version: string
+  servidor: { url(): string; token(): Promise<string | undefined>; get<T>(ruta: string): Promise<T>; delete(ruta: string): Promise<unknown> }
+  nucleo: {
+    ejecutar(sol: SolicitudAgente, alEvento: (e: EventoAgente) => void): Promise<EjecucionIniciada>
+    cancelar(id: string): void
+    responder(solicitudId: string, d: DecisionHumana): boolean
+    sesiones: { listar(proyectoId?: string): Promise<ResumenSesion[]>; transcripcion(id: string): Promise<SesionGuardada | undefined> }
+    modelos(): Promise<readonly { id: string }[]>
+    registrarArchivoTocado?(proyectoId: string | undefined, ev: EventoAgente): void
+  }
+  proyectos(): Promise<{ id: string; nombre: string; ruta: string; grupoId?: string | null }[]>
+  ajustes(clave: string): Promise<AjustesAsistente>
+  control(): ControlApp | undefined
+  ejecutarHerramienta(control: ControlApp | undefined, nombre: string, entrada: unknown, ctx: { cliente: string }, confirmar: (pregunta: string) => Promise<boolean>): Promise<ResultadoHerramienta>
+  verificarPassword(password: string): Promise<ResultadoAuth>
+  verificarSudo(solicitudId: string, password: string): Promise<ResultadoAuth>
+  generarQr(texto: string): Promise<string>
+  alCambio(e: EstadoRemoto): void
+  /** Aviso visible en el escritorio (lo hace la interfaz o una notificación del sistema). */
+  avisar?(texto: string): void
+  crearConexion?(deps: DepsConexionRemota): ConexionRemota
+  ahora?(): number
+}
+
+interface Autorizado {
+  publica: string
+  nombre: string
+  plataforma?: string
+  desde: number
+}
+
+interface Guardado {
+  secreta: string
+  activo: boolean
+  autorizados: Record<string, Autorizado>
+}
+
+interface Viva extends EjecucionRemota {
+  turno: TurnoRemoto
+}
+
+class ErrorRemoto extends Error {
+  constructor(
+    mensaje: string,
+    readonly codigo: CodigoErrorRemoto
+  ) {
+    super(mensaje)
+  }
+}
+
+const ID_CONTROLADOR = /^[A-Za-z0-9._-]{8,64}$/
+const MAX_RESPUESTA = 400_000
+const MAX_ACTIVIDAD = 40
+/** Los trozos de texto del Asistente se juntan antes de cifrarlos y mandarlos (menos sobres, mismo efecto en pantalla). */
+const AGRUPAR_DELTAS_MS = 120
+
+const texto = (v: unknown, max: number): string | undefined => (typeof v === 'string' ? v.slice(0, max) : undefined)
+
+/**
+ * Control remoto de este escritorio desde celulares vinculados. Apagado por defecto: la persona lo activa en el panel «Control
+ * desde el celular» y vincula cada celular escaneando un QR (de un solo uso, caduca en 5 min).
+ *
+ * Seguridad:
+ * - Solo se obedece a celulares autorizados AQUÍ (su clave pública, guardada cifrada con el llavero). Lo que diga el servidor no
+ *   basta: un sobre que no abra con la clave de la pareja se descarta.
+ * - Métodos en lista cerrada (`METODOS_REMOTOS`), entradas validadas, respuestas acotadas.
+ * - Toda aprobación desde el celular (y toda herramienta que cierra, para, quita…) exige la contraseña del usuario del sistema,
+ *   verificada aquí con `sudo -S -k -v` (o la de Windows). Tras 5 fallos, bloqueado 5 min para ese celular.
+ */
+export class ServicioRemoto {
+  private datos?: Guardado
+  private persistente = false
+  private conexion: ConexionRemota
+  private estadoConexion: EstadoConexion = 'desconectado'
+  private equipo?: { id: string; nombre: string }
+  private qr?: { vinculacionId: string; secreto: string; expira: number; texto: string; imagen: string }
+  private vinculos: Omit<VinculoRemoto, 'enLinea'>[] = []
+  private readonly enLinea = new Set<string>()
+  private readonly suscritos = new Set<string>()
+  private readonly claves = new Map<string, Uint8Array>()
+  private readonly filtro: FiltroRepeticion
+  private readonly vivas = new Map<string, Viva>()
+  private readonly huerfanos = new Map<string, EventoRemoto[]>()
+  private readonly fallos = new Map<string, { n: number; hasta: number }>()
+  private readonly deltas = new Map<string, { ev: EventoRemoto & { tipo: 'texto_delta' }; proyectoId?: string; t: ReturnType<typeof setTimeout> }>()
+  private actividad: ActividadRemota[] = []
+  private error?: string
+  private quitarBus?: () => void
+
+  constructor(private readonly d: DepsRemoto) {
+    this.filtro = new FiltroRepeticion(() => this.ahora())
+    this.conexion = (d.crearConexion ?? ((x) => new ConexionRemota(x)))({
+      url: () => d.servidor.url(),
+      token: () => d.servidor.token(),
+      identificacion: async () => {
+        const e = await this.miEquipo()
+        return { rol: 'equipo', dispositivo: { id: e.id, nombre: e.nombre, plataforma: d.plataforma, version: d.version }, clavePublica: this.publica() }
+      },
+      alMensaje: (m) => void this.alMensaje(m),
+      alEstado: (e) => {
+        this.estadoConexion = e
+        if (e !== 'conectado') this.enLinea.clear()
+        this.cambio()
+      }
+    })
+  }
+
+  private ahora(): number {
+    return this.d.ahora?.() ?? Date.now()
+  }
+
+  // --- Persistencia ---
+
+  private cargar(): Guardado {
+    if (this.datos) return this.datos
+    this.persistente = this.d.cifrador.disponible()
+    if (this.persistente && existsSync(this.d.archivo)) {
+      try {
+        const g = JSON.parse(this.d.cifrador.descifrar(readFileSync(this.d.archivo, 'utf8'))) as Guardado
+        if (typeof g.secreta === 'string') {
+          publicaDe(g.secreta) // valida la clave
+          this.datos = { secreta: g.secreta, activo: g.activo === true, autorizados: g.autorizados && typeof g.autorizados === 'object' ? g.autorizados : {} }
+          return this.datos
+        }
+      } catch {
+        // archivo dañado o de otro llavero: se empieza de cero (los celulares tendrán que volver a vincularse)
+      }
+    }
+    this.datos = { secreta: nuevaIdentidad().secreta, activo: false, autorizados: {} }
+    return this.datos
+  }
+
+  private async guardar(): Promise<void> {
+    const g = this.cargar()
+    if (!this.persistente) return // sin llavero seguro: solo en memoria (no se deja la clave privada en claro en el disco)
+    await mkdir(dirname(this.d.archivo), { recursive: true })
+    await writeFile(this.d.archivo, this.d.cifrador.cifrar(JSON.stringify(g)), { mode: 0o600 })
+  }
+
+  private publica(): string {
+    return publicaDe(this.cargar().secreta)
+  }
+
+  private async miEquipo(): Promise<{ id: string; nombre: string }> {
+    this.equipo ??= await this.d.equipo()
+    return this.equipo
+  }
+
+  // --- Ciclo de vida ---
+
+  /** Se llama al haber sesión: si la persona dejó activado el control, conecta. */
+  iniciar(): void {
+    this.quitarBus ??= busAsistente.oir((a) => this.alBus(a))
+    if (this.cargar().activo) this.conexion.iniciar()
+    this.cambio()
+  }
+
+  /** Sin sesión (o cerrando la app): desconecta y olvida lo que estaba en vuelo. */
+  detener(): void {
+    this.conexion.detener()
+    this.suscritos.clear()
+    this.enLinea.clear()
+    this.qr = undefined
+  }
+
+  /** Cambió la cuenta o el servidor: se reconecta con el token nuevo. */
+  reiniciar(): void {
+    this.equipo = undefined
+    this.detener()
+    this.iniciar()
+  }
+
+  async activar(activo: boolean): Promise<EstadoRemoto> {
+    const g = this.cargar()
+    g.activo = activo
+    await this.guardar()
+    if (activo) {
+      this.error = undefined
+      this.conexion.iniciar()
+    } else this.detener()
+    return this.cambio()
+  }
+
+  async nuevoQr(): Promise<EstadoRemoto> {
+    if (!this.cargar().activo) await this.activar(true)
+    if (this.estadoConexion !== 'conectado') throw new Error('Sin conexión con el servidor. Revisa tu conexión e inténtalo en unos segundos.')
+    const e = await this.miEquipo()
+    const vinculacionId = azar(12)
+    const secreto = azar(32)
+    const textoQr = codificarQr({ servidor: this.d.servidor.url(), equipoId: e.id, nombre: e.nombre, clavePublica: this.publica(), vinculacionId, secreto })
+    this.qr = { vinculacionId, secreto, expira: this.ahora() + VIGENCIA_QR_MS, texto: textoQr, imagen: await this.d.generarQr(textoQr) }
+    return this.cambio()
+  }
+
+  cancelarQr(): EstadoRemoto {
+    this.qr = undefined
+    return this.cambio()
+  }
+
+  async revocar(vinculoId: string): Promise<EstadoRemoto> {
+    const v = this.vinculos.find((x) => x.id === vinculoId)
+    await this.d.servidor.delete(`/remoto/vinculos/${encodeURIComponent(vinculoId)}`)
+    if (v) await this.olvidarControlador(v.controladorId)
+    await this.refrescarVinculos()
+    return this.cambio()
+  }
+
+  estado(): EstadoRemoto {
+    const g = this.cargar()
+    const qr = this.qr && this.qr.expira > this.ahora() ? this.qr : undefined
+    if (!qr) this.qr = undefined
+    return {
+      activo: g.activo,
+      conexion: g.activo ? this.estadoConexion : 'desconectado',
+      ...(this.equipo ? { equipoId: this.equipo.id, nombre: this.equipo.nombre } : {}),
+      vinculos: this.vinculos.map((v) => ({ ...v, enLinea: this.enLinea.has(v.controladorId) })),
+      ...(qr ? { qr: { texto: qr.texto, imagen: qr.imagen, expira: qr.expira } } : {}),
+      actividad: this.actividad,
+      ...(this.error ? { error: this.error } : !this.persistente && g.activo ? { error: 'Sin llavero seguro del sistema: las vinculaciones se pierden al cerrar Odesk.' } : {})
+    }
+  }
+
+  private cambio(): EstadoRemoto {
+    const e = this.estado()
+    this.d.alCambio(e)
+    return e
+  }
+
+  private anotar(controladorId: string, accion: string): void {
+    const nombre = this.cargar().autorizados[controladorId]?.nombre ?? 'Celular'
+    this.actividad = [{ cuando: this.ahora(), controlador: nombre, accion }, ...this.actividad].slice(0, MAX_ACTIVIDAD)
+    this.cambio()
+  }
+
+  private async refrescarVinculos(): Promise<void> {
+    try {
+      const e = await this.miEquipo()
+      const l = await this.d.servidor.get<{ id: string; controladorId: string; nombre: string; plataforma: string | null; creado: string; ultimoUso: string }[]>(
+        `/remoto/vinculos?equipo=${encodeURIComponent(e.id)}`
+      )
+      // Solo los que este equipo autorizó de verdad: un vínculo del servidor sin clave aquí (equipo reinstalado) no sirve.
+      const aut = this.cargar().autorizados
+      this.vinculos = l.filter((v) => aut[v.controladorId]).map(({ id, controladorId, nombre, plataforma, creado, ultimoUso }) => ({ id, controladorId, nombre, plataforma, creado, ultimoUso }))
+      for (const v of l.filter((x) => !aut[x.controladorId])) void this.d.servidor.delete(`/remoto/vinculos/${encodeURIComponent(v.id)}`).catch(() => undefined)
+    } catch {
+      // sin red: se queda la última lista
+    }
+  }
+
+  private async olvidarControlador(id: string): Promise<void> {
+    const g = this.cargar()
+    if (!g.autorizados[id]) return
+    delete g.autorizados[id]
+    this.claves.delete(id)
+    this.suscritos.delete(id)
+    this.enLinea.delete(id)
+    await this.guardar()
+  }
+
+  // --- Mensajes del servidor ---
+
+  private async alMensaje(m: MensajeServidor): Promise<void> {
+    switch (m.t) {
+      case 'listo':
+        await this.refrescarVinculos()
+        return void this.cambio()
+      case 'controlador':
+        if (typeof m.id !== 'string') return
+        if (m.enLinea === true) this.enLinea.add(m.id)
+        else {
+          this.enLinea.delete(m.id)
+          this.suscritos.delete(m.id)
+        }
+        return void this.cambio()
+      case 'vinculo.revocado':
+        if (typeof m.controlador === 'string') {
+          await this.olvidarControlador(m.controlador)
+          await this.refrescarVinculos()
+          this.cambio()
+        }
+        return
+      case 'vincular':
+        return this.vincular(m)
+      case 'sobre':
+        return this.alSobre(m)
+    }
+  }
+
+  /** Pedido de vinculación reenviado por el servidor: se acepta solo con la prueba del QR vigente (que el servidor no conoce). */
+  private async vincular(m: MensajeServidor): Promise<void> {
+    const responder = (ok: boolean, motivo?: string) => this.conexion.enviar({ t: 'vincular.res', ref: m.ref, ok, ...(motivo ? { motivo } : {}) })
+    const c = m.controlador as { id?: unknown; nombre?: unknown; plataforma?: unknown; clavePublica?: unknown } | undefined
+    const qr = this.qr
+    if (!qr || qr.expira <= this.ahora()) return void responder(false, 'El código QR caducó. Genera uno nuevo en Odesk Code.')
+    if (m.vinculacion !== qr.vinculacionId) return void responder(false, 'Ese código QR ya no es el vigente. Escanea el que muestra Odesk Code.')
+    if (!c || typeof c.id !== 'string' || !ID_CONTROLADOR.test(c.id) || typeof c.clavePublica !== 'string' || typeof m.prueba !== 'string')
+      return void responder(false, 'Datos de vinculación incompletos.')
+    const esperada = pruebaVinculacion(qr.secreto, qr.vinculacionId, c.id, c.clavePublica)
+    if (!igualesSeguro(esperada, m.prueba)) return void responder(false, 'El código no coincide. Escanea de nuevo el QR.')
+    this.qr = undefined // de un solo uso
+    const g = this.cargar()
+    g.autorizados[c.id] = { publica: c.clavePublica, nombre: texto(c.nombre, 120) ?? 'Celular', ...(typeof c.plataforma === 'string' ? { plataforma: c.plataforma.slice(0, 32) } : {}), desde: this.ahora() }
+    this.claves.delete(c.id)
+    await this.guardar()
+    responder(true)
+    this.enLinea.add(c.id)
+    await this.refrescarVinculos()
+    this.anotar(c.id, 'Se vinculó')
+    this.d.avisar?.(`«${g.autorizados[c.id].nombre}» ya puede controlar este equipo.`)
+  }
+
+  private clave(controladorId: string): Uint8Array | undefined {
+    const a = this.cargar().autorizados[controladorId]
+    if (!a) return undefined
+    let k = this.claves.get(controladorId)
+    if (!k) {
+      k = claveDePareja(this.cargar().secreta, a.publica, this.publica(), a.publica)
+      this.claves.set(controladorId, k)
+    }
+    return k
+  }
+
+  private async alSobre(m: MensajeServidor): Promise<void> {
+    if (typeof m.de !== 'string' || typeof m.d !== 'string') return
+    const k = this.clave(m.de)
+    if (!k) return // no es un celular autorizado aquí: se ignora
+    const e = await this.miEquipo()
+    let msg: MensajeRemoto
+    try {
+      msg = abrirSobre<MensajeRemoto>(k, 'c2e', e.id, m.de, m.d)
+    } catch {
+      return // alterado o cifrado con otra clave
+    }
+    if (!this.filtro.aceptar(msg.id, msg.ts)) return
+    if (msg.k === 'suscribir') {
+      if (msg.activo === true) this.suscritos.add(m.de)
+      else this.suscritos.delete(m.de)
+      return
+    }
+    if (msg.k !== 'req') return
+    const ref = msg.id
+    try {
+      if (!(METODOS_REMOTOS as readonly string[]).includes(msg.metodo)) throw new ErrorRemoto('Método no permitido.', 'metodo')
+      const datos = await this.atender(m.de, msg.metodo, msg.params && typeof msg.params === 'object' ? msg.params : {})
+      this.enviarA(m.de, { k: 'res', ref, ok: true, datos })
+    } catch (err) {
+      const codigo = err instanceof ErrorRemoto ? err.codigo : 'interno'
+      this.enviarA(m.de, { k: 'res', ref, ok: false, error: (err as Error).message || 'Error', codigo })
+    }
+  }
+
+  private enviarA(controladorId: string, m: DistributiveOmit<MensajeRemoto, 'id' | 'ts'>): boolean {
+    const k = this.clave(controladorId)
+    if (!k || !this.equipo) return false
+    let cuerpo = { ...m, id: azar(9), ts: this.ahora() } as MensajeRemoto
+    let sobre = cifrarSobre(k, 'e2c', this.equipo.id, controladorId, cuerpo)
+    if (sobre.length > 500_000 && m.k === 'res') {
+      cuerpo = { k: 'res', ref: m.ref, ok: false, error: 'La respuesta es demasiado grande.', codigo: 'interno', id: azar(9), ts: this.ahora() }
+      sobre = cifrarSobre(k, 'e2c', this.equipo.id, controladorId, cuerpo)
+    }
+    return this.conexion.enviar({ t: 'sobre', para: controladorId, d: sobre })
+  }
+
+  private difundir(canal: CanalRemoto, datos: unknown): void {
+    for (const id of this.suscritos) if (this.enLinea.has(id)) this.enviarA(id, { k: 'evt', canal, datos })
+  }
+
+  // --- Métodos ---
+
+  private async atender(controladorId: string, metodo: MetodoRemoto, p: Record<string, unknown>): Promise<unknown> {
+    switch (metodo) {
+      case 'info': {
+        const e = await this.miEquipo()
+        return { equipoId: e.id, nombre: e.nombre, plataforma: this.d.plataforma, version: this.d.version, protocolo: 1, metodos: METODOS_REMOTOS }
+      }
+      case 'proyectos':
+        return (await this.d.proyectos()).map((x) => ({ id: x.id, nombre: x.nombre, carpeta: x.ruta.split(/[\\/]/).filter(Boolean).pop() ?? x.ruta, ...(x.grupoId ? { grupoId: x.grupoId } : {}) }))
+      case 'conversaciones': {
+        const proyectoId = texto(p.proyectoId, 64)
+        const limite = Math.min(Math.max(Number(p.limite) || 30, 1), 100)
+        const l = await this.d.nucleo.sesiones.listar(proyectoId || undefined)
+        return l.slice(0, limite).map((s) => ({ id: s.id, titulo: s.titulo, ...(s.proyectoId ? { proyectoId: s.proyectoId } : {}), actualizada: s.actualizada, turnos: s.turnos }))
+      }
+      case 'transcripcion': {
+        const id = texto(p.sesionId, 100)
+        if (!id) throw new ErrorRemoto('Falta la conversación.', 'entrada')
+        const s = await this.d.nucleo.sesiones.transcripcion(id)
+        if (!s) throw new ErrorRemoto('No existe esa conversación.', 'no-encontrado')
+        let turnos = s.transcripcion.filter((t) => !t.descartado).map((t) => turnoDesdeGuardado(t))
+        while (turnos.length > 1 && JSON.stringify(turnos).length > MAX_RESPUESTA) turnos = turnos.slice(1)
+        const viva = [...this.vivas.values()].find((v) => v.sesionId === id)
+        return { id: s.id, titulo: s.titulo, ...(s.proyectoId ? { proyectoId: s.proyectoId } : {}), turnos, ...(viva ? { viva: this.vista(viva) } : {}) }
+      }
+      case 'ejecuciones':
+        return [...this.vivas.values()].map((v) => this.vista(v))
+      case 'enviar':
+        return this.enviar(controladorId, p)
+      case 'cancelar': {
+        const id = texto(p.ejecucionId, 100)
+        if (!id || !this.vivas.has(id)) throw new ErrorRemoto('Esa ejecución ya terminó.', 'no-encontrado')
+        this.d.nucleo.cancelar(id)
+        this.anotar(controladorId, 'Detuvo al Asistente')
+        return { ok: true }
+      }
+      case 'responder':
+        return this.responder(controladorId, p)
+      case 'herramientas':
+        return HERRAMIENTAS_APP.map((h) => ({ nombre: h.nombre, descripcion: h.descripcion }))
+      case 'herramienta':
+        return this.herramienta(controladorId, p)
+    }
+  }
+
+  private vista(v: Viva) {
+    const { turno, ...resto } = v
+    return { ...resto, turno }
+  }
+
+  private async enviar(controladorId: string, p: Record<string, unknown>): Promise<EjecucionIniciada> {
+    const prompt = texto(p.prompt, 100_000)?.trim()
+    if (!prompt) throw new ErrorRemoto('El mensaje está vacío.', 'entrada')
+    const proyectoId = texto(p.proyectoId, 64) || undefined
+    const sesionId = texto(p.sesionId, 100) || undefined
+    if (proyectoId && !(await this.d.proyectos()).some((x) => x.id === proyectoId)) throw new ErrorRemoto('Ese proyecto no está en este equipo.', 'no-encontrado')
+    const aj = await this.d.ajustes(proyectoId ?? 'global').catch((): AjustesAsistente => ({}))
+    const modelo = aj.modelo || sonnetMasAvanzado(await this.d.nucleo.modelos().catch(() => [])) || 'auto'
+    const autonomia = aj.autonomia ?? AUTONOMIA_POR_DEFECTO
+    const esfuerzo = aj.esfuerzo ?? ESFUERZO_POR_DEFECTO
+    const sol: SolicitudAgente = {
+      prompt,
+      ...(proyectoId ? { proyectoId } : {}),
+      ...(sesionId ? { sesionId } : {}),
+      ...(autonomia !== 'preguntar' ? { autonomia } : {}),
+      ...(modelo !== 'auto' ? { modelo } : {}),
+      ...(esfuerzo !== 'auto' ? { esfuerzo } : {})
+    }
+    const r = await this.d.nucleo.ejecutar(sol, (ev) => {
+      this.d.nucleo.registrarArchivoTocado?.(proyectoId, ev)
+      busAsistente.emitir({ tipo: 'evento', evento: ev, ...(proyectoId ? { proyectoId } : {}) })
+    })
+    busAsistente.emitir({ tipo: 'iniciada', ejecucionId: r.ejecucionId, sesionId: r.sesionId, prompt, origen: 'celular', ...(proyectoId ? { proyectoId } : {}) })
+    this.anotar(controladorId, `Envió un mensaje al Asistente: «${prompt.slice(0, 60)}${prompt.length > 60 ? '…' : ''}»`)
+    return r
+  }
+
+  /** Verifica la contraseña del equipo con freno de fuerza bruta por celular. */
+  private async comprobarContrasena(controladorId: string, password: unknown, verificar: (pw: string) => Promise<ResultadoAuth>): Promise<void> {
+    const f = this.fallos.get(controladorId)
+    if (f && f.hasta > this.ahora()) throw new ErrorRemoto(`Demasiados intentos. Espera ${Math.ceil((f.hasta - this.ahora()) / 60_000)} min.`, 'bloqueado')
+    if (typeof password !== 'string' || !password || password.length > 1024) throw new ErrorRemoto('Escribe la contraseña de este equipo.', 'contrasena')
+    const r = await verificar(password)
+    if (r.ok) {
+      this.fallos.delete(controladorId)
+      return
+    }
+    if (r.motivo === 'no-disponible') throw new ErrorRemoto('Este equipo no puede verificar contraseñas (sin sudo).', 'contrasena')
+    if (r.motivo === 'expirada') throw new ErrorRemoto('Esa solicitud ya no está esperando.', 'no-encontrado')
+    const n = (f && f.hasta <= this.ahora() && f.n >= MAX_FALLOS_CONTRASENA ? 0 : (f?.n ?? 0)) + 1
+    this.fallos.set(controladorId, { n, hasta: n >= MAX_FALLOS_CONTRASENA ? this.ahora() + BLOQUEO_CONTRASENA_MS : 0 })
+    this.anotar(controladorId, 'Contraseña incorrecta')
+    throw new ErrorRemoto(n >= MAX_FALLOS_CONTRASENA ? 'Contraseña incorrecta. Bloqueado 5 min.' : 'Contraseña incorrecta.', n >= MAX_FALLOS_CONTRASENA ? 'bloqueado' : 'contrasena')
+  }
+
+  private async responder(controladorId: string, p: Record<string, unknown>): Promise<{ ok: true }> {
+    const solicitudId = texto(p.solicitudId, 100)
+    if (!solicitudId) throw new ErrorRemoto('Falta la solicitud.', 'entrada')
+    const pendiente = [...this.vivas.values()].flatMap((v) => v.pendientes).find((s) => s.solicitudId === solicitudId)
+    if (!pendiente) throw new ErrorRemoto('Esa solicitud ya no está esperando.', 'no-encontrado')
+    const aprobado = p.aprobado === true
+    // Aprobar exige la contraseña del equipo; rechazar no (no puede hacer daño).
+    if (aprobado) {
+      const conSudo = pendiente.sudo || pendiente.credenciales
+      await this.comprobarContrasena(controladorId, p.password, (pw) => (conSudo ? this.d.verificarSudo(solicitudId, pw) : this.d.verificarPassword(pw)))
+    }
+    const respuestas =
+      p.respuestas && typeof p.respuestas === 'object' ? Object.fromEntries(Object.entries(p.respuestas as Record<string, unknown>).filter(([, v]) => typeof v === 'string').slice(0, 20)) : undefined
+    const comentario = texto(p.comentario, 4000)
+    const decision: DecisionHumana = { aprobado, ...(comentario ? { comentario } : {}), ...(respuestas ? { respuestas: respuestas as Record<string, string> } : {}) }
+    if (!this.d.nucleo.responder(solicitudId, decision)) throw new ErrorRemoto('Esa solicitud ya no está esperando.', 'no-encontrado')
+    busAsistente.emitir({ tipo: 'resuelta', solicitudId })
+    this.anotar(controladorId, `${aprobado ? 'Aprobó' : 'Rechazó'}: ${pendiente.contenido.slice(0, 80)}`)
+    return { ok: true }
+  }
+
+  private async herramienta(controladorId: string, p: Record<string, unknown>): Promise<ResultadoHerramienta> {
+    const nombre = texto(p.nombre, 64)
+    if (!nombre || !HERRAMIENTAS_APP.some((h) => h.nombre === nombre)) throw new ErrorRemoto('Herramienta no permitida.', 'metodo')
+    const args = p.args && typeof p.args === 'object' ? (p.args as Record<string, unknown>) : {}
+    // Lo que cierra, para, quita… pide la contraseña del equipo (antes de tocar nada).
+    const pregunta = confirmacionApp(nombre, args)
+    if (pregunta) {
+      if (p.password === undefined) throw new ErrorRemoto(pregunta, 'confirmar')
+      await this.comprobarContrasena(controladorId, p.password, (pw) => this.d.verificarPassword(pw))
+    }
+    const nombreCel = this.cargar().autorizados[controladorId]?.nombre ?? 'Celular'
+    const r = await this.d.ejecutarHerramienta(this.d.control(), nombre, args, { cliente: `Celular «${nombreCel}»` }, async () => !!pregunta)
+    this.anotar(controladorId, `Usó ${nombre}`)
+    return r
+  }
+
+  // --- Eventos del Asistente → celulares suscritos ---
+
+  private alBus(a: AvisoBus): void {
+    if (a.tipo === 'iniciada') {
+      const v = this.viva(a.ejecucionId, a.prompt, a.proyectoId)
+      Object.assign(v, { sesionId: a.sesionId, origen: a.origen, prompt: a.prompt })
+      v.turno = { ...v.turno, prompt: a.prompt }
+      for (const ev of this.huerfanos.get(a.ejecucionId) ?? []) this.aplicar(v, ev)
+      this.huerfanos.delete(a.ejecucionId)
+      this.difundir('ejecucion', { accion: 'iniciada', ejecucion: this.vista(v) })
+      return
+    }
+    if (a.tipo === 'resuelta') {
+      for (const v of this.vivas.values()) {
+        if (!v.pendientes.some((s) => s.solicitudId === a.solicitudId)) continue
+        v.pendientes = v.pendientes.filter((s) => s.solicitudId !== a.solicitudId)
+        v.turno = resolverSolicitud(v.turno, a.solicitudId)
+        this.difundir('resuelta', { ejecucionId: v.ejecucionId, solicitudId: a.solicitudId })
+      }
+      return
+    }
+    const ev = reducirEvento(a.evento as never)
+    if (!ev) return
+    // Las ejecuciones de la interfaz emiten antes de que se sepa su sesión: se guarda lo suyo hasta `iniciada`.
+    let v = this.vivas.get(ev.ejecucionId)
+    if (!v) {
+      if (ev.tipo === 'inicio') v = this.viva(ev.ejecucionId, ev.prompt, a.proyectoId)
+      else {
+        const l = this.huerfanos.get(ev.ejecucionId) ?? []
+        if (l.length < 500) l.push(ev)
+        this.huerfanos.set(ev.ejecucionId, l)
+        if (this.huerfanos.size > 50) this.huerfanos.delete(this.huerfanos.keys().next().value as string)
+        return
+      }
+    }
+    this.aplicar(v, ev)
+    if (ev.tipo === 'texto_delta') return this.agruparDelta(ev, v.proyectoId)
+    this.soltarDelta(ev.ejecucionId)
+    this.difundir('asistente', { ...(v.sesionId ? { sesionId: v.sesionId } : {}), ...(v.proyectoId ? { proyectoId: v.proyectoId } : {}), evento: ev })
+    if (ev.tipo === 'solicitud_humana') this.notificar('El Asistente pide tu aprobación', v)
+    if (ev.tipo === 'fin') {
+      if (v.origen === 'celular') this.notificar(ev.estado === 'completado' ? 'El Asistente terminó' : `El Asistente se detuvo (${ev.estado})`, v)
+      this.vivas.delete(v.ejecucionId)
+    }
+  }
+
+  private viva(ejecucionId: string, prompt: string, proyectoId?: string): Viva {
+    let v = this.vivas.get(ejecucionId)
+    if (!v) {
+      v = { ejecucionId, prompt, origen: 'escritorio', inicio: this.ahora(), pendientes: [], turno: turnoNuevo(prompt, ejecucionId), ...(proyectoId ? { proyectoId } : {}) }
+      this.vivas.set(ejecucionId, v)
+    }
+    return v
+  }
+
+  private aplicar(v: Viva, ev: EventoRemoto): void {
+    v.turno = aplicarEvento(v.turno, ev)
+    if (ev.tipo === 'solicitud_humana') {
+      const s: SolicitudPendiente = {
+        solicitudId: ev.solicitudId,
+        ejecucionId: ev.ejecucionId,
+        clase: ev.clase,
+        contenido: ev.contenido,
+        ...(ev.detalle ? { detalle: ev.detalle } : {}),
+        ...(ev.destructivo ? { destructivo: true } : {}),
+        ...(ev.herramienta ? { herramienta: ev.herramienta } : {}),
+        ...(ev.sudo ? { sudo: true } : {}),
+        ...(ev.credenciales ? { credenciales: true } : {}),
+        ...(ev.preguntas ? { preguntas: ev.preguntas } : {})
+      }
+      v.pendientes = [...v.pendientes.filter((x) => x.solicitudId !== s.solicitudId), s]
+    }
+    if (ev.tipo === 'fin') v.pendientes = []
+  }
+
+  private agruparDelta(ev: EventoRemoto & { tipo: 'texto_delta' }, proyectoId?: string): void {
+    const ya = this.deltas.get(ev.ejecucionId)
+    if (ya) {
+      ya.ev = { ...ya.ev, texto: ya.ev.texto + ev.texto }
+      return
+    }
+    const t = setTimeout(() => this.soltarDelta(ev.ejecucionId), AGRUPAR_DELTAS_MS)
+    t.unref?.()
+    this.deltas.set(ev.ejecucionId, { ev, ...(proyectoId ? { proyectoId } : {}), t })
+  }
+
+  private soltarDelta(ejecucionId: string): void {
+    const d = this.deltas.get(ejecucionId)
+    if (!d) return
+    clearTimeout(d.t)
+    this.deltas.delete(ejecucionId)
+    const v = this.vivas.get(ejecucionId)
+    this.difundir('asistente', { ...(v?.sesionId ? { sesionId: v.sesionId } : {}), ...(d.proyectoId ? { proyectoId: d.proyectoId } : {}), evento: d.ev })
+  }
+
+  /** Aviso push a los celulares vinculados (el servidor solo ve este texto genérico, nunca la conversación). */
+  private notificar(cuerpo: string, v: Viva): void {
+    if (!this.vinculos.length || !this.equipo) return
+    this.conexion.enviar({ t: 'notificar', titulo: `Odesk · ${this.equipo.nombre}`, cuerpo, ...(v.sesionId ? { sesion: v.sesionId } : {}) })
+  }
+}
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never

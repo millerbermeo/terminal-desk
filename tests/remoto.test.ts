@@ -1,0 +1,446 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { EventoAgente, SolicitudAgente } from '../src/shared/core/agente'
+import type { MensajeRemoto } from '../src/shared/remoto'
+import {
+  FiltroRepeticion,
+  abrirSobre,
+  aBase64url,
+  azar,
+  cifrarSobre,
+  claveDePareja,
+  codificarQr,
+  deBase64url,
+  leerQr,
+  nuevaIdentidad,
+  pruebaVinculacion
+} from '../src/shared/remoto-cripto'
+import { aplicarEvento, reducirEvento, turnoDesdeGuardado, turnoNuevo } from '../src/shared/remoto-turnos'
+import { busAsistente } from '../src/main/remoto/bus'
+import type { ConexionRemota, DepsConexionRemota } from '../src/main/remoto/conexion'
+import { ServicioRemoto, type DepsRemoto } from '../src/main/remoto/servicio'
+
+describe('cifrado del control remoto', () => {
+  it('base64url ida y vuelta para todos los tamaños', () => {
+    for (let n = 0; n < 70; n++) {
+      const b = new Uint8Array(n).map((_, i) => (i * 37 + n) & 255)
+      expect([...deBase64url(aBase64url(b))]).toEqual([...b])
+      expect(aBase64url(b)).toBe(Buffer.from(b).toString('base64url'))
+    }
+    expect(() => deBase64url('a+b')).toThrow()
+  })
+
+  it('los dos lados llegan a la misma clave y el sobre solo abre en su dirección y pareja', () => {
+    const pc = nuevaIdentidad()
+    const cel = nuevaIdentidad()
+    const kPc = claveDePareja(pc.secreta, cel.publica, pc.publica, cel.publica)
+    const kCel = claveDePareja(cel.secreta, pc.publica, pc.publica, cel.publica)
+    expect(aBase64url(kPc)).toBe(aBase64url(kCel))
+    const sobre = cifrarSobre(kCel, 'c2e', 'equipo-1234', 'celular-1234', { hola: 'mundo', n: 1 })
+    expect(abrirSobre(kPc, 'c2e', 'equipo-1234', 'celular-1234', sobre)).toEqual({ hola: 'mundo', n: 1 })
+    expect(() => abrirSobre(kPc, 'e2c', 'equipo-1234', 'celular-1234', sobre)).toThrow() // reflejado en la otra dirección
+    expect(() => abrirSobre(kPc, 'c2e', 'equipo-1234', 'otro-celular', sobre)).toThrow() // reasignado a otra pareja
+    const [v, iv, c] = sobre.split('.')
+    const alterado = `${v}.${iv}.${c.slice(0, -2)}${c.endsWith('A') ? 'B' : 'A'}${c.slice(-1)}`
+    expect(() => abrirSobre(kPc, 'c2e', 'equipo-1234', 'celular-1234', alterado)).toThrow()
+    const intruso = nuevaIdentidad()
+    const kIntruso = claveDePareja(intruso.secreta, pc.publica, pc.publica, intruso.publica)
+    expect(() => abrirSobre(kIntruso, 'c2e', 'equipo-1234', 'celular-1234', sobre)).toThrow()
+  })
+
+  it('el QR ida y vuelta y rechaza códigos mal formados', () => {
+    const d = { servidor: 'https://api.ejemplo.com', equipoId: 'equipo-abcdef', nombre: 'PC de Ana', clavePublica: nuevaIdentidad().publica, vinculacionId: azar(12), secreto: azar(32) }
+    expect(leerQr(codificarQr(d))).toEqual(d)
+    expect(leerQr('https://otra.cosa')).toBeUndefined()
+    expect(leerQr(codificarQr({ ...d, servidor: 'ftp://x' }))).toBeUndefined()
+    expect(leerQr(codificarQr({ ...d, secreto: 'corto' }))).toBeUndefined()
+  })
+
+  it('el filtro descarta repeticiones y mensajes fuera de tiempo', () => {
+    let t = 1_000_000
+    const f = new FiltroRepeticion(() => t)
+    expect(f.aceptar('a', t)).toBe(true)
+    expect(f.aceptar('a', t)).toBe(false)
+    expect(f.aceptar('b', t - 6 * 60_000)).toBe(false)
+    expect(f.aceptar('c', t + 6 * 60_000)).toBe(false)
+    expect(f.aceptar(3, t)).toBe(false)
+    t += 1000
+    expect(f.aceptar('d', t)).toBe(true)
+  })
+})
+
+describe('turnos compactos para el celular', () => {
+  it('reduce los eventos y arma el turno igual en vivo que desde la transcripción', () => {
+    const eventos = [
+      { tipo: 'inicio', ejecucionId: 'e1', agente: 'asistente', profundidad: 0, prompt: 'hola' },
+      { tipo: 'texto_delta', ejecucionId: 'e1', agente: 'asistente', profundidad: 0, texto: 'Mir' },
+      { tipo: 'texto_delta', ejecucionId: 'e1', agente: 'asistente', profundidad: 0, texto: 'ando' },
+      { tipo: 'texto', ejecucionId: 'e1', agente: 'asistente', profundidad: 0, texto: 'Mirando' },
+      { tipo: 'herramienta_inicio', ejecucionId: 'e1', agente: 'asistente', profundidad: 0, llamada: { id: 'h1', nombre: 'Bash', entrada: { command: 'ls -la' } } },
+      { tipo: 'herramienta_fin', ejecucionId: 'e1', agente: 'asistente', profundidad: 0, llamada: { id: 'h1', nombre: 'Bash', entrada: {} }, resultado: { texto: 'x'.repeat(5000) } },
+      { tipo: 'ruta', ejecucionId: 'e1', agente: 'asistente', profundidad: 0, complejidad: 'simple', modelo: 'm', razon: 'r', sugerirFlujo: false },
+      { tipo: 'texto', ejecucionId: 'e1', agente: 'asistente', profundidad: 0, texto: 'Listo.' },
+      { tipo: 'fin', ejecucionId: 'e1', agente: 'asistente', profundidad: 0, resultado: { estado: 'completado' } }
+    ]
+    let vivo = turnoNuevo('hola')
+    for (const e of eventos) {
+      const r = reducirEvento(e as never)
+      if (r) vivo = aplicarEvento(vivo, r)
+    }
+    expect(reducirEvento(eventos[6] as never)).toBeUndefined()
+    expect(vivo.estado).toBe('completado')
+    expect(vivo.bloques.map((b) => b.t)).toEqual(['texto', 'herramienta', 'texto'])
+    const h = vivo.bloques[1] as { resumen: string; estado: string; resultado: string }
+    expect(h).toMatchObject({ resumen: 'ls -la', estado: 'ok' })
+    expect(h.resultado.length).toBeLessThan(2100)
+    const guardado = turnoDesdeGuardado({ prompt: 'hola', estado: 'completado', eventos: eventos.slice(0, -1) })
+    expect(guardado.bloques).toEqual(vivo.bloques)
+  })
+})
+
+// --- Servicio con un relevo y un celular falsos ---
+
+class ConexionFalsa {
+  estado: 'desconectado' | 'conectando' | 'conectado' = 'desconectado'
+  enviados: Record<string, unknown>[] = []
+  constructor(readonly deps: DepsConexionRemota) {}
+  get conexion() {
+    return this.estado
+  }
+  iniciar() {
+    this.estado = 'conectado'
+    this.deps.alEstado('conectado')
+  }
+  detener() {
+    this.estado = 'desconectado'
+    this.deps.alEstado('desconectado')
+  }
+  reiniciar() {
+    this.detener()
+    this.iniciar()
+  }
+  enviar(m: Record<string, unknown>) {
+    if (this.estado !== 'conectado') return false
+    this.enviados.push(m)
+    return true
+  }
+  /** Lo que el servidor le manda al escritorio. */
+  llega(m: Record<string, unknown>) {
+    this.deps.alMensaje(m as never)
+  }
+}
+
+const CEL = 'celular-de-prueba-01'
+const EQUIPO = 'equipo-de-prueba-01'
+const esperar = (ms = 10) => new Promise((r) => setTimeout(r, ms))
+
+function montar(extra: Partial<DepsRemoto> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'odesk-remoto-'))
+  let conexion!: ConexionFalsa
+  const ejecutadas: SolicitudAgente[] = []
+  const emisores: ((e: EventoAgente) => void)[] = []
+  const respuestas: { id: string; aprobado: boolean }[] = []
+  const herramientas: string[] = []
+  const estados: unknown[] = []
+  const deps: DepsRemoto = {
+    archivo: join(dir, 'remoto.json'),
+    cifrador: { disponible: () => true, cifrar: (t) => `cif:${Buffer.from(t).toString('base64')}`, descifrar: (c) => Buffer.from(c.slice(4), 'base64').toString() },
+    equipo: async () => ({ id: EQUIPO, nombre: 'PC de pruebas' }),
+    plataforma: 'linux',
+    version: '9.9.9',
+    servidor: { url: () => 'https://api.prueba', token: async () => 'tok', get: async () => [{ id: '11111111-1111-1111-1111-111111111111', controladorId: CEL, nombre: 'Pixel', plataforma: 'android', creado: '', ultimoUso: '' }] as never, delete: async () => undefined },
+    nucleo: {
+      ejecutar: async (sol, alEvento) => {
+        ejecutadas.push(sol)
+        emisores.push(alEvento)
+        return { ejecucionId: `ej${ejecutadas.length}`, sesionId: sol.sesionId ?? 'ses-nueva' }
+      },
+      cancelar: vi.fn(),
+      responder: (id, d) => (respuestas.push({ id, aprobado: d.aprobado }), true),
+      sesiones: {
+        listar: async () => [{ id: 's1', titulo: 'Arreglar login', actualizada: '2026-01-01', turnos: 1, tokens: 0 }],
+        transcripcion: async (id) =>
+          id === 's1'
+            ? { id: 's1', titulo: 'Arreglar login', creada: '', actualizada: '', transcripcion: [{ prompt: 'hola', modo: 'chat', destino: '', raiz: '', estado: 'completado', eventos: [{ tipo: 'texto', ejecucionId: 'x', agente: 'a', profundidad: 0, texto: 'Hola!' }] }] }
+            : undefined
+      },
+      modelos: async () => [{ id: 'claude-sonnet-5-5' }]
+    },
+    proyectos: async () => [{ id: 'p1', nombre: 'Web', ruta: '/home/x/dev/web' }],
+    ajustes: async () => ({ autonomia: 'preguntar' }),
+    control: () => ({ ejecutar: async (n) => (herramientas.push(n), { texto: `hecho ${n}` }) }),
+    ejecutarHerramienta: async (control, nombre, entrada, ctx, confirmar) => {
+      if (nombre === 'proyecto_quitar' && !(await confirmar('¿quitar?'))) return { texto: 'denegado', error: true }
+      return control!.ejecutar(nombre, entrada as Record<string, unknown>, ctx)
+    },
+    verificarPassword: async (pw) => (pw === 'clave-buena' ? { ok: true } : { ok: false, motivo: 'incorrecta' }),
+    verificarSudo: async (_id, pw) => (pw === 'clave-buena' ? { ok: true } : { ok: false, motivo: 'incorrecta' }),
+    generarQr: async (t) => `data:qr,${t.length}`,
+    alCambio: (e) => estados.push(e),
+    crearConexion: (d) => (conexion = new ConexionFalsa(d)) as unknown as ConexionRemota,
+    ...extra
+  }
+  const servicio = new ServicioRemoto(deps)
+  return { servicio, deps, dir, conexion: () => conexion, ejecutadas, emisores, respuestas, herramientas, estados }
+}
+
+/** Celular emulado: guarda su identidad, se vincula con el QR y habla por sobres cifrados. */
+class CelularFalso {
+  readonly yo = nuevaIdentidad()
+  clave?: Uint8Array
+  constructor(
+    private readonly m: ReturnType<typeof montar>,
+    readonly id = CEL
+  ) {}
+
+  vincular(qrTexto: string, alterar = false) {
+    const qr = leerQr(qrTexto)!
+    this.clave = claveDePareja(this.yo.secreta, qr.clavePublica, qr.clavePublica, this.yo.publica)
+    const prueba = pruebaVinculacion(alterar ? azar(32) : qr.secreto, qr.vinculacionId, this.id, this.yo.publica)
+    this.m.conexion().llega({ t: 'vincular', ref: 'r1', vinculacion: qr.vinculacionId, prueba, controlador: { id: this.id, nombre: 'Pixel', plataforma: 'android', clavePublica: this.yo.publica } })
+  }
+
+  mandar(m: Record<string, unknown>, opciones: { id?: string; ts?: number } = {}) {
+    const msg = { id: opciones.id ?? azar(9), ts: opciones.ts ?? Date.now(), ...m }
+    this.m.conexion().llega({ t: 'sobre', de: this.id, d: cifrarSobre(this.clave!, 'c2e', EQUIPO, this.id, msg) })
+    return msg.id
+  }
+
+  /** Sobres que el escritorio le mandó a este celular, ya abiertos. */
+  recibidos(): MensajeRemoto[] {
+    return this.m
+      .conexion()
+      .enviados.filter((e) => e.t === 'sobre' && e.para === this.id)
+      .map((e) => abrirSobre<MensajeRemoto>(this.clave!, 'e2c', EQUIPO, this.id, e.d as string))
+  }
+
+  async pedir(metodo: string, params: Record<string, unknown> = {}) {
+    const ref = this.mandar({ k: 'req', metodo, params })
+    for (let i = 0; i < 100; i++) {
+      const r = this.recibidos().find((x) => x.k === 'res' && x.ref === ref)
+      if (r) return r as Extract<MensajeRemoto, { k: 'res' }>
+      await esperar(5)
+    }
+    throw new Error(`sin respuesta a ${metodo}`)
+  }
+}
+
+describe('ServicioRemoto', () => {
+  let m: ReturnType<typeof montar>
+  beforeEach(() => {
+    m = montar()
+  })
+  afterEach(() => {
+    m.servicio.detener()
+    rmSync(m.dir, { recursive: true, force: true })
+  })
+
+  const vinculado = async () => {
+    m.servicio.iniciar()
+    await m.servicio.activar(true)
+    const e = await m.servicio.nuevoQr()
+    const cel = new CelularFalso(m)
+    cel.vincular(e.qr!.texto)
+    await esperar(20)
+    expect(m.conexion().enviados).toContainEqual({ t: 'vincular.res', ref: 'r1', ok: true })
+    return cel
+  }
+
+  it('apagado por defecto: no conecta hasta que la persona lo activa', async () => {
+    m.servicio.iniciar()
+    expect(m.servicio.estado()).toMatchObject({ activo: false, conexion: 'desconectado' })
+    await m.servicio.activar(true)
+    expect(m.servicio.estado()).toMatchObject({ activo: true, conexion: 'conectado' })
+    // Se manda la identificación con la clave pública del equipo.
+    const ident = await m.conexion().deps.identificacion()
+    expect(ident).toMatchObject({ rol: 'equipo', dispositivo: { id: EQUIPO, nombre: 'PC de pruebas', plataforma: 'linux', version: '9.9.9' }, clavePublica: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) })
+    // La identidad queda cifrada en disco (nunca la clave privada en claro).
+    const archivo = readFileSync(m.deps.archivo, 'utf8')
+    expect(archivo.startsWith('cif:')).toBe(true)
+  })
+
+  it('vincula solo con la prueba del QR vigente y de un solo uso', async () => {
+    m.servicio.iniciar()
+    await m.servicio.activar(true)
+    const e = await m.servicio.nuevoQr()
+    expect(e.qr?.texto).toMatch(/^odesk:\/\/vincular\?/)
+    const malo = new CelularFalso(m, 'celular-intruso-01')
+    malo.vincular(e.qr!.texto, true)
+    await esperar(20)
+    expect(m.conexion().enviados.at(-1)).toMatchObject({ t: 'vincular.res', ok: false })
+    const cel = new CelularFalso(m)
+    cel.vincular(e.qr!.texto)
+    await esperar(20)
+    expect(m.conexion().enviados.at(-1)).toEqual({ t: 'vincular.res', ref: 'r1', ok: true })
+    expect(m.servicio.estado().qr).toBeUndefined()
+    // El mismo QR ya no sirve.
+    new CelularFalso(m, 'celular-tercero-1').vincular(e.qr!.texto)
+    await esperar(20)
+    expect(m.conexion().enviados.at(-1)).toMatchObject({ t: 'vincular.res', ok: false })
+    expect(m.servicio.estado().vinculos).toEqual([expect.objectContaining({ controladorId: CEL, nombre: 'Pixel', enLinea: true })])
+    expect(m.servicio.estado().actividad[0]).toMatchObject({ controlador: 'Pixel', accion: 'Se vinculó' })
+  })
+
+  it('caducado: rechaza el QR pasados 5 minutos', async () => {
+    let ahora = Date.now()
+    m = montar({ ahora: () => ahora })
+    m.servicio.iniciar()
+    await m.servicio.activar(true)
+    const e = await m.servicio.nuevoQr()
+    ahora += 5 * 60_000 + 1
+    new CelularFalso(m).vincular(e.qr!.texto)
+    await esperar(20)
+    expect(m.conexion().enviados.at(-1)).toMatchObject({ ok: false, motivo: expect.stringContaining('caducó') })
+  })
+
+  it('responde a los métodos y descarta sobres de desconocidos, alterados o repetidos', async () => {
+    const cel = await vinculado()
+    expect(await cel.pedir('info')).toMatchObject({ ok: true, datos: { equipoId: EQUIPO, nombre: 'PC de pruebas', protocolo: 1 } })
+    expect(await cel.pedir('proyectos')).toMatchObject({ ok: true, datos: [{ id: 'p1', nombre: 'Web', carpeta: 'web' }] })
+    expect(await cel.pedir('conversaciones')).toMatchObject({ ok: true, datos: [{ id: 's1', titulo: 'Arreglar login' }] })
+    const t = await cel.pedir('transcripcion', { sesionId: 's1' })
+    expect(t).toMatchObject({ ok: true, datos: { titulo: 'Arreglar login', turnos: [{ prompt: 'hola', estado: 'completado', bloques: [{ t: 'texto', texto: 'Hola!' }] }] } })
+    expect(await cel.pedir('transcripcion', { sesionId: 'no' })).toMatchObject({ ok: false, codigo: 'no-encontrado' })
+    expect(await cel.pedir('borrarTodo')).toMatchObject({ ok: false, codigo: 'metodo' })
+
+    const antes = m.conexion().enviados.length
+    // Repetido (mismo id): se descarta.
+    const id = cel.mandar({ k: 'req', metodo: 'info' })
+    await esperar(20)
+    const n = m.conexion().enviados.length
+    cel.mandar({ k: 'req', metodo: 'info' }, { id })
+    // Fuera de tiempo.
+    cel.mandar({ k: 'req', metodo: 'info' }, { ts: Date.now() - 10 * 60_000 })
+    // De un celular no vinculado (otra clave).
+    const intruso = new CelularFalso(m, 'celular-intruso-01')
+    intruso.clave = claveDePareja(intruso.yo.secreta, nuevaIdentidad().publica, 'x', 'y')
+    intruso.mandar({ k: 'req', metodo: 'info' })
+    // Alterado.
+    m.conexion().llega({ t: 'sobre', de: CEL, d: 'r1.AAAA.BBBB' })
+    await esperar(30)
+    expect(m.conexion().enviados.length).toBe(n)
+    expect(n).toBe(antes + 1)
+  })
+
+  it('envía al Asistente con los ajustes del proyecto y transmite sus eventos a los suscritos', async () => {
+    const cel = await vinculado()
+    cel.mandar({ k: 'suscribir', activo: true })
+    const r = await cel.pedir('enviar', { prompt: 'arregla el login', proyectoId: 'p1', sesionId: 's1' })
+    expect(r).toMatchObject({ ok: true, datos: { ejecucionId: 'ej1', sesionId: 's1' } })
+    expect(m.ejecutadas[0]).toEqual({ prompt: 'arregla el login', proyectoId: 'p1', sesionId: 's1', modelo: 'claude-sonnet-5-5', esfuerzo: 'medium' })
+    expect(await cel.pedir('enviar', { prompt: '  ' })).toMatchObject({ ok: false, codigo: 'entrada' })
+    expect(await cel.pedir('enviar', { prompt: 'x', proyectoId: 'ajeno' })).toMatchObject({ ok: false, codigo: 'no-encontrado' })
+
+    const emitir = m.emisores[0]
+    const base = { ejecucionId: 'ej1', agente: 'asistente', profundidad: 0 }
+    emitir({ ...base, tipo: 'inicio', prompt: 'arregla el login' } as EventoAgente)
+    emitir({ ...base, tipo: 'texto_delta', texto: 'Voy ' } as EventoAgente)
+    emitir({ ...base, tipo: 'texto_delta', texto: 'a mirar' } as EventoAgente)
+    await esperar(200)
+    emitir({ ...base, tipo: 'solicitud_humana', solicitudId: 'sol1', clase: 'accion', contenido: 'Ejecutar rm -rf build', destructivo: true } as EventoAgente)
+    await esperar(20)
+    const evts = cel.recibidos().filter((x) => x.k === 'evt') as Extract<MensajeRemoto, { k: 'evt' }>[]
+    const asistente = evts.filter((e) => e.canal === 'asistente').map((e) => (e.datos as { evento: { tipo: string; texto?: string } }).evento)
+    // Los trozos de texto llegan agrupados en un solo sobre.
+    expect(asistente.filter((e) => e.tipo === 'texto_delta')).toEqual([expect.objectContaining({ texto: 'Voy a mirar' })])
+    expect(asistente.at(-1)).toMatchObject({ tipo: 'solicitud_humana', solicitudId: 'sol1', destructivo: true })
+    expect(evts.some((e) => e.canal === 'ejecucion')).toBe(true)
+    // Push genérico (sin contenido de la conversación).
+    expect(m.conexion().enviados).toContainEqual({ t: 'notificar', titulo: 'Odesk · PC de pruebas', cuerpo: 'El Asistente pide tu aprobación', sesion: 's1' })
+
+    const vivas = await cel.pedir('ejecuciones')
+    expect(vivas).toMatchObject({ ok: true, datos: [{ ejecucionId: 'ej1', sesionId: 's1', origen: 'celular', pendientes: [{ solicitudId: 'sol1' }] }] })
+  })
+
+  it('aprobar exige la contraseña del equipo, con bloqueo tras 5 fallos; rechazar no la pide', async () => {
+    const cel = await vinculado()
+    await cel.pedir('enviar', { prompt: 'hola' })
+    const base = { ejecucionId: 'ej1', agente: 'asistente', profundidad: 0 }
+    m.emisores[0]({ ...base, tipo: 'solicitud_humana', solicitudId: 'sol1', clase: 'accion', contenido: 'Bash: ls' } as EventoAgente)
+    m.emisores[0]({ ...base, tipo: 'solicitud_humana', solicitudId: 'sol2', clase: 'accion', contenido: 'sudo apt update', sudo: true } as EventoAgente)
+    m.emisores[0]({ ...base, tipo: 'solicitud_humana', solicitudId: 'sol3', clase: 'accion', contenido: 'otra' } as EventoAgente)
+
+    expect(await cel.pedir('responder', { solicitudId: 'sol1', aprobado: true })).toMatchObject({ ok: false, codigo: 'contrasena' })
+    expect(await cel.pedir('responder', { solicitudId: 'sol1', aprobado: true, password: 'mala' })).toMatchObject({ ok: false, codigo: 'contrasena' })
+    expect(m.respuestas).toEqual([])
+    expect(await cel.pedir('responder', { solicitudId: 'sol1', aprobado: true, password: 'clave-buena' })).toMatchObject({ ok: true })
+    expect(m.respuestas).toEqual([{ id: 'sol1', aprobado: true }])
+    // sudo: se verifica con el registro de sudo (deja la contraseña lista para ese comando).
+    const sudo = vi.spyOn(m.deps, 'verificarSudo')
+    expect(await cel.pedir('responder', { solicitudId: 'sol2', aprobado: true, password: 'clave-buena' })).toMatchObject({ ok: true })
+    expect(sudo).toHaveBeenCalledWith('sol2', 'clave-buena')
+    // Rechazar no pide contraseña.
+    expect(await cel.pedir('responder', { solicitudId: 'sol3', aprobado: false })).toMatchObject({ ok: true })
+    expect(m.respuestas.at(-1)).toEqual({ id: 'sol3', aprobado: false })
+    // Ya resuelta.
+    expect(await cel.pedir('responder', { solicitudId: 'sol1', aprobado: true, password: 'clave-buena' })).toMatchObject({ ok: false, codigo: 'no-encontrado' })
+
+    // Fuerza bruta: 5 fallos bloquean incluso con la contraseña buena.
+    m.emisores[0]({ ...base, tipo: 'solicitud_humana', solicitudId: 'sol4', clase: 'accion', contenido: 'x' } as EventoAgente)
+    for (let i = 0; i < 4; i++) expect(await cel.pedir('responder', { solicitudId: 'sol4', aprobado: true, password: `mala${i}` })).toMatchObject({ codigo: 'contrasena' })
+    expect(await cel.pedir('responder', { solicitudId: 'sol4', aprobado: true, password: 'mala5' })).toMatchObject({ codigo: 'bloqueado' })
+    expect(await cel.pedir('responder', { solicitudId: 'sol4', aprobado: true, password: 'clave-buena' })).toMatchObject({ ok: false, codigo: 'bloqueado' })
+  })
+
+  it('las herramientas que quitan o cierran piden la contraseña; las demás no', async () => {
+    const cel = await vinculado()
+    expect(await cel.pedir('herramienta', { nombre: 'odesk_proyectos', args: {} })).toMatchObject({ ok: true, datos: { texto: 'hecho odesk_proyectos' } })
+    expect(await cel.pedir('herramienta', { nombre: 'proyecto_quitar', args: { proyecto_id: 'p1' } })).toMatchObject({ ok: false, codigo: 'confirmar' })
+    expect(m.herramientas).toEqual(['odesk_proyectos'])
+    expect(await cel.pedir('herramienta', { nombre: 'proyecto_quitar', args: { proyecto_id: 'p1' }, password: 'mala' })).toMatchObject({ ok: false, codigo: 'contrasena' })
+    expect(await cel.pedir('herramienta', { nombre: 'proyecto_quitar', args: { proyecto_id: 'p1' }, password: 'clave-buena' })).toMatchObject({ ok: true })
+    expect(m.herramientas).toEqual(['odesk_proyectos', 'proyecto_quitar'])
+    expect(await cel.pedir('herramienta', { nombre: 'inventada', args: {} })).toMatchObject({ ok: false, codigo: 'metodo' })
+  })
+
+  it('ve las ejecuciones lanzadas desde la interfaz del escritorio (bus) y puede aprobarlas', async () => {
+    const cel = await vinculado()
+    cel.mandar({ k: 'suscribir', activo: true })
+    await esperar(10)
+    const base = { ejecucionId: 'pc1', agente: 'asistente', profundidad: 0 }
+    // La interfaz emite antes de saber la sesión (`iniciada` llega después).
+    busAsistente.emitir({ tipo: 'evento', evento: { ...base, tipo: 'texto', texto: 'desde el PC' } as EventoAgente, proyectoId: 'p1' })
+    busAsistente.emitir({ tipo: 'iniciada', ejecucionId: 'pc1', sesionId: 'sesPc', prompt: 'tarea del pc', origen: 'escritorio', proyectoId: 'p1' })
+    busAsistente.emitir({ tipo: 'evento', evento: { ...base, tipo: 'solicitud_humana', solicitudId: 'solPc', clase: 'accion', contenido: 'Editar app.ts' } as EventoAgente })
+    await esperar(20)
+    const vivas = await cel.pedir('ejecuciones')
+    expect(vivas).toMatchObject({ ok: true, datos: [{ ejecucionId: 'pc1', sesionId: 'sesPc', origen: 'escritorio', turno: { prompt: 'tarea del pc', bloques: [{ t: 'texto', texto: 'desde el PC' }, { t: 'solicitud' }] } }] })
+    // Respondida en la interfaz: el celular se entera.
+    busAsistente.emitir({ tipo: 'resuelta', solicitudId: 'solPc' })
+    await esperar(10)
+    expect(cel.recibidos().some((x) => x.k === 'evt' && x.canal === 'resuelta')).toBe(true)
+    busAsistente.emitir({ tipo: 'evento', evento: { ...base, tipo: 'fin', resultado: { estado: 'completado', texto: '', mensajes: [], uso: { tokensEntrada: 0, tokensSalida: 0 }, pasos: 1 } } as EventoAgente })
+    expect(await cel.pedir('ejecuciones')).toMatchObject({ ok: true, datos: [] })
+  })
+
+  it('revocar (desde el servidor o desde aquí) deja de obedecer a ese celular', async () => {
+    const cel = await vinculado()
+    m.conexion().llega({ t: 'vinculo.revocado', controlador: CEL })
+    await esperar(20)
+    const n = m.conexion().enviados.length
+    cel.mandar({ k: 'req', metodo: 'info' })
+    await esperar(20)
+    expect(m.conexion().enviados.length).toBe(n)
+    // Persistido: tras reiniciar sigue sin estar autorizado.
+    const otro = new ServicioRemoto({ ...m.deps, crearConexion: (d) => new ConexionFalsa(d) as unknown as ConexionRemota })
+    expect(JSON.parse(m.deps.cifrador.descifrar(readFileSync(m.deps.archivo, 'utf8'))).autorizados).toEqual({})
+    otro.detener()
+  })
+
+  it('la identidad y los celulares autorizados sobreviven a un reinicio', async () => {
+    const cel = await vinculado()
+    m.servicio.detener()
+    let c2!: ConexionFalsa
+    const s2 = new ServicioRemoto({ ...m.deps, crearConexion: (d) => (c2 = new ConexionFalsa(d)) as unknown as ConexionRemota })
+    s2.iniciar() // estaba activado: conecta solo
+    expect(s2.estado().activo).toBe(true)
+    const msg = { id: azar(9), ts: Date.now(), k: 'req', metodo: 'info' }
+    c2.llega({ t: 'sobre', de: CEL, d: cifrarSobre(cel.clave!, 'c2e', EQUIPO, CEL, msg) })
+    await esperar(30)
+    const r = c2.enviados.find((e) => e.t === 'sobre')
+    expect(abrirSobre(cel.clave!, 'e2c', EQUIPO, CEL, r!.d as string)).toMatchObject({ k: 'res', ok: true })
+    s2.detener()
+  })
+})

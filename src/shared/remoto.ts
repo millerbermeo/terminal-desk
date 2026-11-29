@@ -1,0 +1,104 @@
+/**
+ * Control remoto desde el celular (app «terminal-desk-mobile»). El escritorio abre un WebSocket saliente a `/remoto/ws` del API
+ * (relevo) y solo obedece a celulares vinculados por QR; todo lo que va dentro de los sobres está cifrado de extremo a extremo
+ * (`remoto-cripto.ts`). Aquí: tipos del protocolo interno (dentro de los sobres) y del panel de la interfaz.
+ */
+
+/** Métodos que un celular puede pedir. Lista cerrada: cualquier otro se rechaza. */
+export const METODOS_REMOTOS = [
+  'info',
+  'proyectos',
+  'conversaciones',
+  'transcripcion',
+  'ejecuciones',
+  'enviar',
+  'cancelar',
+  'responder',
+  'herramientas',
+  'herramienta'
+] as const
+export type MetodoRemoto = (typeof METODOS_REMOTOS)[number]
+
+/** Mensajes dentro de un sobre (en claro solo para los dos extremos). `id` + `ts` = protección contra repeticiones. */
+export type MensajeRemoto = { id: string; ts: number } & (
+  | { k: 'req'; metodo: MetodoRemoto; params?: Record<string, unknown> }
+  | { k: 'suscribir'; activo: boolean }
+  | { k: 'res'; ref: string; ok: true; datos: unknown }
+  | { k: 'res'; ref: string; ok: false; error: string; codigo?: CodigoErrorRemoto }
+  | { k: 'evt'; canal: CanalRemoto; datos: unknown }
+)
+
+export type CanalRemoto = 'asistente' | 'ejecucion' | 'resuelta'
+
+export type CodigoErrorRemoto = 'metodo' | 'entrada' | 'contrasena' | 'bloqueado' | 'confirmar' | 'interno' | 'no-encontrado'
+
+/** Ejecución del Asistente en marcha (iniciada aquí o desde un celular). */
+export interface EjecucionRemota {
+  ejecucionId: string
+  sesionId?: string
+  proyectoId?: string
+  prompt: string
+  origen: 'escritorio' | 'celular'
+  inicio: number
+  /** Solicitudes de aprobación esperando respuesta (con lo necesario para mostrarlas en el celular). */
+  pendientes: SolicitudPendiente[]
+}
+
+export interface SolicitudPendiente {
+  solicitudId: string
+  ejecucionId: string
+  clase: string
+  contenido: string
+  detalle?: string
+  destructivo?: boolean
+  herramienta?: string
+  sudo?: boolean
+  credenciales?: boolean
+  preguntas?: { pregunta: string; encabezado?: string; opciones: { etiqueta: string; descripcion?: string }[]; multiple?: boolean }[]
+}
+
+// --- Panel de la interfaz ---
+
+export interface VinculoRemoto {
+  id: string
+  controladorId: string
+  nombre: string
+  plataforma: string | null
+  creado: string
+  ultimoUso: string
+  enLinea: boolean
+}
+
+export interface ActividadRemota {
+  cuando: number
+  controlador: string
+  accion: string
+}
+
+export interface EstadoRemoto {
+  /** La persona permitió controlar este equipo desde el celular (apagado por defecto). */
+  activo: boolean
+  conexion: 'desconectado' | 'conectando' | 'conectado'
+  equipoId?: string
+  nombre?: string
+  vinculos: VinculoRemoto[]
+  /** QR de vinculación vigente (caduca solo y es de un solo uso). */
+  qr?: { texto: string; imagen: string; expira: number }
+  actividad: ActividadRemota[]
+  error?: string
+}
+
+export interface OperacionesRemoto {
+  estado: { entrada: Record<string, never>; salida: EstadoRemoto }
+  activar: { entrada: { activo: boolean }; salida: EstadoRemoto }
+  nuevoQr: { entrada: Record<string, never>; salida: EstadoRemoto }
+  cancelarQr: { entrada: Record<string, never>; salida: EstadoRemoto }
+  revocar: { entrada: { vinculoId: string }; salida: EstadoRemoto }
+}
+export type NombreOperacionRemoto = keyof OperacionesRemoto
+
+/** Vigencia del QR de vinculación. */
+export const VIGENCIA_QR_MS = 5 * 60_000
+/** Intentos de contraseña fallidos por celular antes de bloquear las aprobaciones un rato. */
+export const MAX_FALLOS_CONTRASENA = 5
+export const BLOQUEO_CONTRASENA_MS = 5 * 60_000

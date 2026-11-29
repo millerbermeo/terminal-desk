@@ -289,15 +289,29 @@ const conRutaApk = (s: ServiciosOdesk, ctx: ContextoOdesk) => async (e: Entrada)
 
 /** Herramientas de la propia app: validar, pedir confirmación en Odesk si toca, y delegar en el controlador. */
 async function ejecutarApp(s: ServiciosOdesk, nombre: string, entrada: unknown, ctx: ContextoOdesk): Promise<ResultadoHerramienta> {
-  const def = HERRAMIENTAS_APP.find((h) => h.nombre === nombre)!
+  return ejecutarHerramientaApp(s.app?.(), nombre, entrada, ctx, (pregunta) => (s.confirmar ? s.confirmar(pregunta, ctx.cliente) : Promise.resolve(false)))
+}
+
+/**
+ * Valida, confirma (si es de las que cierran, paran, quitan…) y ejecuta una herramienta de la app. `confirmar` decide cómo se
+ * pregunta: un diálogo de Odesk para los asistentes, o la contraseña del equipo desde el celular (control remoto).
+ */
+export async function ejecutarHerramientaApp(
+  control: { ejecutar(nombre: string, e: Entrada, ctx: ContextoOdesk): Promise<ResultadoHerramienta> } | undefined,
+  nombre: string,
+  entrada: unknown,
+  ctx: ContextoOdesk,
+  confirmar: (pregunta: string) => Promise<boolean>
+): Promise<ResultadoHerramienta> {
+  const def = HERRAMIENTAS_APP.find((h) => h.nombre === nombre)
+  if (!def) return { texto: `No existe la herramienta ${nombre}.`, error: true }
   const e = conNumeros(entrada ?? {}, def.esquema)
   const motivo = validarEntrada(def.esquema, e)
   if (motivo) return { texto: `Entrada inválida para ${nombre}: ${motivo}`, error: true }
-  const control = s.app?.()
   if (!control) return { texto: 'Esto solo se puede hacer con Odesk Code abierto.', error: true }
   const pregunta = confirmacionApp(nombre, e as Entrada)
   if (pregunta) {
-    const ok = s.confirmar ? await s.confirmar(pregunta, ctx.cliente).catch(() => false) : false
+    const ok = await confirmar(pregunta).catch(() => false)
     if (!ok) return { texto: 'La persona no lo permitió en Odesk (o no había nadie para confirmarlo). No lo reintentes sin que te lo pida.', error: true }
   }
   return control.ejecutar(nombre, e as Entrada, ctx)

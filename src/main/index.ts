@@ -70,6 +70,12 @@ import { Registro } from './registro'
 import { cierreAnteriorInesperado, LimitadorRecargas, marcarCierreLimpio, marcarInicio, motivoRecuperable } from './estabilidad'
 import { ejecutarOperacionCredenciales } from './credenciales'
 import { fijarAjustes, leerAjustes } from './ajustes'
+import { toDataURL as qrADataUrl } from 'qrcode'
+import { ServicioRemoto } from './remoto/servicio'
+import { verificarPassword } from './autenticacion'
+import { verificarSudo } from './core/hitl/sudo'
+import { ejecutarHerramientaApp } from './core/herramientas-odesk'
+import type { NombreOperacionRemoto } from '@shared/remoto'
 import { iniciarServidorTareas, type ServidorTareas } from './core/tareas/servidor'
 
 // Contraseñas, token y chat nunca por http a otra máquina: en la app instalada no se puede desactivar (solo en desarrollo).
@@ -571,6 +577,43 @@ const controlApp = new ControlApp({
   }
 })
 nucleo.conectarApp(controlApp, confirmarEnOdesk)
+
+/**
+ * Control de este equipo desde el celular (app móvil vinculada por QR). Apagado por defecto; todo lo que viaja va cifrado de
+ * extremo a extremo y cada aprobación desde el celular pide la contraseña del usuario del sistema. Ver `remoto/servicio.ts`.
+ */
+const servicioRemoto = new ServicioRemoto({
+  archivo: join(DIR, 'remoto.json'),
+  cifrador: cifradorDelSistema(),
+  equipo: async () => {
+    const yo = await equipos.equipo()
+    return { id: yo.id, nombre: yo.nombre }
+  },
+  plataforma: process.platform,
+  version: app.getVersion(),
+  servidor: {
+    url: () => servidor.url,
+    token: () => servidor.tokenActual(),
+    get: (ruta) => servidor.get(ruta),
+    delete: (ruta) => servidor.delete(ruta)
+  },
+  nucleo: {
+    ejecutar: (sol, alEvento) => nucleo.ejecutar(sol, alEvento),
+    cancelar: (id) => nucleo.cancelar(id),
+    responder: (id, d) => nucleo.responder(id, d),
+    sesiones: { listar: (p) => nucleo.sesiones.listar(p), transcripcion: (id) => nucleo.sesiones.transcripcion(id) },
+    modelos: async () => (await nucleo.modelos()) as readonly { id: string }[],
+    registrarArchivoTocado: (p, ev) => nucleo.registrarArchivoTocado(p, ev)
+  },
+  proyectos: async () => (await leerProyectos()).proyectos,
+  ajustes: (clave) => leerAjustes(clave),
+  control: () => controlApp,
+  ejecutarHerramienta: (control, nombre, entrada, ctx, confirmar) => ejecutarHerramientaApp(control, nombre, entrada, ctx, confirmar),
+  verificarPassword: (pw) => verificarPassword(pw),
+  verificarSudo: (id, pw) => verificarSudo(id, pw),
+  generarQr: (texto) => qrADataUrl(texto, { errorCorrectionLevel: 'M', margin: 1, width: 320 }),
+  alCambio: (e) => avisarPrincipal(Canales.remotoEstado, e)
+})
 nucleo.alEscribirIA = (momento, proyectoId, ruta, meta) => {
   const hecho = momento === 'antes' ? historial.antesDeEscribir(proyectoId, ruta) : historial.despuesDeEscribir(proyectoId, ruta, 'ia', meta)
   void hecho.catch(() => undefined)
@@ -645,6 +688,7 @@ async function pasadaCuenta(): Promise<{ ok: boolean; mensaje: string }> {
 function iniciarBucleCuenta(): void {
   detenerBucleCuenta()
   conexionChat.iniciar()
+  servicioRemoto.iniciar()
   void sincronizarCuenta()
   bucleCuenta = setInterval(() => void sincronizarCuenta(), CADA_MS)
   bucleCuenta.unref()
@@ -652,6 +696,7 @@ function iniciarBucleCuenta(): void {
 
 function detenerBucleCuenta(): void {
   conexionChat.detener()
+  servicioRemoto.detener()
   // Nada descifrado de esta cuenta se queda en memoria (otra cuenta puede entrar en el mismo proceso).
   servicioChat.olvidar()
   if (bucleCuenta) clearInterval(bucleCuenta)
@@ -819,6 +864,28 @@ function registrarIpc(): void {
   })
   ipcMain.handle(Canales.credencialesOperar, (_e, op: 'listar' | 'guardar' | 'eliminar', entrada: unknown) => ejecutarOperacionCredenciales(op, entrada as never))
   ipcMain.handle(Canales.chatOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionChat(servicioChat, op, entrada))
+  ipcMain.handle(Canales.remotoOperar, async (_e, op: NombreOperacionRemoto, entrada: { activo?: unknown; vinculoId?: unknown }) => {
+    try {
+      const e = entrada ?? {}
+      switch (op) {
+        case 'estado':
+          return { ok: true, valor: servicioRemoto.estado() }
+        case 'activar':
+          return { ok: true, valor: await servicioRemoto.activar(e.activo === true) }
+        case 'nuevoQr':
+          return { ok: true, valor: await servicioRemoto.nuevoQr() }
+        case 'cancelarQr':
+          return { ok: true, valor: servicioRemoto.cancelarQr() }
+        case 'revocar':
+          if (typeof e.vinculoId !== 'string' || !/^[0-9a-f-]{36}$/i.test(e.vinculoId)) return { ok: false, mensaje: 'Vínculo no válido.' }
+          return { ok: true, valor: await servicioRemoto.revocar(e.vinculoId) }
+        default:
+          return { ok: false, mensaje: 'Operación desconocida.' }
+      }
+    } catch (err) {
+      return { ok: false, mensaje: (err as Error).message || 'No se pudo completar.' }
+    }
+  })
   ipcMain.handle(Canales.equiposOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionEquipos(equipos, depsEquipos, op, entrada))
   ipcMain.handle(Canales.chromeOperar, (_e, op: NombreOperacionChrome, entrada: unknown) =>
     ejecutarOperacionChrome(puenteChrome, { carpeta: carpetaChrome, abrirCarpeta: (ruta) => shell.openPath(ruta) }, op, entrada)

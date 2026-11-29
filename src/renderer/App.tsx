@@ -40,6 +40,7 @@ const Documentacion = lazy(() => import('./components/Documentacion').then((m) =
 // Pantallas de configuración: solo se montan al abrirlas, así que se cargan en ese momento (arranque más ligero).
 const ConfigProyectos = lazy(() => import('./components/ConfigProyectos').then((m) => ({ default: m.ConfigProyectos })))
 const ConfigAgentes = lazy(() => import('./components/ConfigAgentes').then((m) => ({ default: m.ConfigAgentes })))
+const ControlRemoto = lazy(() => import('./components/ControlRemoto').then((m) => ({ default: m.ControlRemoto })))
 const GitHubCuenta = lazy(() => import('./components/GitHubCuenta').then((m) => ({ default: m.GitHubCuenta })))
 const ConfigProveedores = lazy(() => import('./components/ConfigProveedores').then((m) => ({ default: m.ConfigProveedores })))
 const Atajos = lazy(() => import('./components/Atajos').then((m) => ({ default: m.Atajos })))
@@ -870,6 +871,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
         {vista === 'config' && <ConfigProyectos datos={datos} onDatos={setDatos} />}
         {vista === 'agentes' && <ConfigAgentes datos={datos} biblioteca={biblioteca} onBiblioteca={setBiblioteca} />}
         {vista === 'github' && <GitHubCuenta datos={datos} onDatos={setDatos} />}
+        {vista === 'remoto' && <ControlRemoto />}
         {vista === 'proveedores' && <ConfigProveedores proveedores={proveedores} onProveedores={setProveedores} />}
       </Suspense>
       <Asistente datos={datos} visible={vista === 'asistente'} />

@@ -1,4 +1,5 @@
 import type { AccionIa, ClienteMcpExterno, EstadoMcpExterno } from './control-app'
+import type { EstadoRemoto, NombreOperacionRemoto, OperacionesRemoto } from './remoto'
 import type { DecisionHumana, EjecucionIniciada, EventoAgente, InfoServidorMcp, InfoWorktree, ResultadoPublicar, SolicitudAgente } from './core/agente'
 import type { InfoSuite, InformeEval, ResultadoEvals } from './core/evals'
 import type { ResumenTraza, Traza } from './core/traza'
@@ -110,6 +111,10 @@ export const Canales = {
   chromeOperar: 'chrome:operar',
   chromeEstado: 'chrome:estado',
   chatOperar: 'chat:operar',
+  /** Control desde el celular: panel de vinculación (QR), celulares vinculados y actividad. */
+  remotoOperar: 'remoto:operar',
+  /** main → interfaz: cambió el estado del control remoto. */
+  remotoEstado: 'remoto:estado',
   /** main → interfaz: lo que el servidor del chat empuja (mensajes, acuses, presencia, llamadas) y el estado de la conexión. */
   chatEvento: 'chat:evento',
   credencialesOperar: 'credenciales:operar',
@@ -481,6 +486,11 @@ export interface ApiCentro {
   chat: {
     operar<K extends NombreOperacionChat>(op: K, entrada: OperacionesChat[K]['entrada']): Promise<OperacionesChat[K]['salida']>
     onEvento(cb: (e: EventoChat) => void): () => void
+  }
+  /** Control de este equipo desde el celular (vinculación por QR; todo cifrado de extremo a extremo). */
+  remoto: {
+    operar<K extends NombreOperacionRemoto>(op: K, entrada: OperacionesRemoto[K]['entrada']): Promise<OperacionesRemoto[K]['salida']>
+    onEstado(cb: (e: EstadoRemoto) => void): () => void
   }
   /** GitHub: cuenta (token cifrado), repositorios, clonar, publicar, pull requests, incidencias y CI. El token nunca llega al renderer. */
   github: {

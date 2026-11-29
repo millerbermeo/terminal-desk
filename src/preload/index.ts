@@ -1,4 +1,5 @@
 import type { AccionIa } from '@shared/control-app'
+import type { EstadoRemoto } from '@shared/remoto'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { EstadoArranque, TerminalArranque } from '@shared/arranque'
 import type { EstadoChrome } from '@shared/chrome'
@@ -138,6 +139,14 @@ const api: ApiCentro = {
       return r.valor
     },
     onEvento: (cb) => suscribir<EventoChat>(Canales.chatEvento, cb)
+  },
+  remoto: {
+    operar: async (op, entrada) => {
+      const r = (await ipcRenderer.invoke(Canales.remotoOperar, op, entrada)) as { ok: true; valor: never } | { ok: false; mensaje: string }
+      if (!r.ok) throw new Error(r.mensaje)
+      return r.valor
+    },
+    onEstado: (cb) => suscribir<EstadoRemoto>(Canales.remotoEstado, cb)
   },
   github: {
     operar: (op, entrada) => ipcRenderer.invoke(Canales.githubOperar, op, entrada)

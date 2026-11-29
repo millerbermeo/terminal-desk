@@ -1,0 +1,175 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { EstadoRemoto } from '@shared/remoto'
+import { IconoCelular } from './Iconos'
+
+const mensajeDe = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+const relativa = (iso: string | number): string => {
+  const ms = Date.now() - (typeof iso === 'number' ? iso : Date.parse(iso))
+  if (ms < 60_000) return 'ahora'
+  if (ms < 3_600_000) return `hace ${Math.round(ms / 60_000)} min`
+  if (ms < 86_400_000) return `hace ${Math.round(ms / 3_600_000)} h`
+  return new Date(typeof iso === 'number' ? iso : Date.parse(iso)).toLocaleDateString()
+}
+
+/**
+ * «Control desde el celular»: activar el control remoto, vincular celulares con un QR de un solo uso y revocarlos.
+ * Toda la lógica y la seguridad viven en main (`remoto/servicio.ts`); aquí solo se muestra el estado.
+ */
+export function ControlRemoto() {
+  const [estado, setEstado] = useState<EstadoRemoto | null>(null)
+  const [error, setError] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  const [copiado, setCopiado] = useState(false)
+  const [, setReloj] = useState(0)
+
+  useEffect(() => {
+    void window.api.remoto.operar('estado', {}).then(setEstado, (e) => setError(mensajeDe(e)))
+    return window.api.remoto.onEstado(setEstado)
+  }, [])
+
+  // Cuenta atrás del QR.
+  useEffect(() => {
+    if (!estado?.qr) return
+    const t = setInterval(() => setReloj((n) => n + 1), 1000)
+    return () => clearInterval(t)
+  }, [estado?.qr])
+
+  const operar = useCallback(async (fn: () => Promise<EstadoRemoto>) => {
+    setOcupado(true)
+    setError('')
+    try {
+      setEstado(await fn())
+    } catch (e) {
+      setError(mensajeDe(e))
+    } finally {
+      setOcupado(false)
+    }
+  }, [])
+
+  if (!estado) return <div className="config cr">{error ? <p className="vc-nota error">{error}</p> : <span className="spinner" />}</div>
+
+  const restante = estado.qr ? Math.max(0, Math.round((estado.qr.expira - Date.now()) / 1000)) : 0
+  const conectado = estado.conexion === 'conectado'
+
+  return (
+    <div className="config cr" data-testid="control-remoto">
+      <div className="gc-cab">
+        <span className="cr-icono"><IconoCelular /></span>
+        <div className="gc-cab-datos">
+          <h2>Control desde el celular</h2>
+          <p className="vc-nota">Maneja este equipo y su Asistente desde la app móvil de Odesk. Todo va cifrado de extremo a extremo.</p>
+        </div>
+        <span className="ag-espacio" />
+        <label className="cr-interruptor">
+          <input
+            type="checkbox"
+            checked={estado.activo}
+            disabled={ocupado}
+            onChange={(e) => void operar(() => window.api.remoto.operar('activar', { activo: e.target.checked }))}
+            data-testid="remoto-activo"
+          />
+          <span>{estado.activo ? 'Activado' : 'Desactivado'}</span>
+        </label>
+      </div>
+
+      {error && <p className="vc-nota error" role="alert">{error}</p>}
+      {estado.error && <p className="vc-nota error">{estado.error}</p>}
+
+      {estado.activo && (
+        <p className="vc-nota" data-testid="remoto-conexion">
+          <span className={`cr-punto ${conectado ? 'ok' : estado.conexion === 'conectando' ? 'aviso' : ''}`} />{' '}
+          {conectado ? `Conectado como «${estado.nombre ?? 'este equipo'}»` : estado.conexion === 'conectando' ? 'Conectando con el servidor…' : 'Sin conexión con el servidor'}
+        </p>
+      )}
+
+      <div className="gc-rejilla">
+        <section className="cfg-grupo gc-tarjeta">
+          <div className="cfg-grupo-cab">
+            <h3>Vincular un celular</h3>
+          </div>
+          <div className="gc-cuerpo">
+            {estado.qr && restante > 0 ? (
+              <div className="cr-qr">
+                <img src={estado.qr.imagen} alt="Código QR de vinculación" width={240} height={240} data-testid="remoto-qr" />
+                <p className="vc-nota">
+                  Abre la app Odesk en el celular (con esta misma cuenta) → <b>Vincular equipo</b> y escanea el código. Caduca en{' '}
+                  {Math.floor(restante / 60)}:{String(restante % 60).padStart(2, '0')} y sirve una sola vez.
+                </p>
+                <details>
+                  <summary>¿No puedes escanear? Copia el código</summary>
+                  <textarea readOnly className="cr-codigo mono" value={estado.qr.texto} data-testid="remoto-codigo" rows={3} />
+                  <button
+                    onClick={() => {
+                      void navigator.clipboard.writeText(estado.qr!.texto)
+                      setCopiado(true)
+                      setTimeout(() => setCopiado(false), 1500)
+                    }}
+                  >
+                    {copiado ? 'Copiado ✓' : 'Copiar código'}
+                  </button>
+                </details>
+                <button onClick={() => void operar(() => window.api.remoto.operar('cancelarQr', {}))}>Cancelar</button>
+              </div>
+            ) : (
+              <>
+                <p className="vc-nota">Genera un código QR y escanéalo con la app. El celular quedará autorizado solo para este equipo.</p>
+                <button className="primario" disabled={ocupado} onClick={() => void operar(() => window.api.remoto.operar('nuevoQr', {}))} data-testid="remoto-nuevo-qr">
+                  {ocupado ? <span className="spinner" /> : 'Mostrar código QR'}
+                </button>
+              </>
+            )}
+          </div>
+        </section>
+
+        <section className="cfg-grupo gc-tarjeta">
+          <div className="cfg-grupo-cab">
+            <h3>Celulares vinculados</h3>
+          </div>
+          <div className="gc-cuerpo">
+            {estado.vinculos.length === 0 ? (
+              <p className="vc-nota gc-vacio">Ningún celular vinculado todavía.</p>
+            ) : (
+              <ul className="cr-lista" data-testid="remoto-vinculos">
+                {estado.vinculos.map((v) => (
+                  <li key={v.id}>
+                    <span className={`cr-punto ${v.enLinea ? 'ok' : ''}`} title={v.enLinea ? 'Conectado' : 'Desconectado'} />
+                    <div className="cr-lista-datos">
+                      <b>{v.nombre}</b>
+                      <span className="vc-nota">
+                        {v.plataforma ?? 'celular'} · {v.enLinea ? 'conectado' : `usado ${relativa(v.ultimoUso)}`}
+                      </span>
+                    </div>
+                    <button className="peligro" disabled={ocupado} onClick={() => void operar(() => window.api.remoto.operar('revocar', { vinculoId: v.id }))}>
+                      Desvincular
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+
+        <section className="cfg-grupo gc-tarjeta ancha">
+          <div className="cfg-grupo-cab">
+            <h3>Actividad reciente</h3>
+          </div>
+          <div className="gc-cuerpo">
+            {estado.actividad.length === 0 ? (
+              <p className="vc-nota gc-vacio">Aquí verás lo que se haga desde un celular.</p>
+            ) : (
+              <ul className="cr-actividad" data-testid="remoto-actividad">
+                {estado.actividad.map((a, i) => (
+                  <li key={`${a.cuando}-${i}`}>
+                    <span className="vc-nota">{relativa(a.cuando)}</span> <b>{a.controlador}</b> · {a.accion}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="vc-nota">Cada aprobación desde el celular pide la contraseña de este equipo. Tras 5 intentos fallidos se bloquea 5 minutos.</p>
+          </div>
+        </section>
+      </div>
+    </div>
+  )
+}

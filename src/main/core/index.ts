@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, isAbsolute, join, relative } from 'node:path'
+import { busAsistente } from '../remoto/bus'
 import { BrowserWindow, Notification, ipcMain, shell } from 'electron'
 import type { InfoSuite, ResultadoEvals } from '@shared/core/evals'
 import type { TurnoGuardado } from '@shared/core/sesion'
@@ -1656,10 +1657,13 @@ export function registrarIpcCore(nucleo: Nucleo): void {
   ipcMain.handle(Canales.coreEjecutar, async (e, sol: SolicitudAgente) => {
     if (typeof sol?.prompt !== 'string' || !sol.prompt.trim()) throw new Error('prompt vacío')
     const emisor = e.sender
-    return nucleo.ejecutar(sol, (ev) => {
+    const r = await nucleo.ejecutar(sol, (ev) => {
       nucleo.registrarArchivoTocado(sol.proyectoId, ev)
       if (!emisor.isDestroyed()) emisor.send(Canales.coreEvento, ev)
+      busAsistente.emitir({ tipo: 'evento', evento: ev, ...(sol.proyectoId ? { proyectoId: sol.proyectoId } : {}) })
     })
+    busAsistente.emitir({ tipo: 'iniciada', ejecucionId: r.ejecucionId, sesionId: r.sesionId, prompt: sol.prompt, origen: 'escritorio', ...(sol.proyectoId ? { proyectoId: sol.proyectoId } : {}) })
+    return r
   })
   ipcMain.handle(Canales.coreCancelar, (_e, id: string) => nucleo.cancelar(String(id)))
   ipcMain.handle(Canales.coreLateral, async (e, ejecucionId: string, prompt: string, adjuntos?: string[]) => {
@@ -1670,11 +1674,16 @@ export function registrarIpcCore(nucleo: Nucleo): void {
       prompt,
       (ev) => {
         if (!emisor.isDestroyed()) emisor.send(Canales.coreEvento, ev)
+        busAsistente.emitir({ tipo: 'evento', evento: ev })
       },
       Array.isArray(adjuntos) ? adjuntos.map(String) : undefined
     )
   })
-  ipcMain.handle(Canales.coreResponder, (_e, solicitudId: string, decision: DecisionHumana) => nucleo.responder(solicitudId, decision))
+  ipcMain.handle(Canales.coreResponder, (_e, solicitudId: string, decision: DecisionHumana) => {
+    const ok = nucleo.responder(solicitudId, decision)
+    if (ok) busAsistente.emitir({ tipo: 'resuelta', solicitudId: String(solicitudId) })
+    return ok
+  })
   ipcMain.handle(Canales.coreSudoVerificar, (_e, solicitudId: string, password: string) => verificarSudo(String(solicitudId), typeof password === 'string' ? password : ''))
   ipcMain.handle(Canales.coreWorktreesListar, (_e, proyectoId: string) => nucleo.listarWorktrees(String(proyectoId)))
   ipcMain.handle(Canales.coreWorktreeDescartar, (_e, proyectoId: string, id: string) => nucleo.descartarWorktree(String(proyectoId), String(id)))
