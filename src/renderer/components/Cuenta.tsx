@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CuentaGuardada, EstadoBoveda, EstadoSesion, ResultadoBoveda, SesionDispositivo } from '@shared/sesion'
 import { fechaRelativa } from '@shared/versiones'
 import { confirmar } from '../confirmar'
+import { CampoPassword } from './CampoPassword'
 import { IconoCerrar } from './Iconos'
 
 interface Props {
@@ -316,7 +317,6 @@ function Dispositivos({ enviando, correr, confirmando }: { enviando: boolean; co
 }
 
 function CambiarPassword({ enviando, correr }: { enviando: boolean; correr: Correr }) {
-  const [actual, setActual] = useState('')
   const [nueva, setNueva] = useState('')
   const [repetida, setRepetida] = useState('')
   const valida = nueva.length >= 8 && nueva === repetida
@@ -326,8 +326,7 @@ function CambiarPassword({ enviando, correr }: { enviando: boolean; correr: Corr
       onSubmit={async (e) => {
         e.preventDefault()
         if (!valida || enviando) return
-        if (await correr(() => window.api.sesion.cuenta('cambiarPassword', { actual, nueva }), '', 'No se pudo cambiar la contraseña.')) {
-          setActual('')
+        if (await correr(() => window.api.sesion.cuenta('cambiarPassword', { nueva }), '', 'No se pudo cambiar la contraseña.')) {
           setNueva('')
           setRepetida('')
         }
@@ -335,18 +334,13 @@ function CambiarPassword({ enviando, correr }: { enviando: boolean; correr: Corr
     >
       <h4 style={{ margin: 0 }}>Cambiar contraseña</h4>
       <label style={{ maxWidth: 'none' }}>
-        Contraseña actual
-        <input type="password" autoComplete="current-password" value={actual} onChange={(e) => setActual(e.target.value)} />
-        <span className="ayuda">Si entraste con Google y nunca pusiste una, déjala vacía.</span>
-      </label>
-      <label style={{ maxWidth: 'none' }}>
         Contraseña nueva
-        <input type="password" autoComplete="new-password" value={nueva} onChange={(e) => setNueva(e.target.value)} />
+        <CampoPassword autoComplete="new-password" valor={nueva} onCambio={setNueva} />
         <span className="ayuda">Mínimo 8 caracteres. Se cerrará la sesión en tus otros equipos.</span>
       </label>
       <label style={{ maxWidth: 'none' }}>
-        Repite la nueva
-        <input type="password" autoComplete="new-password" value={repetida} onChange={(e) => setRepetida(e.target.value)} />
+        Confirma la contraseña nueva
+        <CampoPassword autoComplete="new-password" valor={repetida} onCambio={setRepetida} />
         {repetida && nueva !== repetida && <span className="ayuda">No coinciden.</span>}
       </label>
       <div className="cfg-acciones">

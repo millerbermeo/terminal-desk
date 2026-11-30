@@ -868,7 +868,7 @@ async function operarCuenta(op: NombreOperacionCuenta, e: Record<string, unknown
     case 'restablecer':
       return conSesion(() => servidor.restablecer(t('email'), t('code'), t('password')))
     case 'cambiarPassword':
-      return paso(() => servidor.cambiarPassword(t('actual'), t('nueva')), 'Contraseña cambiada. Se cerró la sesión en tus otros equipos.')
+      return paso(() => servidor.cambiarPassword(t('nueva')), 'Contraseña cambiada. Se cerró la sesión en tus otros equipos.')
     case 'cerrarTodas':
       detenerBucleCuenta()
       return servidor.cerrarTodas()

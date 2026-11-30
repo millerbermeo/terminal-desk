@@ -88,7 +88,7 @@ export interface OperacionesCuenta {
   reenviar: { entrada: { email: string }; salida: ResultadoPaso }
   olvido: { entrada: { email: string }; salida: ResultadoPaso }
   restablecer: { entrada: { email: string; code: string; password: string }; salida: ResultadoSesion }
-  cambiarPassword: { entrada: { actual: string; nueva: string }; salida: ResultadoPaso }
+  cambiarPassword: { entrada: { nueva: string }; salida: ResultadoPaso }
   cerrarTodas: { entrada: Record<string, never>; salida: EstadoSesion }
   /** «Dispositivos conectados»: las sesiones abiertas de la cuenta. */
   dispositivos: { entrada: Record<string, never>; salida: SesionDispositivo[] }

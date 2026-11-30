@@ -182,8 +182,8 @@ export class ClienteServidor {
   }
 
   /** Cambia la contraseña; el servidor cierra la sesión en los demás equipos (en este sigue abierta). */
-  async cambiarPassword(actual: string, nueva: string): Promise<void> {
-    await this.peticion('POST', '/auth/password', { actual, nueva })
+  async cambiarPassword(nueva: string): Promise<void> {
+    await this.peticion('POST', '/auth/password', { nueva })
   }
 
   /** Cabeceras con las que el servidor reconoce este equipo en «Dispositivos conectados» (ver `identificarEquipo`). */
