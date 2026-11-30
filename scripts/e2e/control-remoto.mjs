@@ -361,6 +361,167 @@ try {
   await dormir(800)
   paso('un sobre repetido se descarta', !A.recibidos.some((m) => m.t === 'msg' && m.k === 'res' && m.ref === idRep))
 
+  // ───────── Módulos de la interfaz por `operar` (la app móvil hace lo mismo que la ventana del PC), uno por uno
+  const op = (modulo, oper, entrada = {}, extra = {}) => A.pedir('operar', { modulo, op: oper, entrada, ...extra }, 90000)
+  /** Como el modal del celular: si el PC pide la contraseña, se reintenta con ella. */
+  const conClave = async (modulo, oper, entrada = {}) => {
+    const r = await op(modulo, oper, entrada)
+    return !r.ok && r.codigo === 'confirmar' ? op(modulo, oper, entrada, { password: CLAVE_PC }) : r
+  }
+  const datos = (r) => (r.ok ? r.datos : undefined)
+  const infoM = await A.pedir('info')
+  paso('el PC anuncia los métodos nuevos (operar, descarga)', infoM.datos.metodos.includes('operar') && infoM.datos.metodos.includes('descarga'))
+  paso('operación fuera de la lista → rechazada', (await op('chat', 'grabacionIniciar')).codigo === 'metodo')
+
+  // Tareas
+  const ests = datos(await op('tareas', 'estados')) ?? []
+  const t1 = datos(await op('tareas', 'crear', { titulo: 'Probar desde el celular', proyectoId: idTienda, criterios: ['se ve en el tablero'] }))
+  paso('tareas: crear', Boolean(t1?.numero), JSON.stringify(t1).slice(0, 200))
+  const lt = datos(await op('tareas', 'listar', { proyectoId: idTienda })) ?? []
+  paso('tareas: listar', lt.some((x) => x.id === t1?.id))
+  const crit = t1?.criterios?.[0]
+  paso('tareas: marcar un criterio', datos(await op('tareas', 'item', { tarea: t1?.id, lista: 'criterios', accion: 'marcar', itemId: crit?.id, hecho: true }))?.criterios?.[0]?.hecho === true)
+  const hecha = ests.find((e) => e.categoria === 'hecha')
+  paso('tareas: terminar (cumple sus criterios)', datos(await op('tareas', 'estado', { tarea: t1?.id, estado: hecha?.id }))?.estado === hecha?.id)
+  paso('tareas: comentar (autor «usuario»)', datos(await op('tareas', 'comentar', { tarea: t1?.id, texto: 'listo' }))?.comentarios?.at(-1)?.autor === 'usuario')
+  paso('tareas: obtener el detalle', Boolean(datos(await op('tareas', 'obtener', { tarea: t1?.id }))?.tarea))
+  const sinClaveT = await op('tareas', 'eliminar', { tarea: t1?.id })
+  paso('tareas: borrar pide la contraseña', !sinClaveT.ok && sinClaveT.codigo === 'confirmar' && sinClaveT.error.startsWith('Borrar esta tarea'), JSON.stringify(sinClaveT))
+  paso('tareas: con la contraseña se borra', (await conClave('tareas', 'eliminar', { tarea: t1?.id })).ok && !(datos(await op('tareas', 'listar', { proyectoId: idTienda })) ?? []).some((x) => x.id === t1?.id))
+
+  // Archivos (escribir va desbloqueado 15 min)
+  const lista0 = datos(await op('archivos', 'listar', { proyectoId: idTienda, ruta: '' })) ?? []
+  paso('archivos: listar la carpeta del proyecto', lista0.some((e) => e.nombre === 'README.md'))
+  const leido = datos(await op('archivos', 'leer', { proyectoId: idTienda, ruta: 'README.md' }))
+  paso('archivos: leer', leido?.ok && leido.contenido.startsWith('# Tienda'))
+  const guardarSin = await op('archivos', 'guardar', { proyectoId: idTienda, ruta: 'README.md', contenido: '# Tienda\n\nDesde el celular.\n', mtime: leido?.mtimeMs })
+  paso('archivos: guardar pide desbloquear (contraseña, 15 min)', !guardarSin.ok && guardarSin.codigo === 'confirmar' && guardarSin.error.includes('15 min'))
+  const guardado = datos(await op('archivos', 'guardar', { proyectoId: idTienda, ruta: 'README.md', contenido: '# Tienda\n\nDesde el celular.\n', mtime: leido?.mtimeMs }, { password: CLAVE_PC }))
+  paso('archivos: con la contraseña se guarda', guardado?.ok === true, JSON.stringify(guardado))
+  paso('archivos: crear (ya desbloqueado)', datos(await op('archivos', 'crear', { proyectoId: idTienda, ruta: 'src/app.js', tipo: 'archivo' }))?.ok !== false)
+  paso('archivos: renombrar', (await op('archivos', 'renombrar', { proyectoId: idTienda, desde: 'src/app.js', hasta: 'src/main.js' })).ok)
+  paso('archivos: el cambio está en disco', readFileSync(join(carpeta, 'README.md'), 'utf8').includes('Desde el celular') && existsSync(join(carpeta, 'src/main.js')))
+  const borrarSin = await op('archivos', 'borrar', { proyectoId: idTienda, ruta: 'src/main.js' })
+  paso('archivos: borrar pide la contraseña cada vez', !borrarSin.ok && borrarSin.codigo === 'confirmar')
+
+  // Git
+  paso('git: sin repositorio todavía', datos(await op('git', 'estado', { proyectoId: idTienda }))?.repo === false)
+  paso('git: iniciar', datos(await op('git', 'iniciar', { proyectoId: idTienda, rama: 'main' }))?.repo === true)
+  await op('git', 'fijarIdentidad', { proyectoId: idTienda, nombre: 'E2E', correo: 'e2e@odesk.test' })
+  await op('git', 'preparar', { proyectoId: idTienda })
+  const c1 = datos(await op('git', 'commit', { proyectoId: idTienda, mensaje: 'inicio desde el celular' }))
+  paso('git: preparar y commit', Boolean(c1?.hash), JSON.stringify(c1).slice(0, 200))
+  paso('git: historial', datos(await op('git', 'historial', { proyectoId: idTienda, limite: 10 }))?.commits?.[0]?.asunto === 'inicio desde el celular')
+  paso('git: detalle del commit', (datos(await op('git', 'detalleCommit', { proyectoId: idTienda, hash: c1?.hash }))?.archivos?.length ?? 0) >= 1)
+  paso('git: rama nueva y cambiar', datos(await op('git', 'crearRama', { proyectoId: idTienda, nombre: 'feature/movil', cambiar: true }))?.rama === 'feature/movil')
+  paso('git: ramas', (datos(await op('git', 'ramas', { proyectoId: idTienda })) ?? []).some((r) => r.nombre === 'feature/movil' && r.actual))
+  writeFileSync(join(carpeta, 'README.md'), '# Tienda\n\nOtro cambio.\n')
+  paso('git: diff de un archivo', (datos(await op('git', 'diff', { proyectoId: idTienda, ruta: 'README.md' }))?.texto ?? '').includes('+Otro cambio.'))
+  paso('git: guardar en stash', datos(await op('git', 'guardarStash', { proyectoId: idTienda, mensaje: 'wip' }))?.stashes?.length === 1)
+  paso('git: aplicar y quitar el stash', (await op('git', 'aplicarStash', { proyectoId: idTienda, indice: 0, quitar: true })).ok)
+  paso('git: etiquetas (crear)', (datos(await op('git', 'crearEtiqueta', { proyectoId: idTienda, nombre: 'v0.1.0', mensaje: 'primera' })) ?? []).some((e) => e.nombre === 'v0.1.0'))
+  const descartarSin = await op('git', 'descartar', { proyectoId: idTienda, rutas: ['README.md'] })
+  paso('git: descartar pide la contraseña', !descartarSin.ok && descartarSin.codigo === 'confirmar' && descartarSin.error.includes('README.md'))
+  paso('git: enviar pide la contraseña (publica)', (await op('git', 'enviar', { proyectoId: idTienda })).codigo === 'confirmar')
+
+  // Historial local
+  paso('historial local: estado del proyecto', typeof datos(await op('historial', 'estado', { proyectoId: idTienda }))?.activo === 'boolean')
+  const vers = await hasta(async () => {
+    const v = datos(await op('historial', 'versiones', { proyectoId: idTienda, ruta: 'README.md' })) ?? []
+    return v.length ? v : undefined
+  }, 15000, 800)
+  paso('historial local: versiones del archivo editado desde el celular', (vers?.length ?? 0) >= 1, JSON.stringify(vers ?? []).slice(0, 200))
+
+  // Comandos de arranque (servicios)
+  const gA = datos(await op('arranque', 'guardar', { proyectoId: idTienda, comando: { nombre: 'vigilante', comando: 'node -e "setInterval(()=>{},1000)"', esperar: 'nada' } }))
+  paso('servicios: guardar un comando', gA?.ok === true, JSON.stringify(gA).slice(0, 300))
+  const cmdA = (datos(await op('arranque', 'listar', { proyectoId: idTienda })) ?? [])[0]
+  paso('servicios: listar', cmdA?.nombre === 'vigilante')
+  paso('servicios: arrancar', datos(await op('arranque', 'arrancar', { proyectoId: idTienda }))?.ok === true)
+  const enMarcha = await hasta(async () => (datos(await op('arranque', 'estados', { proyectoId: idTienda })) ?? []).find((e) => e.comandoId === cmdA?.id && e.estado === 'listo'), 20000, 500)
+  paso('servicios: en marcha con su terminal', Boolean(enMarcha?.ptyId), JSON.stringify(enMarcha))
+  paso('servicios: detener pide la contraseña', (await op('arranque', 'detener', { proyectoId: idTienda })).codigo === 'confirmar')
+  paso('servicios: detener con la contraseña', (await conClave('arranque', 'detener', { proyectoId: idTienda })).ok)
+  paso('servicios: eliminar con la contraseña', (await conClave('arranque', 'eliminar', { proyectoId: idTienda, id: cmdA?.id })).ok)
+
+  // Cliente API
+  const dApi = datos(await op('api', 'datos'))
+  paso('cliente API: datos (desbloqueado)', Array.isArray(dApi?.colecciones), JSON.stringify(dApi).slice(0, 200))
+  const col = datos(await op('api', 'guardarColeccion', { nombre: 'E2E' }))
+  const peticion = { metodo: 'GET', url: `${API}/auth/google/disponible`, consulta: [], cabeceras: [], cuerpo: { tipo: 'ninguno' }, auth: { tipo: 'ninguna' }, opciones: { seguirRedirecciones: true, ignorarCertificado: false, tiempoMs: 15000 } }
+  paso('cliente API: guardar una petición en una colección', Boolean(datos(await op('api', 'guardarPeticion', { coleccionId: col?.id, nombre: 'salud', peticion }))?.id))
+  const respApi = datos(await op('api', 'enviar', { peticion, envioId: randomUUID() }))
+  paso('cliente API: enviar desde el PC', respApi?.estado === 200, JSON.stringify(respApi).slice(0, 200))
+  paso('cliente API: borrar la colección (contraseña)', (await conClave('api', 'eliminarColeccion', { id: col?.id })).ok)
+
+  // Agentes y skills
+  const recG = datos(await op('agentes', 'guardar', { recurso: { id: '', tipo: 'skill', nombre: 'probar-movil', descripcion: 'Cuando haya que probar en el celular', contenido: '# Probar', ambito: 'compartido' } }))
+  const rec = (recG?.recursos ?? datos(await op('agentes', 'listar'))?.recursos ?? []).find((r) => r.nombre === 'probar-movil')
+  paso('agentes y skills: crear', Boolean(rec), JSON.stringify(recG).slice(0, 200))
+  await op('agentes', 'activar', { destino: { tipo: 'proyecto', id: idTienda }, id: rec?.id, activo: true })
+  paso('agentes y skills: activar en el proyecto', (datos(await op('agentes', 'listar'))?.activaciones?.proyectos?.[idTienda] ?? []).includes(rec?.id))
+  paso('agentes y skills: borrar (contraseña)', (await conClave('agentes', 'eliminar', { id: rec?.id })).ok)
+
+  // Proveedores de IA: las variables no salen del PC y se conservan al guardar
+  await op('proveedores', 'guardar', { proveedor: { id: '', nombre: 'Prueba', comando: 'echo hola', env: { TOKEN_SECRETO: 'valor-real' } } })
+  const provs = datos(await op('proveedores', 'listar')) ?? []
+  const prov = provs.find((p) => p.nombre === 'Prueba')
+  paso('proveedores: el celular ve las variables tapadas', prov?.env?.TOKEN_SECRETO === '••••••', JSON.stringify(prov))
+  await op('proveedores', 'guardar', { proveedor: { ...prov, comando: 'echo adios' } })
+  const enPc = await ev('window.api.proveedores.listar()')
+  const provPc = (enPc.proveedores ?? enPc).find?.((p) => p.nombre === 'Prueba')
+  paso('proveedores: guardar con el valor tapado conserva el real', provPc?.env?.TOKEN_SECRETO === 'valor-real' && provPc?.comando === 'echo adios', JSON.stringify(provPc))
+  await conClave('proveedores', 'eliminar', { id: prov?.id })
+
+  // Núcleo del Asistente
+  paso('IA: modelos', Array.isArray(datos(await op('ia', 'modelos'))))
+  paso('IA: consumo', Boolean(datos(await op('ia', 'uso'))?.total))
+  paso('IA: estado de la cuenta de Claude', typeof datos(await op('ia', 'cuentaEstado'))?.proveedor === 'string')
+  await op('ia', 'memoriaGuardar', { entrada: { tipo: 'regla', titulo: 'usa pnpm', contenido: 'siempre pnpm' }, proyectoId: idTienda })
+  const mem = (datos(await op('ia', 'memoriaListar', { proyectoId: idTienda })) ?? []).find((m) => m.titulo === 'usa pnpm')
+  paso('IA: memoria (guardar y listar)', Boolean(mem))
+  paso('IA: memoria (borrar con contraseña)', (await conClave('ia', 'memoriaEliminar', { id: mem?.id, proyectoId: idTienda })).ok)
+  await op('ia', 'permisosAgregar', { regla: { tipo: 'comando', patron: 'pnpm test', accion: 'permitir' }, ambito: idTienda })
+  const regla = (datos(await op('ia', 'permisosListar', { ambito: idTienda })) ?? []).find((r) => r.patron === 'pnpm test')
+  paso('IA: permisos (añadir y listar)', Boolean(regla))
+  paso('IA: permisos (quitar)', (await op('ia', 'permisosEliminar', { id: regla?.id, ambito: idTienda })).ok)
+  await op('ia', 'comandosGuardar', { comando: { nombre: 'saluda', descripcion: 'Saluda', tipo: 'prompt', plantilla: 'Hola $ARGUMENTOS' } })
+  paso('IA: comandos «/» (guardar y listar)', (datos(await op('ia', 'comandosListar')) ?? []).some((c) => c.nombre === 'saluda'))
+  paso('IA: comandos «/» (borrar con contraseña)', (await conClave('ia', 'comandosEliminar', { nombre: 'saluda' })).ok)
+  const prog = datos(await op('ia', 'programadasGuardar', { tarea: { nombre: 'Resumen diario', proyectoId: idTienda, prompt: 'Resume los cambios', frecuencia: { tipo: 'intervalo', horas: 24 }, autonomia: 'preguntar', activa: false } }))
+  const progs = datos(await op('ia', 'programadasListar')) ?? []
+  paso('IA: tareas programadas (guardar y listar)', progs.some((x) => x.nombre === 'Resumen diario'), JSON.stringify(prog).slice(0, 200))
+  paso('IA: tareas programadas (borrar con contraseña)', (await conClave('ia', 'programadasEliminar', { id: progs.find((x) => x.nombre === 'Resumen diario')?.id })).ok)
+  paso('IA: conversaciones', (datos(await op('ia', 'sesionesListar', { proyectoId: idTienda })) ?? []).length >= 1)
+  paso('IA: trazas', Array.isArray(datos(await op('ia', 'trazasListar', { limite: 5 }))))
+  paso('IA: servidores MCP', Array.isArray(datos(await op('ia', 'mcpEstado'))))
+  paso('IA: ajustes (fijar esfuerzo)', datos(await op('ia', 'ajustesFijar', { clave: idTienda, esfuerzo: 'high' }))?.esfuerzo === 'high')
+  paso('IA: poner «autónomo» pide la contraseña', (await op('ia', 'ajustesFijar', { clave: idTienda, autonomia: 'autonomo' })).codigo === 'confirmar')
+
+  // Proyectos, remoto, equipos, GitHub, cuenta, MCP externo, Chrome y navegador
+  paso('proyectos: renombrar', (datos(await op('proyectos', 'renombrar', { id: idTienda, nombre: 'Tienda Móvil' }))?.proyectos ?? []).some((p) => p.nombre === 'Tienda Móvil'))
+  paso('proyectos: sugerir rutas del PC', (datos(await op('proyectos', 'sugerirRutas', { prefijo: join(RAIZ, 'ti') })) ?? []).some((r) => r.includes('tienda')))
+  paso('proyectos: quitar pide la contraseña', (await op('proyectos', 'eliminar', { id: idTienda })).codigo === 'confirmar')
+  const er = datos(await op('remoto', 'estado'))
+  paso('control remoto: estado (sin el QR)', er?.vinculos?.some((v) => v.controladorId === A.id) && !er.qr)
+  paso('mis equipos: listar el proyecto', Array.isArray(datos(await op('equipos', 'listar', { proyectoId: idTienda }))?.equipos))
+  paso('GitHub: estado (sin conectar)', datos(await op('github', 'estado'))?.conectado === false)
+  paso('cuenta: dispositivos con sesión', Array.isArray(datos(await op('cuenta', 'dispositivos'))))
+  paso('cuenta: bóveda', typeof datos(await op('cuenta', 'bovedaEstado'))?.ok === 'boolean')
+  paso('otros asistentes (MCP externo): estado', Array.isArray(datos(await op('mcpExterno', 'estado'))?.clientes))
+  paso('Chrome: estado', typeof datos(await op('chrome', 'estado'))?.activo === 'boolean')
+  paso('navegador: servidores locales', Array.isArray(datos(await op('navegador', 'puertos'))))
+  const vent = await A.pedir('herramienta', { nombre: 'navegador_ventanas', args: {} })
+  paso('navegador: herramientas del navegador integrado (desbloqueado)', vent.ok && typeof vent.datos.texto === 'string', JSON.stringify(vent).slice(0, 200))
+
+  // Chat entre cuentas (el PC cifra; al celular le llega en claro por el canal cifrado)
+  paso('chat: estado de la conexión', typeof datos(await op('chat', 'estado'))?.conexion === 'string')
+  paso('chat: perfil', datos(await op('chat', 'perfil'))?.email === EMAIL)
+  paso('chat: cifrado sin claves todavía', datos(await op('chat', 'cifrado'))?.estado === 'sin-claves')
+  paso('chat: crear las claves con la frase', datos(await op('chat', 'cifradoCrear', { frase: 'frase de prueba del e2e' }))?.estado === 'listo')
+  paso('chat: solicitar un contacto', ['enviada', 'ya_contacto'].includes(datos(await op('chat', 'solicitar', { email: 'otra-cuenta-e2e@odesk.test' }))?.estado))
+  paso('chat: contactos y conversaciones', Array.isArray(datos(await op('chat', 'contactos'))?.contactos) && Array.isArray(datos(await op('chat', 'conversaciones'))?.conversaciones))
+
   // ───────── Celular B: dos dispositivos manejando el mismo PC
   const { cuerpo: sesionB } = await http('POST', '/auth/login', { email: EMAIL, password: CLAVE })
   const B = new Celular('iPhone de prueba', sesionB.token)

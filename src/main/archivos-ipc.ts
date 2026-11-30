@@ -40,8 +40,8 @@ async function raizDe(proyectoId: string): Promise<string> {
   return p.ruta
 }
 
-/** IPC del editor de archivos integrado. */
-export function registrarIpcArchivos(historial?: ServicioHistorial): void {
+/** IPC del editor de archivos integrado. Devuelve el gestor (lo usa también el control remoto desde el celular). */
+export function registrarIpcArchivos(historial?: ServicioHistorial): GestorArchivos {
   const gestor = new GestorArchivos({
     raiz: raizDe,
     papelera: (ruta) => shell.trashItem(ruta),
@@ -78,4 +78,5 @@ export function registrarIpcArchivos(historial?: ServicioHistorial): void {
       if (!sender.isDestroyed()) sender.send(c.cambio, cambio)
     })
   })
+  return gestor
 }

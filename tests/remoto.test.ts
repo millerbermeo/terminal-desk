@@ -434,6 +434,10 @@ describe('ServicioRemoto', () => {
     expect(await cel.pedir('herramienta', { nombre: 'proyecto_quitar', args: { proyecto_id: 'p1' }, password: 'clave-buena' })).toMatchObject({ ok: true })
     expect(m.herramientas).toEqual(['odesk_proyectos', 'proyecto_quitar'])
     expect(await cel.pedir('herramienta', { nombre: 'inventada', args: {} })).toMatchObject({ ok: false, codigo: 'metodo' })
+    // La actividad cuenta lo que cambia algo; lo que solo lee (el celular lo relee solo) no la llena.
+    const acciones = m.servicio.estado().actividad.map((a) => a.accion)
+    expect(acciones).toContain('Usó proyecto_quitar')
+    expect(acciones).not.toContain('Usó odesk_proyectos')
   })
 
   it('escribir en una terminal pide la contraseña una vez y queda desbloqueado 15 min para ese celular', async () => {
@@ -474,6 +478,14 @@ describe('ServicioRemoto', () => {
     expect(await cel.pedir('enviar', { prompt: 'hola grupo', grupoId: 'g1' })).toMatchObject({ ok: true })
     expect(m.ejecutadas.at(-1)).toMatchObject({ prompt: 'hola grupo', grupoId: 'g1' })
     expect(m.ejecutadas.at(-1)).not.toHaveProperty('proyectoId')
+  })
+
+  it('enviar con contexto heredado (nueva conversación con contexto): solo en una conversación nueva', async () => {
+    const cel = await vinculado()
+    await cel.pedir('enviar', { prompt: 'sigue', proyectoId: 'p1', contextoPrevio: 'Resumen: arreglamos el login.' })
+    expect(m.ejecutadas.at(-1)).toMatchObject({ prompt: 'sigue', contextoPrevio: 'Resumen: arreglamos el login.' })
+    await cel.pedir('enviar', { prompt: 'otra', sesionId: 's1', contextoPrevio: 'no vale' })
+    expect(m.ejecutadas.at(-1)).not.toHaveProperty('contextoPrevio')
   })
 
   it('opciones del chat: modelos, ajustes y comandos «/» (sin los que solo valen en la interfaz)', async () => {
@@ -550,6 +562,111 @@ describe('ServicioRemoto', () => {
     const lista = (await cel.pedir('herramientas')) as { datos: { nombre: string }[] }
     expect(lista.datos.map((h) => h.nombre)).toEqual(expect.arrayContaining(['git_commit', 'listar_tareas', 'odesk_proyectos']))
     expect(lista.datos.map((h) => h.nombre)).not.toContain('credenciales_obtener')
+  })
+
+  it('operar: los módulos de la interfaz con su política (libre, contraseña cada vez, desbloqueo de 15 min compartido)', async () => {
+    let ahora = Date.now()
+    const llamadas: { modulo: string; op: string; entrada: Record<string, unknown>; cliente: string }[] = []
+    m = montar({ ahora: () => ahora, modulos: async (modulo, op, entrada, ctx) => (llamadas.push({ modulo, op, entrada, cliente: ctx.cliente }), { modulo, op }) })
+    const cel = await vinculado()
+    cel.reloj = () => ahora
+    expect(await cel.pedir('operar', { modulo: 'tareas', op: 'listar', entrada: { proyectoId: 'p1' } })).toMatchObject({ ok: true, datos: { modulo: 'tareas', op: 'listar' } })
+    expect(llamadas[0]).toEqual({ modulo: 'tareas', op: 'listar', entrada: { proyectoId: 'p1' }, cliente: 'Celular «Pixel»' })
+    // Lista cerrada: módulo u operación desconocidos (o sin sentido en el celular) se rechazan sin llamar a nada.
+    expect(await cel.pedir('operar', { modulo: 'tareas', op: 'inventada' })).toMatchObject({ ok: false, codigo: 'metodo' })
+    expect(await cel.pedir('operar', { modulo: 'chat', op: 'grabacionIniciar' })).toMatchObject({ ok: false, codigo: 'metodo' })
+    expect(await cel.pedir('operar', { modulo: 'navegador', op: 'abrir' })).toMatchObject({ ok: false, codigo: 'metodo' })
+    expect(await cel.pedir('operar', { modulo: 'constructor', op: 'listar' })).toMatchObject({ ok: false, codigo: 'metodo' })
+    // Borrar pide la contraseña cada vez, con el aviso de lo que va a pasar.
+    expect(await cel.pedir('operar', { modulo: 'tareas', op: 'eliminar', entrada: { tarea: '#4' } })).toMatchObject({ ok: false, codigo: 'confirmar', error: 'Borrar la tarea #4 del tablero.' })
+    expect(await cel.pedir('operar', { modulo: 'tareas', op: 'eliminar', entrada: { tarea: '#4' }, password: 'mala' })).toMatchObject({ ok: false, codigo: 'contrasena' })
+    expect(await cel.pedir('operar', { modulo: 'tareas', op: 'eliminar', entrada: { tarea: '#4' }, password: 'clave-buena' })).toMatchObject({ ok: true })
+    expect(await cel.pedir('operar', { modulo: 'tareas', op: 'eliminar', entrada: { tarea: '#5' } })).toMatchObject({ ok: false, codigo: 'confirmar' })
+    // La política puede depender de la entrada: un commit normal es libre; con credenciales, contraseña.
+    expect(await cel.pedir('operar', { modulo: 'git', op: 'commit', entrada: { proyectoId: 'p1', mensaje: 'x' } })).toMatchObject({ ok: true })
+    expect(await cel.pedir('operar', { modulo: 'git', op: 'commit', entrada: { proyectoId: 'p1', mensaje: 'x', permitirSecretos: true } })).toMatchObject({ ok: false, codigo: 'confirmar' })
+    expect(await cel.pedir('operar', { modulo: 'archivos', op: 'leer', entrada: { proyectoId: 'p1', ruta: 'src/app.ts' } })).toMatchObject({ ok: true })
+    // Lo sensible va desbloqueado: una vez la contraseña y 15 min libres (también para las terminales).
+    expect(await cel.pedir('operar', { modulo: 'archivos', op: 'leer', entrada: { proyectoId: 'p1', ruta: 'config/.env' } })).toMatchObject({ ok: false, codigo: 'confirmar', error: expect.stringContaining('15 min') })
+    expect(await cel.pedir('operar', { modulo: 'api', op: 'datos', password: 'clave-buena' })).toMatchObject({ ok: true })
+    expect(await cel.pedir('operar', { modulo: 'archivos', op: 'leer', entrada: { proyectoId: 'p1', ruta: 'config/.env' } })).toMatchObject({ ok: true })
+    expect(await cel.pedir('herramienta', { nombre: 'terminal_escribir', args: { terminal: 'pty1', texto: 'ls' } })).toMatchObject({ ok: true })
+    ahora += 16 * 60_000
+    expect(await cel.pedir('operar', { modulo: 'archivos', op: 'guardar', entrada: { proyectoId: 'p1', ruta: 'a.ts', contenido: '' } })).toMatchObject({ ok: false, codigo: 'confirmar' })
+    expect(llamadas.map((l) => `${l.modulo}.${l.op}`)).toEqual(['tareas.listar', 'tareas.eliminar', 'git.commit', 'archivos.leer', 'api.datos', 'archivos.leer'])
+    expect(m.servicio.estado().actividad.map((a) => a.accion)).toEqual(expect.arrayContaining(['tareas · eliminar', 'Desbloqueó el acceso completo']))
+  })
+
+  it('operar: un error del módulo vuelve como error; respuestas enormes llegan recortadas; sin módulos, «actualízalo»', async () => {
+    m = montar({
+      modulos: async (_m, op) => {
+        if (op === 'estado') throw new Error('No es un repositorio git.')
+        return { diff: 'x'.repeat(500_000), lista: Array.from({ length: 1000 }, (_, i) => i) }
+      }
+    })
+    const cel = await vinculado()
+    expect(await cel.pedir('operar', { modulo: 'git', op: 'estado', entrada: { proyectoId: 'p1' } })).toMatchObject({ ok: false, codigo: 'entrada', error: 'No es un repositorio git.' })
+    const r = (await cel.pedir('operar', { modulo: 'git', op: 'diff', entrada: { proyectoId: 'p1' } })) as { ok: true; datos: { diff: string; lista: number[] } }
+    expect(r.ok).toBe(true)
+    expect(r.datos.diff.length).toBeLessThan(70_000)
+    expect(r.datos.diff).toContain('recortado')
+    expect(r.datos.lista).toHaveLength(300)
+    m.servicio.detener()
+    m = montar()
+    const cel2 = await vinculado()
+    expect(await cel2.pedir('operar', { modulo: 'tareas', op: 'listar' })).toMatchObject({ ok: false, codigo: 'metodo', error: expect.stringContaining('actualízalo') })
+  })
+
+  it('operar con archivos: subida para un módulo (chat) y descarga por trozos solo para quien la pidió', async () => {
+    const grande = new Uint8Array(600 * 1024).map((_, i) => i % 251)
+    const recibido: { datos?: Uint8Array } = {}
+    m = montar({
+      modulos: async (_m, op, entrada) => {
+        if (op === 'enviarArchivo') return void (recibido.datos = entrada.datos as Uint8Array)
+        return { datos: grande, mime: 'image/png', nombre: 'foto.png' }
+      }
+    })
+    const cel = await vinculado()
+    const ini = (await cel.pedir('adjunto', { accion: 'inicio', nombre: 'nota.txt', bytes: 4 })) as { datos: { id: string } }
+    await cel.pedir('adjunto', { accion: 'trozo', id: ini.datos.id, n: 0, datos: Buffer.from('hola').toString('base64') })
+    expect(await cel.pedir('adjunto', { accion: 'fin', id: ini.datos.id, para: 'modulo' })).toMatchObject({ ok: true, datos: { id: ini.datos.id, bytes: 4 } })
+    expect(m.llamadas.some((l) => l.que === 'adjunto')).toBe(false) // no va a los adjuntos del Asistente
+    expect(await cel.pedir('operar', { modulo: 'chat', op: 'enviarArchivo', entrada: { conversacionId: 'c1', subida: ini.datos.id } })).toMatchObject({ ok: true })
+    expect(Buffer.from(recibido.datos!).toString()).toBe('hola')
+    expect(await cel.pedir('operar', { modulo: 'chat', op: 'enviarArchivo', entrada: { conversacionId: 'c1', subida: ini.datos.id } })).toMatchObject({ ok: false, codigo: 'no-encontrado' })
+
+    const r = (await cel.pedir('operar', { modulo: 'chat', op: 'descargar', entrada: { adjuntoId: 'a1' } })) as { ok: true; datos: { descarga: { id: string; bytes: number; trozo: number }; mime: string } }
+    expect(r.datos).toMatchObject({ mime: 'image/png', nombre: 'foto.png', descarga: { bytes: grande.length, trozo: 255 * 1024 } })
+    expect(r.datos).not.toHaveProperty('datos')
+    const otro = new CelularFalso(m, 'otro-celular-de-prueba')
+    otro.clave = cel.clave
+    const trozos: Buffer[] = []
+    let b64 = ''
+    for (let n = 0; n < 3; n++) {
+      const t = (await cel.pedir('descarga', { id: r.datos.descarga.id, n })) as { ok: true; datos: { datos: string; fin: boolean } }
+      trozos.push(Buffer.from(t.datos.datos, 'base64'))
+      b64 += t.datos.datos
+      expect(t.datos.fin).toBe(n === 2)
+    }
+    expect(Buffer.concat(trozos).equals(Buffer.from(grande))).toBe(true)
+    // Los trozos (salvo el último) no llevan relleno: el base64 se puede juntar tal cual.
+    expect(Buffer.from(b64, 'base64').equals(Buffer.from(grande))).toBe(true)
+    expect(await cel.pedir('descarga', { id: r.datos.descarga.id, n: 0 })).toMatchObject({ ok: false, codigo: 'no-encontrado' })
+  })
+
+  it('el navegador integrado va con el desbloqueo; los eventos del chat llegan a los suscritos sin la señalización de llamadas', async () => {
+    const cel = await vinculado()
+    expect(await cel.pedir('herramienta', { nombre: 'navegador_captura', args: {} })).toMatchObject({ ok: false, codigo: 'confirmar' })
+    expect(await cel.pedir('herramienta', { nombre: 'navegador_captura', args: {}, password: 'clave-buena' })).toMatchObject({ ok: true, datos: { texto: 'odesk navegador_captura' } })
+    expect(await cel.pedir('herramienta', { nombre: 'navegador_evaluar', args: { codigo: '1' } })).toMatchObject({ ok: false, codigo: 'metodo' })
+    cel.mandar({ k: 'suscribir', activo: true })
+    await esperar(10)
+    m.servicio.emitirModulo('chat', { t: 'mensaje.nuevo', mensaje: { id: 'm1' } })
+    m.servicio.emitirModulo('chat', { t: 'llamada.senal', llamadaId: 'l1', datos: {} })
+    m.servicio.emitirModulo('modulo', { modulo: 'tareas' })
+    await esperar(10)
+    const evt = cel.recibidos().filter((x) => x.k === 'evt')
+    expect(evt.map((x) => (x as { canal: string }).canal)).toEqual(['chat', 'modulo'])
   })
 
   it('ve las ejecuciones lanzadas desde la interfaz del escritorio (bus) y puede aprobarlas', async () => {

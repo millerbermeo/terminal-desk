@@ -7,6 +7,10 @@ import type { Proveedor, Recurso } from '@shared/modelos'
 import type { AccionNavegador } from '@shared/navegador'
 import { Canales, type CambioConexion, type DestinoActivacion, type OpcionesTerminal, type PayloadVentana, type SolicitudAgregar, type SolicitudCopia } from '@shared/ipc'
 import { registrarIpcArchivos } from './archivos-ipc'
+import type { GestorArchivos } from './archivos'
+import { crearModulosRemotos } from './remoto/modulos'
+import { ejecutarOperacionTareas } from './core/tareas/operaciones'
+import type { OperacionProgramadas } from '@shared/programadas'
 import { ServicioHistorial } from './historial/servicio'
 import { ejecutarOperacionHistorial } from './historial/operaciones'
 import { Nucleo, registrarIpcCore } from './core'
@@ -417,19 +421,31 @@ void equipos
   .equipo()
   .then((yo) => servidor.identificarEquipo({ id: yo.id, nombre: yo.nombre, plataforma: process.platform, version: app.getVersion() }))
   .catch(() => undefined)
+/** Eventos de los módulos hacia los celulares que miran este equipo (`emitir` se fija al crear el control remoto, más abajo). */
+const ganchoRemoto: { emitir?: (canal: 'chat' | 'modulo', datos: unknown) => void } = {}
+/** Servicios que crea `registrarIpc` y también usa el control remoto. */
+let gestorArchivosRemoto: GestorArchivos | undefined
+let programadasRemoto: { operar(o: OperacionProgramadas): Promise<unknown> } | undefined
 // Chat entre cuentas: un WebSocket con el servidor (se abre al haber sesión) y las operaciones que pide la interfaz.
 const conexionChat = new ConexionChat({
   url: () => servidor.url,
   token: () => servidor.tokenActual(),
   // Los mensajes y las señales de llamada llegan cifrados: `ServicioChat` los abre (en orden) antes de pasarlos a la interfaz.
-  alEvento: (e) => servicioChat.recibirEvento(e, (abierto) => avisarPrincipal(Canales.chatEvento, abierto))
+  alEvento: (e) =>
+    servicioChat.recibirEvento(e, (abierto) => {
+      avisarPrincipal(Canales.chatEvento, abierto)
+      ganchoRemoto.emitir?.('chat', abierto)
+    })
 })
 // Cifrado de extremo a extremo del chat: claves privadas en el llavero del sistema, respaldo (cifrado con la frase) en el servidor.
 const cifradoChat = new CifradoChat({
   servidor,
   archivo: join(DIR, 'chat-cifrado.json'),
   cifrador: cifradorDelSistema(),
-  alCambio: () => avisarPrincipal(Canales.chatEvento, { t: 'cifrado.cambio' })
+  alCambio: () => {
+    avisarPrincipal(Canales.chatEvento, { t: 'cifrado.cambio' })
+    ganchoRemoto.emitir?.('chat', { t: 'cifrado.cambio' })
+  }
 })
 // Compartir pantalla (selector propio con miniaturas) y grabaciones de llamadas en ~/Vídeos/Odesk Code.
 const mediosLlamada = new MediosLlamada({
@@ -635,7 +651,57 @@ const servicioRemoto = new ServicioRemoto({
   verificarPassword: (pw) => verificarPassword(pw),
   verificarSudo: (id, pw) => verificarSudo(id, pw),
   generarQr: (texto) => qrADataUrl(texto, { errorCorrectionLevel: 'M', margin: 1, width: 320 }),
-  alCambio: (e) => avisarPrincipal(Canales.remotoEstado, e)
+  alCambio: (e) => avisarPrincipal(Canales.remotoEstado, e),
+  // Los mismos servicios que atienden a la interfaz: el celular hace lo mismo que esta ventana (política en `@shared/remoto-modulos`).
+  modulos: (modulo, op, entrada) => modulosRemotos(modulo, op, entrada)
+})
+ganchoRemoto.emitir = (canal, datos) => servicioRemoto.emitirModulo(canal, datos)
+const modulosRemotos = crearModulosRemotos({
+  nucleo,
+  tareas: (op, e) => ejecutarOperacionTareas(nucleo.tareas, op, e),
+  git: (op, e) => ejecutarOperacionGit(carpetaDeProyecto, op, e, nucleo.github.credencialesPara),
+  github: (op, e) => ejecutarOperacionGitHub(nucleo.github, op, e),
+  api: (op, e) => ejecutarOperacionApi(servicioApi, op, e),
+  // El chat devuelve `{ok, valor}` (en el escritorio lo desenvuelve el preload): aquí también, para que el celular reciba el valor.
+  chat: async (op, e) => {
+    const r = await ejecutarOperacionChat(servicioChat, op, e)
+    if (!r.ok) throw new Error(r.mensaje)
+    return r.valor
+  },
+  equipos: (op, e) => ejecutarOperacionEquipos(equipos, depsEquipos, op, e),
+  historial: (op, e) => ejecutarOperacionHistorial(historial, op, e),
+  arranque: (op, e) => ejecutarOperacionArranque(arranque, op as never, e as never),
+  credenciales: (op, e) => ejecutarOperacionCredenciales(op as 'listar' | 'guardar' | 'eliminar', e as never),
+  chrome: (op, e) => ejecutarOperacionChrome(puenteChrome, { carpeta: carpetaChrome, abrirCarpeta: async () => '' }, op as NombreOperacionChrome, e),
+  cuenta: (op, e) => operarCuenta(op as NombreOperacionCuenta, e),
+  archivos: () => gestorArchivosRemoto,
+  programadas: () => programadasRemoto,
+  remoto: { estado: () => servicioRemoto.estado(), revocar: (id) => servicioRemoto.revocar(id), nuevoQr: () => servicioRemoto.nuevoQr() },
+  proyectos: {
+    listar: () => leerProyectos(),
+    validarRuta: (ruta) => validarRuta(ruta),
+    sugerirRutas: (prefijo) => sugerirRutas(prefijo),
+    agregar: (sol) => agregarYHidratar(sol as unknown as SolicitudAgregar),
+    eliminar: (id) => quitarProyecto(id),
+    moverGrupo: (id, grupoId) => moverProyectoAGrupo(id, grupoId),
+    renombrar: (id, nombre) => renombrarProyecto(id, nombre),
+    cambiarCarpeta: (id, ruta, confirmar) => cambiarCarpeta(id, ruta, confirmar),
+    eliminarGrupo: (id) => quitarGrupo(id),
+    cambiarModo: (grupoId, modo) => cambiarModoGrupo(grupoId, modo)
+  },
+  agentes: {
+    listar: () => leerBiblioteca(),
+    guardar: (r) => guardarRecurso(r),
+    eliminar: (id) => eliminarRecurso(id),
+    activar: (d, id, activo) => activarRecurso(d, id, activo),
+    sugerir: (id) => sugerirRecursos(id),
+    carpeta: (id) => listarRecursosDeProyecto(id),
+    copiar: (s) => copiarEntreProyectos(s)
+  },
+  proveedores: { listar: () => listarProveedores(), guardar: (p) => guardarProveedor(p), eliminar: (id) => eliminarProveedor(id) },
+  ajustes: { leer: (clave) => leerAjustes(clave), fijar: (clave, cambios) => fijarAjustes(clave, cambios as never) },
+  mcpExterno: { estado: () => estadoMcpExterno(), instalar: (cliente, instalar) => instalarMcpExterno(cliente as ClienteMcpExterno, instalar) },
+  puertos: () => servidoresLocales()
 })
 nucleo.alEscribirIA = (momento, proyectoId, ruta, meta) => {
   const hecho = momento === 'antes' ? historial.antesDeEscribir(proyectoId, ruta) : historial.despuesDeEscribir(proyectoId, ruta, 'ia', meta)
@@ -844,9 +910,44 @@ async function operarCuenta(op: NombreOperacionCuenta, e: Record<string, unknown
   }
 }
 
+// --- Proyectos: lo mismo desde la interfaz (IPC) y desde el celular (control remoto) ---
+
+async function agregarYHidratar(sol: SolicitudAgregar) {
+  const r = await agregarProyectos(sol)
+  // Carpetas que ya eran un proyecto de la cuenta (otra computadora): se baja su tablero y conversaciones en segundo plano.
+  for (const id of r.reanudados ?? []) void nucleo.hidratar(id).catch((err) => console.warn('No se pudo bajar el contexto del proyecto:', (err as Error).message))
+  return r
+}
+
+async function quitarProyecto(id: string) {
+  const datos = await eliminarProyecto(id)
+  await nucleo.tareas.desvincular({ proyectoId: id }) // sus tareas no se pierden: quedan sueltas
+  return datos
+}
+
+async function cambiarCarpeta(id: string, ruta: string, confirmar: boolean) {
+  const r = await cambiarCarpetaProyecto({ proyectoId: id, ruta, ...(confirmar ? { confirmar: true } : {}) })
+  return { datos: await leerProyectos(), ...(r.aviso ? { aviso: r.aviso } : {}) }
+}
+
+async function quitarGrupo(id: string): Promise<Awaited<ReturnType<typeof eliminarGrupo>>> {
+  const datos = await eliminarGrupo(id)
+  await nucleo.tareas.desvincular({ grupoId: id })
+  return datos
+}
+
+async function cambiarModoGrupo(grupoId: string | null, modo: string) {
+  if (modo !== 'local' && modo !== 'remoto') throw new Error('Modo desconocido.')
+  await migrarLocalesAntiguos() // lo antiguo (`local-…`) se sube antes, con sus tareas, conversaciones y agentes
+  const r = await cambiarModo(grupoId, modo)
+  // Hoy los ids no cambian; si cambió alguno (antiguo que no se pudo subir antes), su tablero y conversaciones lo siguen.
+  await nucleo.reasignarProyectos(r.proyectos, r.grupo)
+  return { datos: r.datos, avisos: r.avisos }
+}
+
 function registrarIpc(): void {
-  registrarIpcCore(nucleo)
-  registrarIpcArchivos(historial)
+  programadasRemoto = registrarIpcCore(nucleo).programadas
+  gestorArchivosRemoto = registrarIpcArchivos(historial)
   ipcMain.handle(Canales.gitOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionGit(carpetaDeProyecto, op, entrada, nucleo.github.credencialesPara))
   ipcMain.handle(Canales.githubOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionGitHub(nucleo.github, op, entrada))
   ipcMain.handle(Canales.mcpExterno, (_e, op: string, cliente?: string) => {
@@ -944,12 +1045,7 @@ function registrarIpc(): void {
   ipcMain.handle(Canales.proyectosListar, () => leerProyectos())
   ipcMain.handle(Canales.proyectosCaidos, async () => (await leerProyectos()).proyectos.filter((p) => rutaCaida(p.ruta)).map((p) => p.id))
   ipcMain.handle(Canales.proyectosValidarRuta, (_e, ruta: string) => validarRuta(ruta))
-  ipcMain.handle(Canales.proyectosAgregar, async (_e, sol: SolicitudAgregar) => {
-    const r = await agregarProyectos(sol)
-    // Carpetas que ya eran un proyecto de la cuenta (otra computadora): se baja su tablero y conversaciones en segundo plano.
-    for (const id of r.reanudados ?? []) void nucleo.hidratar(id).catch((err) => console.warn('No se pudo bajar el contexto del proyecto:', (err as Error).message))
-    return r
-  })
+  ipcMain.handle(Canales.proyectosAgregar, (_e, sol: SolicitudAgregar) => agregarYHidratar(sol))
   ipcMain.handle(Canales.proyectosElegirCarpetas, async (e) => {
     const ventana = BrowserWindow.fromWebContents(e.sender)
     const opciones = { title: 'Abrir carpeta', defaultPath: homedir(), properties: ['openDirectory', 'multiSelections', 'createDirectory'] as ('openDirectory' | 'multiSelections' | 'createDirectory')[] }
@@ -957,30 +1053,12 @@ function registrarIpc(): void {
     return r.canceled ? [] : r.filePaths
   })
   ipcMain.handle(Canales.proyectosSugerirRutas, (_e, prefijo: string) => sugerirRutas(String(prefijo ?? '')))
-  ipcMain.handle(Canales.proyectosEliminar, async (_e, id: string) => {
-    const datos = await eliminarProyecto(id)
-    await nucleo.tareas.desvincular({ proyectoId: id }) // sus tareas no se pierden: quedan sueltas
-    return datos
-  })
+  ipcMain.handle(Canales.proyectosEliminar, (_e, id: string) => quitarProyecto(id))
   ipcMain.handle(Canales.proyectosMoverGrupo, (_e, id: string, grupoId: string | null) => moverProyectoAGrupo(String(id), grupoId ? String(grupoId) : null))
   ipcMain.handle(Canales.proyectosRenombrar, (_e, id: string, nombre: string) => renombrarProyecto(String(id), String(nombre ?? '')))
-  ipcMain.handle(Canales.proyectosCambiarCarpeta, async (_e, id: string, ruta: string, confirmar?: boolean) => {
-    const r = await cambiarCarpetaProyecto({ proyectoId: String(id), ruta: String(ruta ?? ''), ...(confirmar === true ? { confirmar: true } : {}) })
-    return { datos: await leerProyectos(), ...(r.aviso ? { aviso: r.aviso } : {}) }
-  })
-  ipcMain.handle(Canales.grupoEliminar, async (_e, id: string): Promise<Awaited<ReturnType<typeof eliminarGrupo>>> => {
-    const datos = await eliminarGrupo(id)
-    await nucleo.tareas.desvincular({ grupoId: id })
-    return datos
-  })
-  ipcMain.handle(Canales.proyectosCambiarModo, async (_e, grupoId: string | null, modo: string) => {
-    if (modo !== 'local' && modo !== 'remoto') throw new Error('Modo desconocido.')
-    await migrarLocalesAntiguos() // lo antiguo (`local-…`) se sube antes, con sus tareas, conversaciones y agentes
-    const r = await cambiarModo(grupoId ? String(grupoId) : null, modo)
-    // Hoy los ids no cambian; si cambió alguno (antiguo que no se pudo subir antes), su tablero y conversaciones lo siguen.
-    await nucleo.reasignarProyectos(r.proyectos, r.grupo)
-    return { datos: r.datos, avisos: r.avisos }
-  })
+  ipcMain.handle(Canales.proyectosCambiarCarpeta, (_e, id: string, ruta: string, confirmar?: boolean) => cambiarCarpeta(String(id), String(ruta ?? ''), confirmar === true))
+  ipcMain.handle(Canales.grupoEliminar, (_e, id: string) => quitarGrupo(id))
+  ipcMain.handle(Canales.proyectosCambiarModo, (_e, grupoId: string | null, modo: string) => cambiarModoGrupo(grupoId ? String(grupoId) : null, modo))
   ipcMain.handle(Canales.agentesListar, () => leerBiblioteca())
   ipcMain.handle(Canales.agentesGuardar, (_e, r: Recurso) => guardarRecurso(r))
   ipcMain.handle(Canales.agentesEliminar, (_e, id: string) => eliminarRecurso(id))

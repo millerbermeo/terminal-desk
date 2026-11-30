@@ -27,7 +27,7 @@ Los dos lados abren la conexión hacia el API: funciona detrás de cualquier NAT
 
 `{ id, ts, k: 'req', metodo, params }` → `{ id, ts, k: 'res', ref, ok, datos | error, codigo }`; eventos `{ k: 'evt', canal: 'asistente' | 'ejecucion' | 'resuelta', datos }`; `{ k: 'suscribir', activo }`.
 
-Métodos: `info`, `proyectos`, `conversaciones`, `transcripcion`, `ejecuciones`, `enviar`, `cancelar`, `responder`, `herramientas`, `herramienta`, `opciones`, `adjunto`, `lateral`, `deshacer`.
+Métodos: `info`, `proyectos`, `conversaciones`, `transcripcion`, `ejecuciones`, `enviar`, `cancelar`, `responder`, `herramientas`, `herramienta`, `opciones`, `adjunto`, `lateral`, `deshacer`, `operar`, `descarga`. Canales de eventos: `asistente`, `ejecucion`, `resuelta`, `chat` (chat entre cuentas, sin la señalización de llamadas) y `modulo` (`{ modulo }`: algo cambió, releer).
 
 Los eventos del Asistente viajan reducidos (`reducirEvento`): sin entradas enormes, resultados de herramientas recortados, trozos de texto agrupados cada 120 ms. Celular y PC arman los turnos con el mismo `aplicarEvento`.
 
@@ -51,6 +51,32 @@ El método `herramienta` expone `HERRAMIENTAS_APP` (las mismas que usa la IA por
 ## Tareas, git, GitHub y memoria
 
 `herramienta` admite además las del MCP `odesk` que no son de la app (`HERRAMIENTAS_EXTRA`: tablero de tareas, git, GitHub y memoria; nunca credenciales ni navegadores) por `nucleo.ejecutarHerramienta`. Lo que `esDestructiva` marca y lo de riesgo «ejecucion» (`git_enviar`, `git_traer`…) pide la contraseña. `herramientas` devuelve también su `esquema`: la app móvil genera con él un formulario para cualquier herramienta («Todo»).
+
+## Todos los módulos del escritorio (`operar`)
+
+La app móvil hace lo mismo que la ventana del PC: `operar { modulo, op, entrada }` llama a los MISMOS servicios que atienden a la
+interfaz por IPC (`main/remoto/modulos.ts#crearModulosRemotos`, cableado en `index.ts`): `tareas`, `git`, `github`, `api`
+(cliente API), `chat`, `equipos`, `historial` (local), `arranque` (servicios), `credenciales`, `agentes`, `proveedores` (las
+variables de entorno llegan tapadas con `VALOR_TAPADO` y guardar con ese valor conserva el real), `ia` (modelos, consumo, cuentas de
+suscripción, MCP, memoria, trazas, evals, permisos, comandos «/», programadas, ramas aisladas, conversaciones, ajustes), `archivos`
+(explorador/editor, confinado al proyecto; leer un archivo de más de 300 KB llega cortado con `truncado`), `proyectos` (configurar),
+`remoto` (este panel, sin el QR salvo `nuevoQr`), `cuenta` (dispositivos, bóveda, cuentas guardadas), `mcpExterno`, `chrome` y
+`navegador` (servidores locales; el navegador integrado se maneja con las herramientas `navegador_*`).
+
+- **Política** en `@shared/remoto-modulos.ts` (lista cerrada por módulo y operación; lo que no está, `metodo`): `libre`;
+  `desbloqueo` (da acceso a secretos o ejecuta: archivos, cliente API, credenciales, comandos guardados, permisos, navegador) =
+  contraseña una vez y 15 min libres, el MISMO desbloqueo que `terminal_escribir`; `contrasena` (borra, descarta, publica, cierra)
+  = contraseña cada vez, con un aviso concreto. La política puede depender de la entrada (commit con `permitirSecretos`, leer un
+  `.env`, poner «autónomo»).
+- **Archivos binarios**: lo que un módulo devuelve con `datos: Uint8Array` (un adjunto del chat) se convierte en
+  `{ descarga: { id, bytes, trozo } }` y el celular lo baja con `descarga { id, n }` (trozos de 255 KB, múltiplo de 3: el base64 se
+  junta tal cual; caduca a los 10 min y solo lo baja quien lo pidió). Para subir a un módulo: `adjunto` con `para: 'modulo'` en el
+  `fin` y luego `operar` con `subida: <id>` en la entrada (el PC pone ahí los bytes como `datos`).
+- **Respuestas enormes** se recortan (textos de más de 60 000 caracteres, listas de más de 300) antes de fallar por el tope del sobre.
+- `enviar` acepta `contextoPrevio` (resumen de `ia.traspasar`) para «Nueva conversación con contexto».
+- Prueba real: `pnpm build && pnpm e2e:control-remoto` recorre módulo por módulo (tareas, archivos, git, historial, servicios,
+  cliente API, agentes, proveedores, IA, proyectos, remoto, equipos, GitHub, cuenta, MCP externo, Chrome, navegador y chat).
+- Sin llamadas ni grabaciones desde el celular: la señalización WebRTC no sale del PC (se avisa de la llamada entrante).
 
 ## Ejecuciones
 

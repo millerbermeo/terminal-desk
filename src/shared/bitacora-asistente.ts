@@ -176,7 +176,11 @@ export function diagnosticar(entradas: readonly EntradaBitacora[]): Hallazgo[] {
   }
   const limites = turnos.filter((t) => t.limite).length + entradas.filter((e) => e.tipo === 'fallo' && e.causa === 'limite').length
   if (limites > 0) h.push({ gravedad: 'alto', titulo: `Alcanzaste el límite de la suscripción ${limites} ${limites === 1 ? 'vez' : 'veces'}`, detalle: 'Revisa qué turnos gastaron más (tabla ordenada por tokens) y aplica lo de arriba.' })
-  if (h.length === 0) h.push({ gravedad: 'ok', titulo: 'Consumo normal', detalle: `Contexto medio de ${Math.round(r.contextoMedio / 1000)} k, caché del ${Math.round(r.aciertoCache * 100)} % y ${r.pasosMedios.toFixed(0)} pasos por mensaje: sin señales de gasto anormal.` })
+  if (h.length === 0) {
+    const contexto = r.contextoMedio < 1000 ? `${Math.round(r.contextoMedio)} tokens` : `${Math.round(r.contextoMedio / 1000)} k`
+    const pasos = r.pasosMedios.toFixed(0)
+    h.push({ gravedad: 'ok', titulo: 'Consumo normal', detalle: `Contexto medio de ${contexto}, caché del ${Math.round(r.aciertoCache * 100)} % y ${pasos} ${pasos === '1' ? 'paso' : 'pasos'} por mensaje: sin señales de gasto anormal.` })
+  }
   return h
 }
 

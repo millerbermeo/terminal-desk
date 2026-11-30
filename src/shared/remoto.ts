@@ -19,7 +19,9 @@ export const METODOS_REMOTOS = [
   'opciones',
   'adjunto',
   'lateral',
-  'deshacer'
+  'deshacer',
+  'operar',
+  'descarga'
 ] as const
 export type MetodoRemoto = (typeof METODOS_REMOTOS)[number]
 
@@ -32,7 +34,8 @@ export type MensajeRemoto = { id: string; ts: number } & (
   | { k: 'evt'; canal: CanalRemoto; datos: unknown }
 )
 
-export type CanalRemoto = 'asistente' | 'ejecucion' | 'resuelta'
+/** `chat`: eventos del chat entre cuentas (sin señalización de llamadas) · `modulo`: algo cambió en un módulo (`{ modulo }`), para releer. */
+export type CanalRemoto = 'asistente' | 'ejecucion' | 'resuelta' | 'chat' | 'modulo'
 
 export type CodigoErrorRemoto = 'metodo' | 'entrada' | 'contrasena' | 'bloqueado' | 'confirmar' | 'interno' | 'no-encontrado'
 

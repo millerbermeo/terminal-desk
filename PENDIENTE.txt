@@ -1,0 +1,98 @@
+PENDIENTE Y POR VALIDAR — App móvil de Odesk Code y control remoto del PC
+Rama: feature/control-remoto (terminal-desk y terminal-desk-mobile van juntas)
+Fecha: 29 de noviembre de 2026
+
+Este archivo está igual en la raíz de terminal-desk y de terminal-desk-mobile.
+
+
+1. ANTES DE USARLA
+------------------
+- Reiniciar Odesk Code en el PC (pnpm dev o la app instalada). Hasta que se reinicie no tiene
+  el método «operar» ni los módulos nuevos, y el celular no podrá usarlos.
+- En el celular: elegir el servidor (Local = http://localhost:3000 con
+  «adb reverse tcp:3000 tcp:3000», o la URL del servidor real), entrar con la cuenta real y
+  vincular el PC desde Odesk Code → Control desde el celular (código QR).
+- Cuando todo esté validado, fusionar feature/control-remoto en main en los dos repos a la vez:
+  la app móvil necesita el código del PC de esta misma rama.
+
+
+2. LO QUE YA ESTÁ VALIDADO
+--------------------------
+- Probado en un Android real (Samsung, Expo Go, SDK 58) contra un PC y un servidor de prueba
+  aislados: Inicio, Asistente (mensajes en vivo, modelo, comandos «/», exportar), Proyectos y
+  su detalle, Servicios, Terminales, Tareas, Versiones (las 9 secciones, commit incluido),
+  Archivos (editar y guardar), Cliente API, Navegador, Todas las herramientas, Memoria,
+  Programadas, Comandos, Permisos, Credenciales, Ramas aisladas, Trazas, Evals, Consumo,
+  GitHub, Control remoto, Agentes, Proveedores, Configurar, Guía, Atajos, Chat (claves,
+  contactos, presencia), Equipos y Cuenta. Las acciones con contraseña la piden y funcionan.
+- Escritorio: pnpm typecheck, pnpm lint, pnpm test (1322 tests) y pnpm e2e:control-remoto
+  (124 comprobaciones con API, Electron y celular reales) pasan.
+- Móvil: pnpm typecheck y pnpm lint pasan.
+
+
+3. FALTA VALIDAR (con la cuenta real o en un dispositivo)
+---------------------------------------------------------
+Chat y cifrado
+- Chat entre dos cuentas desde el celular: mensajes, fotos, archivos, notas de voz, solicitudes
+  de contacto y verificación de claves. Solo lo cubre el e2e; en el teléfono no se probó porque
+  hacía falta una segunda cuenta.
+- La pantalla nueva para crear las claves del chat (frase repetida, validación y «Entiendo que
+  si la olvido…») y «Olvidé mi frase». La cuenta de prueba ya tenía claves y no se pudo ver.
+- Bóveda de secretos: crear (ahora pide repetir la frase, mínimo 10 caracteres), abrir, cerrar
+  y reiniciar.
+
+Asistente con Claude real
+- Aprobar o rechazar permisos desde el celular, modo Flujo, adjuntar fotos y archivos,
+  «Uso del contexto», «Nueva conversación con contexto», reenviar y editar mensajes.
+- Trazas de una ejecución real con herramientas (la de prueba no tenía pasos y solo se vio el
+  resumen).
+
+Otros módulos
+- Subidas y descargas grandes por el relevo (archivos de más de 255 KB, que viajan en trozos).
+- Vincular con el escáner QR (cámara) y con un segundo celular.
+- «Claude Code en una terminal» (✦) lanzado desde el celular.
+- GitHub: conectar (token o Device Flow), pull requests, incidencias y CI.
+- Evals (gastan tokens de verdad) y tareas programadas que se ejecuten solas.
+- Navegador integrado: varias ventanas y uso prolongado de la vista en vivo.
+
+Plataforma y calidad
+- iOS: no se ha probado (solo Android). Revisar teclado, márgenes seguros, fuentes y hojas.
+- Tablet, horizontal, tamaño de letra grande del sistema, TalkBack y VoiceOver.
+- Rendimiento con mucho contenido: muchas tareas, historial de git grande, terminales con
+  mucha salida.
+- Mala conexión: reconexión con el relevo, PC apagado o suspendido, cambio de red.
+
+
+4. LIMITACIONES CONOCIDAS (Expo Go)
+-----------------------------------
+- Las llamadas y videollamadas del chat (WebRTC) no funcionan en Expo Go. Hace falta un
+  development build (EAS) para probarlas.
+- Las notificaciones push remotas no funcionan en Expo Go desde el SDK 53. También hace falta
+  un development build.
+- Solo en desarrollo: al editar fuentes o diseno/tokens.ts con la app abierta, Expo Go puede
+  medir mal el texto hasta una recarga completa (pulsar R dos veces).
+
+
+5. DECISIONES PARA REVISAR / MEJORAS POSIBLES
+---------------------------------------------
+- Las hojas con formularios se cierran con la tecla Atrás y se pierde lo escrito. Valorar un
+  aviso de «¿Descartar cambios?».
+- El número de «Terminales» del Inicio no coincide siempre con la lista de Terminales (la
+  terminal de un servicio detenido sigue en la lista). Decidir qué debe contar.
+- La terminal usa una copia de JetBrains Mono sin ligaduras (assets/fonts/ del móvil, licencia
+  OFL) para que «=>» no se vea como «⇒», igual que xterm en el PC. El resto del código mantiene
+  las ligaduras, como en el escritorio.
+- La actividad de «Control desde el celular» ya no anota las herramientas de solo lectura (se
+  llenaba con terminal_leer cada segundo). Confirmar que es lo que se quiere.
+- El Cliente API exige la URL completa (http:// o https://), igual que en el escritorio.
+
+
+6. CÓMO REPETIR LAS PRUEBAS
+---------------------------
+Escritorio (terminal-desk):
+  pnpm typecheck && pnpm lint && pnpm test
+  pnpm build && pnpm e2e:control-remoto
+Móvil (terminal-desk-mobile):
+  pnpm typecheck && pnpm lint
+  pnpm start, y abrir el proyecto en Expo Go (con el celular por USB:
+  «adb reverse tcp:<puerto de Metro> tcp:<puerto de Metro>» y «adb reverse tcp:3000 tcp:3000»).

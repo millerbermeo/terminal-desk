@@ -1654,7 +1654,8 @@ export class Nucleo {
   }
 }
 
-export function registrarIpcCore(nucleo: Nucleo): void {
+/** Registra el IPC del núcleo. Devuelve los servicios que también usa el control remoto (tareas programadas). */
+export function registrarIpcCore(nucleo: Nucleo): { programadas: ServicioProgramadas } {
   ipcMain.handle(Canales.coreEjecutar, async (e, sol: SolicitudAgente) => {
     if (typeof sol?.prompt !== 'string' || !sol.prompt.trim()) throw new Error('prompt vacío')
     const emisor = e.sender
@@ -1786,4 +1787,5 @@ export function registrarIpcCore(nucleo: Nucleo): void {
   )
   ipcMain.handle(Canales.coreMcpEstado, () => nucleo.mcp.estado())
   ipcMain.handle(Canales.coreMcpReiniciar, () => nucleo.iniciarMcp())
+  return { programadas }
 }

@@ -13,6 +13,8 @@ import { HERRAMIENTAS_GIT } from '@shared/git-herramientas'
 import { HERRAMIENTAS_GITHUB } from '@shared/github-herramientas'
 import { HERRAMIENTAS_MEMORIA } from '@shared/memoria-herramientas'
 import { HERRAMIENTAS_TAREAS } from '@shared/tareas-herramientas'
+import { HERRAMIENTAS_NAVEGADOR } from '@shared/navegador-herramientas'
+import { NAVEGADOR_REMOTO, avisoPolitica, politicaRemota } from '@shared/remoto-modulos'
 import {
   BLOQUEO_CONTRASENA_MS,
   MAX_FALLOS_CONTRASENA,
@@ -78,9 +80,14 @@ export interface DepsRemoto {
     preguntarLateral?(ejecucionId: string, prompt: string, alEvento: (e: EventoAgente) => void, adjuntos?: string[]): Promise<EjecucionIniciada>
     rebobinar?(sesionId: string, mensajeId: string, soloVer: boolean): Promise<unknown>
     adjuntos?: { guardar(nombre: string, datos: Uint8Array): Promise<Adjunto> }
-    /** Herramientas del MCP `odesk` (tareas, git, GitHub, memoria). */
+    /** Herramientas del MCP `odesk` (tareas, git, GitHub, memoria y navegador integrado). */
     ejecutarOdesk?(nombre: string, entrada: unknown, ctx: { proyectoId?: string; cliente?: string }): Promise<ResultadoHerramienta>
   }
+  /**
+   * Módulos de la interfaz del escritorio (`@shared/remoto-modulos`): las mismas operaciones que usa la ventana del PC. Sin esto el
+   * celular solo tiene el Asistente y las herramientas.
+   */
+  modulos?(modulo: string, op: string, entrada: Record<string, unknown>, ctx: { cliente: string }): Promise<unknown>
   proyectos(): Promise<{ id: string; nombre: string; ruta: string; grupoId?: string | null }[]>
   ajustes(clave: string): Promise<AjustesAsistente>
   control(): ControlApp | undefined
@@ -126,14 +133,32 @@ const MAX_RESPUESTA = 400_000
 /** Tope de un adjunto subido desde el celular y de cada trozo (los sobres del relevo tienen 512 KB en base64 cifrado). */
 const MAX_ADJUNTO_BYTES = 20 * 1024 * 1024
 const TROZO_ADJUNTO_BYTES = 256 * 1024
-/** Del MCP `odesk`, además de las de la app: tablero de tareas, git, GitHub y memoria. Nunca credenciales ni navegadores. */
-const HERRAMIENTAS_EXTRA = [...HERRAMIENTAS_TAREAS, ...HERRAMIENTAS_GIT, ...HERRAMIENTAS_GITHUB, ...HERRAMIENTAS_MEMORIA]
+/** Lo que un módulo devuelve en binario (un adjunto del chat) se baja por trozos con `descarga`; caduca a los 10 min. */
+const MAX_DESCARGA_BYTES = 30 * 1024 * 1024
+/** Múltiplo de 3: el base64 de cada trozo no lleva relleno y el celular puede juntarlos tal cual. */
+const TROZO_DESCARGA_BYTES = 255 * 1024
+/**
+ * Del MCP `odesk`, además de las de la app: tablero de tareas, git, GitHub, memoria y el navegador integrado (este, con el
+ * desbloqueo de 15 min: la página puede tener sesiones abiertas). Nunca credenciales.
+ */
+const HERRAMIENTAS_EXTRA = [...HERRAMIENTAS_TAREAS, ...HERRAMIENTAS_GIT, ...HERRAMIENTAS_GITHUB, ...HERRAMIENTAS_MEMORIA, ...HERRAMIENTAS_NAVEGADOR.filter((h) => NAVEGADOR_REMOTO.has(h.nombre))]
 const idsAdjuntos = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^[A-Za-z0-9_.-]{1,100}$/.test(x)).slice(0, 5) : [])
 const MAX_ACTIVIDAD = 40
 /** Los trozos de texto del Asistente se juntan antes de cifrarlos y mandarlos (menos sobres, mismo efecto en pantalla). */
 const AGRUPAR_DELTAS_MS = 120
 
 const texto = (v: unknown, max: number): string | undefined => (typeof v === 'string' ? v.slice(0, max) : undefined)
+
+/**
+ * Acota una respuesta que no cabe en un sobre: textos larguísimos (diffs, cuerpos de respuesta) y listas enormes se cortan con
+ * una marca, así el celular ve lo principal en vez de un error.
+ */
+function recortar(v: unknown, prof = 0): unknown {
+  if (typeof v === 'string') return v.length > 60_000 ? `${v.slice(0, 60_000)}\n… (recortado: ${v.length - 60_000} caracteres más; ábrelo en el PC)` : v
+  if (Array.isArray(v)) return (v.length > 300 ? v.slice(0, 300) : v).map((x) => recortar(x, prof + 1))
+  if (v && typeof v === 'object' && prof < 12) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, recortar(x, prof + 1)]))
+  return v
+}
 
 /**
  * Control remoto de este escritorio desde celulares vinculados. Apagado por defecto: la persona lo activa en el panel «Control
@@ -165,8 +190,15 @@ export class ServicioRemoto {
   private readonly lateralesPendientes = new Map<string, TurnoGuardado[]>()
   /** Adjuntos que un celular está subiendo por trozos. */
   private readonly subidas = new Map<string, { de: string; nombre: string; bytes: number; trozos: Buffer[]; recibidos: number; caduca: number }>()
-  /** Hasta cuándo puede cada celular escribir en las terminales sin volver a dar la contraseña. */
-  private readonly terminalesHasta = new Map<string, number>()
+  /** Subidas terminadas que esperan a que un módulo las use (`subida` en la entrada de `operar`, p. ej. un archivo del chat). */
+  private readonly listas = new Map<string, { de: string; nombre: string; datos: Buffer; caduca: number }>()
+  /** Binarios que devolvió un módulo y el celular baja por trozos. */
+  private readonly descargas = new Map<string, { de: string; datos: Buffer; caduca: number }>()
+  /**
+   * Hasta cuándo puede cada celular, sin volver a dar la contraseña, escribir en las terminales y usar lo que va desbloqueado
+   * (archivos, cliente API, credenciales, navegador…).
+   */
+  private readonly desbloqueadoHasta = new Map<string, number>()
   private readonly deltas = new Map<string, { ev: EventoRemoto & { tipo: 'texto_delta' }; proyectoId?: string; t: ReturnType<typeof setTimeout> }>()
   private actividad: ActividadRemota[] = []
   private error?: string
@@ -504,6 +536,10 @@ export class ServicioRemoto {
         return this.deshacer(controladorId, p)
       case 'herramienta':
         return this.herramienta(controladorId, p)
+      case 'operar':
+        return this.operar(controladorId, p)
+      case 'descarga':
+        return this.descarga(controladorId, p)
     }
   }
 
@@ -519,6 +555,8 @@ export class ServicioRemoto {
     const proyectoId = texto(p.proyectoId, 64) || undefined
     const grupoId = texto(p.grupoId, 64) || undefined
     const sesionId = texto(p.sesionId, 100) || undefined
+    // «Nueva conversación con contexto» (`ia.traspasar`): el resumen va oculto en el primer mensaje, como en el escritorio.
+    const contextoPrevio = (!sesionId && texto(p.contextoPrevio, 40_000)?.trim()) || undefined
     const proyectos = await this.d.proyectos()
     if (proyectoId && grupoId) throw new ErrorRemoto('Elige un proyecto o un grupo, no los dos.', 'entrada')
     if (proyectoId && !proyectos.some((x) => x.id === proyectoId)) throw new ErrorRemoto('Ese proyecto no está en este equipo.', 'no-encontrado')
@@ -545,6 +583,7 @@ export class ServicioRemoto {
       ...(sesionId ? { sesionId } : {}),
       ...(modo === 'flujo' ? { modo } : {}),
       ...(adjuntos.length ? { adjuntos } : {}),
+      ...(contextoPrevio ? { contextoPrevio } : {}),
       ...(autonomia !== 'preguntar' ? { autonomia } : {}),
       ...(modelo !== 'auto' ? { modelo } : {}),
       ...(esfuerzo !== 'auto' ? { esfuerzo } : {})
@@ -683,6 +722,11 @@ export class ServicioRemoto {
     if (p.accion === 'fin') {
       this.subidas.delete(id)
       if (s.recibidos !== s.bytes) throw new ErrorRemoto('El archivo llegó incompleto.', 'entrada')
+      // Para un módulo (archivo del chat…): se guarda aquí hasta que `operar` lo pida con `subida`.
+      if (p.para === 'modulo') {
+        this.listas.set(id, { de: controladorId, nombre: s.nombre, datos: Buffer.concat(s.trozos), caduca: ahora + 10 * 60_000 })
+        return { id, nombre: s.nombre, bytes: s.bytes }
+      }
       if (!this.d.nucleo.adjuntos) throw new ErrorRemoto('Este Odesk Code no admite adjuntos desde el celular.', 'metodo')
       try {
         return await this.d.nucleo.adjuntos.guardar(s.nombre, new Uint8Array(Buffer.concat(s.trozos)))
@@ -751,8 +795,11 @@ export class ServicioRemoto {
     const nombre = texto(p.nombre, 64)
     const args = p.args && typeof p.args === 'object' ? (p.args as Record<string, unknown>) : {}
     const extra = HERRAMIENTAS_EXTRA.find((h) => h.nombre === nombre)
+    // El navegador integrado puede tener sesiones abiertas: va con el desbloqueo de 15 min.
+    if (nombre && extra && NAVEGADOR_REMOTO.has(nombre)) await this.exigirDesbloqueo(controladorId, p.password, 'Manejar el navegador integrado del PC da acceso a las páginas con sesión abierta.', 'Desbloqueó el navegador')
     if (nombre && extra) return this.herramientaExtra(controladorId, extra, args, p.password)
-    if (!nombre || !HERRAMIENTAS_APP.some((h) => h.nombre === nombre)) throw new ErrorRemoto('Herramienta no permitida.', 'metodo')
+    const def = HERRAMIENTAS_APP.find((h) => h.nombre === nombre)
+    if (!nombre || !def) throw new ErrorRemoto('Herramienta no permitida.', 'metodo')
     // Lo que cierra, para, quita… pide la contraseña del equipo (antes de tocar nada).
     const pregunta = confirmacionApp(nombre, args)
     if (pregunta) {
@@ -760,15 +807,11 @@ export class ServicioRemoto {
       await this.comprobarContrasena(controladorId, p.password, (pw) => this.d.verificarPassword(pw))
     }
     // Escribir en una terminal es ejecutar cualquier comando en este equipo: contraseña la primera vez y queda abierto un rato.
-    if (HERRAMIENTAS_CON_DESBLOQUEO.has(nombre) && !pregunta && (this.terminalesHasta.get(controladorId) ?? 0) <= this.ahora()) {
-      if (p.password === undefined) throw new ErrorRemoto(`Escribir en una terminal ejecuta comandos en este equipo. Escribe la contraseña (queda desbloqueado ${DESBLOQUEO_TERMINALES_MS / 60_000} min).`, 'confirmar')
-      await this.comprobarContrasena(controladorId, p.password, (pw) => this.d.verificarPassword(pw))
-      this.terminalesHasta.set(controladorId, this.ahora() + DESBLOQUEO_TERMINALES_MS)
-      this.anotar(controladorId, 'Desbloqueó las terminales')
-    }
+    if (HERRAMIENTAS_CON_DESBLOQUEO.has(nombre) && !pregunta) await this.exigirDesbloqueo(controladorId, p.password, 'Escribir en una terminal ejecuta comandos en este equipo.', 'Desbloqueó las terminales')
     const nombreCel = this.cargar().autorizados[controladorId]?.nombre ?? 'Celular'
     const r = await this.d.ejecutarHerramienta(this.d.control(), nombre, args, { cliente: `Celular «${nombreCel}»` }, async () => !!pregunta)
-    this.anotar(controladorId, `Usó ${nombre}`)
+    // Lo que solo lee no se anota: el celular relee algunas cosas solo (la terminal abierta, cada segundo) y taparía lo que importa.
+    if (def.riesgo !== 'lectura') this.anotar(controladorId, `Usó ${nombre}`)
     return r
   }
 
@@ -788,6 +831,99 @@ export class ServicioRemoto {
     const r = await this.d.nucleo.ejecutarOdesk(def.nombre, args, { ...(proyectoId ? { proyectoId } : {}), cliente: `Celular «${nombreCel}»` })
     if (def.riesgo !== 'lectura') this.anotar(controladorId, `Usó ${def.nombre}`)
     return r
+  }
+
+  /**
+   * Lo que va desbloqueado (terminales, archivos, cliente API, navegador…): la contraseña la primera vez y ese celular queda
+   * desbloqueado `DESBLOQUEO_TERMINALES_MS`; después se vuelve a pedir.
+   */
+  private async exigirDesbloqueo(controladorId: string, password: unknown, motivo: string, actividad: string): Promise<void> {
+    if ((this.desbloqueadoHasta.get(controladorId) ?? 0) > this.ahora()) return
+    if (password === undefined) throw new ErrorRemoto(`${motivo} Escribe la contraseña (queda desbloqueado ${DESBLOQUEO_TERMINALES_MS / 60_000} min).`, 'confirmar')
+    await this.comprobarContrasena(controladorId, password, (pw) => this.d.verificarPassword(pw))
+    this.desbloqueadoHasta.set(controladorId, this.ahora() + DESBLOQUEO_TERMINALES_MS)
+    this.anotar(controladorId, actividad)
+  }
+
+  /**
+   * Una operación de un módulo de la interfaz del escritorio (`@shared/remoto-modulos`): tareas, git, GitHub, cliente API, chat,
+   * archivos… Lista cerrada por módulo y operación; lo que borra o publica pide la contraseña cada vez y lo que da acceso a
+   * secretos o ejecuta, el desbloqueo de 15 min. Un archivo subido antes (`adjunto` con `para: 'modulo'`) se pasa con `subida`, y
+   * un binario que devuelva el módulo se baja por trozos con `descarga`.
+   */
+  private async operar(controladorId: string, p: Record<string, unknown>): Promise<unknown> {
+    const modulo = texto(p.modulo, 40)
+    const op = texto(p.op, 60)
+    if (!modulo || !op) throw new ErrorRemoto('Falta el módulo o la operación.', 'entrada')
+    if (!this.d.modulos) throw new ErrorRemoto('Este Odesk Code no expone sus módulos al celular: actualízalo.', 'metodo')
+    const entrada: Record<string, unknown> = p.entrada && typeof p.entrada === 'object' && !Array.isArray(p.entrada) ? { ...(p.entrada as Record<string, unknown>) } : {}
+    const politica = politicaRemota(modulo, op, entrada)
+    if (!politica) throw new ErrorRemoto('Esa operación no está disponible desde el celular.', 'metodo')
+    if (politica.nivel === 'contrasena') {
+      if (p.password === undefined) throw new ErrorRemoto(avisoPolitica(politica, entrada), 'confirmar')
+      await this.comprobarContrasena(controladorId, p.password, (pw) => this.d.verificarPassword(pw))
+    } else if (politica.nivel === 'desbloqueo') {
+      await this.exigirDesbloqueo(controladorId, p.password, 'Esto da acceso a datos sensibles o ejecuta en este equipo.', 'Desbloqueó el acceso completo')
+    }
+    if (typeof entrada.subida === 'string') {
+      const ahora = this.ahora()
+      for (const [id, l] of this.listas) if (l.caduca < ahora) this.listas.delete(id)
+      const l = this.listas.get(entrada.subida)
+      if (!l || l.de !== controladorId) throw new ErrorRemoto('El archivo subido caducó: vuelve a enviarlo.', 'no-encontrado')
+      this.listas.delete(entrada.subida)
+      delete entrada.subida
+      entrada.datos = new Uint8Array(l.datos)
+    }
+    const nombreCel = this.cargar().autorizados[controladorId]?.nombre ?? 'Celular'
+    let r: unknown
+    try {
+      r = await this.d.modulos(modulo, op, entrada, { cliente: `Celular «${nombreCel}»` })
+    } catch (e) {
+      if (e instanceof ErrorRemoto) throw e
+      throw new ErrorRemoto((e as Error)?.message || 'No se pudo completar.', 'entrada')
+    }
+    if (politica.nivel !== 'libre') this.anotar(controladorId, `${modulo} · ${op}`)
+    r = this.binarioADescarga(controladorId, r)
+    if (r === undefined) return null
+    if (JSON.stringify(r).length > MAX_RESPUESTA) r = recortar(r)
+    if (JSON.stringify(r).length > MAX_RESPUESTA) throw new ErrorRemoto('La respuesta es demasiado grande para el celular.', 'interno')
+    return r
+  }
+
+  /** `{ datos: Uint8Array, … }` → `{ descarga: { id, bytes, trozo }, … }`: el celular lo baja por trozos (los sobres tienen tope). */
+  private binarioADescarga(controladorId: string, r: unknown): unknown {
+    if (!r || typeof r !== 'object' || !((r as { datos?: unknown }).datos instanceof Uint8Array)) return r
+    const { datos, ...resto } = r as { datos: Uint8Array } & Record<string, unknown>
+    if (datos.length > MAX_DESCARGA_BYTES) throw new ErrorRemoto('El archivo es demasiado grande para bajarlo al celular.', 'entrada')
+    const ahora = this.ahora()
+    for (const [id, d] of this.descargas) if (d.caduca < ahora) this.descargas.delete(id)
+    while (this.descargas.size >= 20) this.descargas.delete(this.descargas.keys().next().value as string)
+    const id = randomUUID()
+    this.descargas.set(id, { de: controladorId, datos: Buffer.from(datos), caduca: ahora + 10 * 60_000 })
+    return { ...resto, descarga: { id, bytes: datos.length, trozo: TROZO_DESCARGA_BYTES } }
+  }
+
+  /** Un trozo (`n`, desde 0) de un binario preparado por `operar`. Tras el último, se olvida. */
+  private descarga(controladorId: string, p: Record<string, unknown>): { n: number; datos: string; fin: boolean } {
+    const id = texto(p.id, 64)
+    const d = id ? this.descargas.get(id) : undefined
+    if (!id || !d || d.de !== controladorId || d.caduca < this.ahora()) throw new ErrorRemoto('Esa descarga no existe o caducó.', 'no-encontrado')
+    const n = Number(p.n)
+    const total = Math.max(1, Math.ceil(d.datos.length / TROZO_DESCARGA_BYTES))
+    if (!Number.isInteger(n) || n < 0 || n >= total) throw new ErrorRemoto('Trozo fuera de rango.', 'entrada')
+    const fin = n === total - 1
+    if (fin) this.descargas.delete(id)
+    return { n, datos: d.datos.subarray(n * TROZO_DESCARGA_BYTES, (n + 1) * TROZO_DESCARGA_BYTES).toString('base64'), fin }
+  }
+
+  /**
+   * Eventos de los módulos para los celulares que miran este equipo: los del chat entre cuentas (sin la señalización de llamadas,
+   * que no sale del PC) y avisos de «algo cambió» (`modulo`) para releer.
+   */
+  emitirModulo(canal: 'chat' | 'modulo', datos: unknown): void {
+    if (canal === 'chat' && (datos as { t?: unknown } | null)?.t === 'llamada.senal') return
+    if (!this.suscritos.size) return
+    this.difundir(canal, datos)
   }
 
   // --- Eventos del Asistente → celulares suscritos ---
