@@ -106,7 +106,7 @@ describe('suscripción (CLI claude)', () => {
     const v = JSON.parse(await (await import('node:fs/promises')).readFile(volcado, 'utf8'))
     expect(v.entrada).toBe('<contexto_previo>resumen</contexto_previo>\n\nsigue')
     expect(v.args).toEqual(expect.arrayContaining(['--max-budget-usd', '3', '--exclude-dynamic-system-prompt-sections']))
-    expect(v.env).toEqual({ ventana: '200000', pct: '50', bash: '20000' })
+    expect(v.env).toEqual({ ventana: '200000', pct: '70', bash: '20000' })
   })
 
   it('traduce la autonomía a permisos del CLI', () => {

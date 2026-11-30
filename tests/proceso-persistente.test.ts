@@ -32,6 +32,7 @@ let acum = { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCrea
 let iniciado = false
 const vistos = new Set()
 let fantasma = false
+let satura = 0 // turnos seguidos que se cortan por contexto saturado
 anota({ arranque: true, reanuda, args: a, env: { checkpoints: process.env.CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING } })
 
 // Consulta de un solo uso (resumen/título): JSON y fin.
@@ -97,6 +98,18 @@ function recibir(m) {
         l({ type: 'user', uuid: m.uuid, session_id: sid, message: m.message }); paso('empiezo')
         return
       }
+    }
+    // SATURA<n>: este turno y los siguientes, hasta n, terminan como el CLI real cuando el contexto se llena nada más compactar
+    const saturado = /SATURA(\d)/.exec(texto)
+    if (saturado) satura = Number(saturado[1])
+    if (satura > 0) {
+      satura--
+      const aviso = 'Autocompact is thrashing: the context refilled to the limit within 3 turns of the previous compact, 3 times in a row.'
+      l({ type: 'user', uuid: m.uuid, session_id: sid, message: m.message }); paso('trabajando')
+      l({ type: 'assistant', session_id: sid, parent_tool_use_id: null, message: { model: '<synthetic>', usage: { input_tokens: 0, output_tokens: 0 }, content: [{ type: 'text', text: aviso }] } })
+      acum.inputTokens += 5; acum.outputTokens += 2; acum.cacheReadInputTokens += 1000; acum.costUSD += 0.01
+      l({ type: 'result', subtype: 'success', is_error: true, session_id: sid, result: aviso, usage: { input_tokens: 5, output_tokens: 2 }, modelUsage: { 'claude-sonnet-5-5': { ...acum, contextWindow: 1000000 } } })
+      return
     }
     if (texto.includes('COMPACTA')) {
       const aviso = setInterval(() => l({ type: 'system', subtype: 'status', session_id: sid }), 300)
@@ -575,6 +588,37 @@ describe('Nucleo con proceso persistente', () => {
     await n.sesiones.anotarUso('no-existe', { tokensEntrada: 1, tokensSalida: 1 })
     expect(await n.sesiones.fijarTituloAuto('no-existe', 'x')).toBe(false)
     expect(await n.sesiones.obtener('no-existe')).toBeUndefined()
+  })
+
+  it('si el contexto se satura, sigue sola en la misma sesión sin mostrar el error, y no cuenta el gasto dos veces', async () => {
+    await writeFile(volcado, '')
+    vi.stubEnv('ODESK_SIN_TITULO', '1')
+    const n = await nuevo()
+    const ev = await ejecutar(n, 's-satura', 'SATURA1 tarea')
+    expect(ev.filter((e) => e.tipo === 'continuacion_automatica')).toMatchObject([{ motivo: 'saturacion', ronda: 1, max: 2 }])
+    expect(ev.filter((e) => e.tipo === 'inicio')).toHaveLength(1)
+    expect(ev.some((e) => e.tipo === 'texto' && /thrashing/.test(e.texto))).toBe(false)
+    // Solo lo de la última ejecución (5 nuevos + 1000 de caché), no lo acumulado con la anterior.
+    expect(ev.at(-1)).toMatchObject({ tipo: 'fin', resultado: { estado: 'completado', uso: { tokensEntrada: 1005 } } })
+    const l = await lineas()
+    expect(l.filter((x) => x.arranque)).toHaveLength(1) // mismo proceso y sesión: conserva el último resumen del CLI
+    const usuario = l.filter((x) => x.usuario)
+    expect(usuario).toHaveLength(2)
+    expect(usuario[1]!.usuario).toMatch(/Continúa exactamente donde quedaste.*grep -n/s)
+    expect(usuario[1]!.uuid).not.toBe(usuario[0]!.uuid)
+  })
+
+  it('si se sigue saturando tras los intentos permitidos, el turno termina con el error y conserva el contexto medido', async () => {
+    await writeFile(volcado, '')
+    vi.stubEnv('ODESK_SIN_TITULO', '1')
+    const n = await nuevo()
+    const ev = await ejecutar(n, 's-satura2', 'SATURA3 tarea')
+    expect(ev.filter((e) => e.tipo === 'continuacion_automatica')).toHaveLength(2)
+    expect(ev.at(-1)).toMatchObject({ tipo: 'fin', resultado: { estado: 'error', error: expect.stringMatching(/thrashing/) } })
+    // El mensaje sintético del CLI trae uso 0: no debe borrar lo medido en la última llamada real.
+    expect(ev.filter((e) => e.tipo === 'uso_contexto').map((e) => (e as { tokens: number }).tokens)).toEqual([1005, 1005, 1005])
+    const meta = JSON.parse(await readFile(join(home, '.odesk-agent', 'sesiones-cli-meta.json'), 'utf8'))
+    expect(meta['s-satura2'].contexto).toBe(1005)
   })
 
   it('en modo autónomo, si topa el límite de pasos sigue sola hasta terminar: no hace falta que el usuario escriba «continúa»', async () => {

@@ -134,11 +134,22 @@ const PROMPT_SEGUIR_TRAS_BLOQUEO =
   'Continúa exactamente donde quedaste. Tu respuesta anterior se cortó porque el proceso dejó de responder (fallo técnico, no porque terminaste). ' +
   'Lo que ya hiciste está hecho y aparece en el historial: no lo repitas. Si dudas de si un paso llegó a aplicarse, compruébalo antes de rehacerlo. ' +
   'Si un comando o herramienta se quedó colgado, no lo relances igual: usa un tiempo límite o una alternativa.'
+// El contexto se llenaba nada más compactar y el CLI cortó el turno: la sesión sigue siendo válida, se retoma leyendo menos por paso.
+const PROMPT_SEGUIR_TRAS_SATURACION =
+  'Continúa exactamente donde quedaste. Tu respuesta anterior se cortó porque el contexto se llenó varias veces seguidas (no porque terminaste). ' +
+  'Lo que ya hiciste está hecho: no lo repitas; si dudas de si un paso llegó a aplicarse, compruébalo antes de rehacerlo. ' +
+  'Desde ahora trae poco al contexto en cada paso: 1 o 2 herramientas a la vez, localiza con `grep -n`, lee solo el tramo necesario (`offset`/`limit`, ' +
+  'unas 150 líneas como mucho), recorta las salidas con `head` o `tail` y no releas archivos enteros.'
 const ESPERA_ANTES_DE_REANUDAR_MS = 3500
 /** Reanudaciones automáticas tras un bloqueo por ejecución (`ODESK_MAX_REANUDAR_BLOQUEO`, 0 las apaga). */
 const maxReanudarBloqueo = (): number => {
   const n = Number(process.env.ODESK_MAX_REANUDAR_BLOQUEO)
   return process.env.ODESK_MAX_REANUDAR_BLOQUEO?.trim() && Number.isInteger(n) && n >= 0 ? n : 2
+}
+/** Continuaciones automáticas tras saturarse el contexto, por ejecución (`ODESK_MAX_REANUDAR_SATURACION`, 0 las apaga). */
+const maxReanudarSaturacion = (): number => {
+  const n = Number(process.env.ODESK_MAX_REANUDAR_SATURACION)
+  return process.env.ODESK_MAX_REANUDAR_SATURACION?.trim() && Number.isInteger(n) && n >= 0 ? n : 2
 }
 
 // Modelo barato para resumir la conversación al comprimir el contexto.
@@ -761,6 +772,8 @@ export class Nucleo {
         let rondasAjuste = 0
         let reanudaciones = 0
         const maxReanudar = maxReanudarBloqueo()
+        let saturaciones = 0
+        const maxSaturaciones = maxReanudarSaturacion()
         // El CLI descarta EN SILENCIO un mensaje cuyo `uuid` ya vio (ni salida ni error): reenviar el mismo id en una continuación
         // automática o al cambiar de cuenta dejaba el turno esperando para siempre. Solo el primer envío lleva el id del mensaje.
         let idEnvio = mensajeId
@@ -812,7 +825,7 @@ export class Nucleo {
             senal: ctl.signal,
             alEvento: emitir,
             retenerFin: true,
-            omitirInicio: probadas.size > 1 || auto > 0 || rondasAjuste > 0 || reanudaciones > 0
+            omitirInicio: probadas.size > 1 || auto > 0 || rondasAjuste > 0 || reanudaciones > 0 || saturaciones > 0
           })
           idEnvio = randomUUID()
           // Una ejecución rechazada por el límite antes de hacer nada no deja conversación válida: no pisa la anterior. Si ya había
@@ -839,6 +852,8 @@ export class Nucleo {
                 cuenta
               }
             }).catch(() => undefined)
+            // Si el turno sigue solo, la próxima ejecución debe restar también lo de esta (si no, su gasto se contaría dos veces).
+            meta = (await this.metaCli.obtener(sesionId)) ?? meta
             if (r.contexto >= AVISO_CONTEXTO) emitir({ tipo: 'aviso_consumo', motivo: 'contexto', tokens: r.contexto })
             if (eraNueva && r.resultado.estado === 'completado') void this.titular(sesionId, sol.prompt, r.resultado.texto, this.cuentas.carpetaDe(cuenta))
           }
@@ -931,6 +946,15 @@ export class Nucleo {
             promptActual = PROMPT_SEGUIR_TRAS_BLOQUEO
             prefijoPrompt = undefined
             emitir({ tipo: 'continuacion_automatica', ronda: reanudaciones, max: maxReanudar, motivo: 'bloqueo' })
+            continue
+          }
+          // El CLI se rindió porque el contexto se llenaba nada más compactar. La sesión es válida y conserva el último resumen: se
+          // retoma ahí mismo. No se rota: el resumen de la app aún no incluye este turno y se perdería lo hecho.
+          if (r.saturacion && r.sesionCli && !ctl.signal.aborted && saturaciones < maxSaturaciones) {
+            saturaciones++
+            promptActual = PROMPT_SEGUIR_TRAS_SATURACION
+            prefijoPrompt = undefined
+            emitir({ tipo: 'continuacion_automatica', ronda: saturaciones, max: maxSaturaciones, motivo: 'saturacion' })
             continue
           }
           // La respuesta topó el límite de pasos de una sola llamada (posible bucle) pero iba bien: en autónomo se le

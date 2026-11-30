@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../src/main/proyectos', () => ({ DIR: '/nonexistent' }))
-import { archivosGuardia, pluginGuardia } from '../src/main/guardia'
+import { archivosGuardia, INSTRUCCIONES_COMPACTAR, pluginGuardia } from '../src/main/guardia'
 
 describe('plugin de guardia de consumo', () => {
   let dir = ''
@@ -31,6 +31,18 @@ describe('plugin de guardia de consumo', () => {
     expect(hooks.hooks.PreToolUse[0].hooks[0].command).toContain('imagenes.cjs')
     expect((await stat(join(a!, '.claude-plugin', 'plugin.json'))).isFile()).toBe(true)
     expect(Object.keys(archivosGuardia())).toContain('hooks/imagenes.cjs')
+  })
+
+  it('al compactar, el gancho PreCompact entrega las instrucciones que limitan el resumen y nunca falla', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'guardia con espacios-'))
+    const a = await pluginGuardia(dir)
+    const hooks = JSON.parse(await readFile(join(a!, 'hooks', 'hooks.json'), 'utf8'))
+    const [grupo] = hooks.hooks.PreCompact
+    expect(grupo.matcher).toBeUndefined() // automática y manual
+    const correr = (raiz: string) => spawnSync('sh', ['-c', grupo.hooks[0].command], { env: { ...process.env, CLAUDE_PLUGIN_ROOT: raiz }, encoding: 'utf8' })
+    expect(correr(a!)).toMatchObject({ status: 0, stdout: INSTRUCCIONES_COMPACTAR })
+    expect(correr('/no/existe')).toMatchObject({ status: 0, stdout: '' })
+    expect(INSTRUCCIONES_COMPACTAR).toMatch(/12\.000 caracteres/)
   })
 
   it('ODESK_SIN_GUARDIA=1 lo apaga', async () => {

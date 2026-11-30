@@ -161,7 +161,7 @@ export function reducirEvento(ev: EventoCrudo): EventoRemoto | undefined {
     case 'cuenta_cambiada':
       return { ...base, tipo: 'aviso', texto: `Siguió con otra cuenta (${ev.a})` }
     case 'continuacion_automatica':
-      return { ...base, tipo: 'aviso', texto: ev.motivo === 'bloqueo' ? 'Se reanudó tras quedarse trabado' : 'Continúa sola tras el límite de pasos' }
+      return { ...base, tipo: 'aviso', texto: ev.motivo === 'bloqueo' ? 'Se reanudó tras quedarse trabado' : ev.motivo === 'saturacion' ? 'Continúa sola tras llenarse el contexto' : 'Continúa sola tras el límite de pasos' }
     case 'contexto_compactado':
       return { ...base, tipo: 'aviso', texto: 'Contexto compactado' }
     case 'fin':

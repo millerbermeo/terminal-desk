@@ -453,7 +453,7 @@ export async function comandoConAgentes(comando: string, proyectoId?: string): P
   // Si los ajustes de la cuenta ya activan Caveman (ganchos de `~/.claude/settings.json`), no se añade: sus ganchos se ejecutarían dos veces.
   const caveman = (await cavemanEnAjustes()) ? undefined : await pluginCavemanLigero()
   // Menos tokens por llamada, como en el Asistente: la guardia reduce y limita las imágenes que lee la IA, y el entorno hace que el CLI
-  // compacte el contexto a los ~100 k (en modelos de 1 M no lo haría hasta el 95 %) y recorte las salidas gigantes. En Windows el
+  // compacte el contexto a los ~126 k (en modelos de 1 M no lo haría hasta el 95 %) y recorte las salidas gigantes. En Windows el
   // shell puede ser cmd o PowerShell y no hay una sintaxis común para variables: solo se añade el plugin.
   const guardia = await pluginGuardia()
   const entorno = process.platform === 'win32' ? '' : Object.entries(AJUSTES_CONSUMO).filter(([k]) => process.env[k] === undefined).map(([k, v]) => `${k}=${v} `).join('')

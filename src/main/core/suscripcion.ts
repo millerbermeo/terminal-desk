@@ -21,14 +21,15 @@ import { confiarCarpeta } from './confianza'
 
 /**
  * Ajustes del CLI que acotan el contexto (lo que más tokens consume: se reenvía entero en cada llamada). Sin ellos los modelos de
- * 1 M de ventana solo compactan al 95 % de 1 M, es decir, casi nunca. Con una ventana de 200 k y el 50 % el CLI compacta solo a
- * los ~100 k (con el 70 %, ~140 k, una conversación de 46 pasos releía ~3,8 M tokens de caché: cada paso reenvía todo el
- * contexto), y las salidas gigantes de comandos y de servidores MCP se recortan antes de entrar al contexto. El entorno del
- * usuario manda: solo se fijan las que no estén ya definidas.
+ * 1 M de ventana solo compactan al 95 % de 1 M, es decir, casi nunca. Con una ventana de 200 k y el 70 % el CLI compacta solo a
+ * los ~126 k (el porcentaje se aplica a la ventana menos la reserva de salida, ~180 k). No lo bajes: con el 50 % (~90 k) apenas
+ * quedaba sitio después de compactar, el CLI compactaba cada 2-3 llamadas (80 min resumiendo en una sola conversación) y cortaba
+ * el turno con «Autocompact is thrashing». Las salidas gigantes de comandos y de servidores MCP se recortan antes de entrar al
+ * contexto. El entorno del usuario manda: solo se fijan las que no estén ya definidas.
  */
 export const AJUSTES_CONSUMO: Readonly<Record<string, string>> = {
   CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000',
-  CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '50',
+  CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '70',
   BASH_MAX_OUTPUT_LENGTH: '20000',
   MAX_MCP_OUTPUT_TOKENS: '12000'
 }
@@ -477,6 +478,12 @@ export interface LimiteUso {
 
 const TEXTO_LIMITE = /\b(?:usage|rate)[ _-]limit|hit your (?:\w+ )?limit|(?:5-hour|weekly|session) limit|limit reached.{0,6}resets/i
 
+/** El CLI cortó el turno porque el contexto se volvió a llenar justo después de compactar, varias veces seguidas. */
+export const esErrorDeSaturacion = (texto: string): boolean => /autocompact is thrashing/i.test(texto)
+
+/** Modelo con el que el CLI firma los mensajes que escribe él mismo (errores, avisos): no son una llamada y su uso es 0. */
+const MODELO_SINTETICO = '<synthetic>'
+
 export const esErrorDeLimite = (texto: string): boolean => TEXTO_LIMITE.test(texto) && !/context limit|budget limit/i.test(texto)
 
 export interface SalidaEjecucion {
@@ -493,6 +500,8 @@ export interface SalidaEjecucion {
   compactado?: boolean
   /** El vigía de bloqueo cortó la ejecución (el CLI se quedó sin dar señales): quien llama puede reanudar la sesión y seguir. */
   bloqueo?: boolean
+  /** El CLI paró porque el contexto se llenaba nada más compactar («Autocompact is thrashing»): la sesión se puede retomar. */
+  saturacion?: boolean
   /** Acumulado que informó el CLI por modelo (para restárselo la próxima vez); ausente si no llegó a informarlo. */
   acumulado?: Record<string, AcumuladoModelo>
 }
@@ -838,8 +847,12 @@ export class LectorTurno {
       case 'assistant': {
         if (!propio) return this.deSubagente(m)
         const bloques = m.message?.content ?? []
-        if (m.message?.usage) this.ultimoUso = m.message.usage
-        if (typeof m.message?.model === 'string') this.modelo = m.message.model
+        // Un mensaje sintético no es una llamada: su uso (0) borraba el contexto medido y la rotación se quedaba sin datos.
+        const sintetico = m.message?.model === MODELO_SINTETICO
+        // El aviso de saturación llega también como error en el resultado: ahí se decide si se sigue solo o se muestra.
+        if (sintetico && bloques.some((b) => b.type === 'text' && esErrorDeSaturacion(b.text ?? ''))) return
+        if (m.message?.usage && !sintetico) this.ultimoUso = m.message.usage
+        if (typeof m.message?.model === 'string' && !sintetico) this.modelo = m.message.model
         o.alEvento({ tipo: 'paso', numero: ++this.pasos })
         if (this.pasos === MAX_PASOS_EJECUCION + 1 && !this.cortado) {
           this.cortado = `Se detuvo la ejecución: pasó de ${MAX_PASOS_EJECUCION} pasos en una sola respuesta (posible bucle). Puedes pedirle que continúe.`
@@ -969,6 +982,7 @@ export class LectorTurno {
       imagenes: this.imagenes,
       ...(this.compactado ? { compactado: true } : {}),
       ...(this.bloqueado ? { bloqueo: true } : {}),
+      ...(resultado.estado === 'error' && esErrorDeSaturacion(resultado.error ?? '') ? { saturacion: true } : {}),
       ...(this.acumulado ? { acumulado: this.acumulado } : {})
     }
   }

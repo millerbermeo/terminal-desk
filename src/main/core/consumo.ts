@@ -101,7 +101,7 @@ const entero = (v: string | undefined, porDefecto: number): number => {
 }
 
 export const umbralesDeEntorno = (env: NodeJS.ProcessEnv = process.env): UmbralesRotacion => ({
-  contexto: entero(env.ODESK_ROTAR_CONTEXTO, 130_000), // respaldo por encima de la autocompactación del CLI (~100 k)
+  contexto: entero(env.ODESK_ROTAR_CONTEXTO, 160_000), // respaldo por encima de la autocompactación del CLI (~126 k, y un paso grande la puede rebasar)
   imagenes: entero(env.ODESK_ROTAR_IMAGENES, 10),
   inactividadMs: entero(env.ODESK_ROTAR_INACTIVIDAD_MIN, 55) * 60_000,
   contextoMinimoInactivo: entero(env.ODESK_ROTAR_INACTIVO_CONTEXTO, 90_000)
@@ -252,7 +252,7 @@ export const presupuestoTurnoUsd = (env: NodeJS.ProcessEnv = process.env): numbe
 }
 
 /** Contexto a partir del cual se avisa al usuario de que la conversación ya es cara de continuar. */
-export const AVISO_CONTEXTO = 110_000
+export const AVISO_CONTEXTO = 140_000
 /** Gasto de una sola ejecución (USD a precio de lista) a partir del cual se avisa. */
 export const AVISO_COSTO_TURNO = 1.5
 

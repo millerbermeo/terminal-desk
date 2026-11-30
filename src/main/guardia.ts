@@ -10,6 +10,7 @@ import { FALSO_POSITIVO_SERIALIZADO, PATRONES_SERIALIZADOS } from './core/guardr
  * sesión de pruebas en el teléfono acumuló 147 capturas (79 MB, ~350 k tokens por llamada). El gancho:
  *  - reduce las capturas grandes (ImageMagick, ffmpeg, sips o Python+Pillow, lo que haya) antes de que entren;
  *  - limita las capturas por sesión y, pasado el tope, explica cómo seguir con texto (volcado de la UI, logs…).
+ * Además, un gancho `PreCompact` limita el tamaño del resumen al compactar (`INSTRUCCIONES_COMPACTAR`).
  * Vive en `sesiones/` (compartida entre cuentas, plugins derivados e inmutables por contenido). Sin `node` en el PATH no hace nada.
  */
 
@@ -213,23 +214,39 @@ process.stdin.on('end', () => {
 })
 `
 
+/**
+ * Instrucciones para la compactación del CLI: lo que un gancho `PreCompact` escribe se añade a la petición del resumen. Sin ellas
+ * cada resumen copiaba entero el anterior y crecía en cada compactación (21 k → 103 k caracteres en 21 compactaciones), hasta que
+ * después de compactar ya no quedaba sitio para trabajar («Autocompact is thrashing»).
+ */
+export const INSTRUCCIONES_COMPACTAR = `LÍMITE OBLIGATORIO DEL RESUMEN: 12.000 caracteres en total (unas 1.800 palabras). Manda sobre cualquier petición de ser exhaustivo o de incluir código o mensajes completos.
+- Si ya hay un resumen anterior, no lo copies ni lo amplíes: reescríbelo entero y quédate solo con lo que sigue vigente.
+- No incluyas código ni salidas de herramientas: pon ruta:línea y qué hay ahí; se puede volver a leer.
+- Mensajes del usuario: la petición vigente con sus requisitos y restricciones (textual si es corta); los demás, en una línea o fuera.
+- Lo terminado o resuelto: una línea por elemento, con su identificador. Sin relato de los pasos.
+- Conserva siempre: objetivo, restricciones y permisos dados por el usuario, decisiones, archivos tocados, errores abiertos (texto exacto), identificadores, estado actual, pendientes y siguiente paso.
+`
+
 const comando = (script: string): string =>
   `command -v node >/dev/null 2>&1 || exit 0; HOOK_ROOT=$(printf %s "\${CLAUDE_PLUGIN_ROOT}" | sed 's|^/\\([a-zA-Z]\\)/|\\1:/|'); node "$HOOK_ROOT/hooks/${script}"`
 const COMANDO = comando('imagenes.cjs')
+// Sin `node`: solo escribe el texto. Si algo falla, la compactación sigue como siempre.
+const COMANDO_COMPACTAR = 'cat "${CLAUDE_PLUGIN_ROOT}/hooks/compactar.md" 2>/dev/null || true'
 
 /** Archivos del plugin (ruta relativa -> contenido). Exportado para probarlo. */
 export function archivosGuardia(): Record<string, string> {
   return {
     '.claude-plugin/plugin.json':
-      JSON.stringify({ name: 'odesk-guardia', version: '1.0.0', description: 'Acota las imágenes que entran al contexto y avisa antes de enviar archivos con credenciales', author: { name: 'Odesk Code' } }, null, 2) + '\n',
+      JSON.stringify({ name: 'odesk-guardia', version: '1.0.0', description: 'Acota las imágenes que entran al contexto y el resumen al compactar, y avisa antes de enviar archivos con credenciales', author: { name: 'Odesk Code' } }, null, 2) + '\n',
     'hooks/hooks.json':
       JSON.stringify(
-        { description: 'Guardia de consumo de Odesk Code', hooks: { PreToolUse: [{ matcher: 'Read', hooks: [{ type: 'command', command: COMANDO, timeout: 20 }, { type: 'command', command: comando('secretos.cjs'), timeout: 10 }] }, { matcher: 'Grep', hooks: [{ type: 'command', command: comando('secretos.cjs'), timeout: 10 }] }] } },
+        { description: 'Guardia de consumo de Odesk Code', hooks: { PreToolUse: [{ matcher: 'Read', hooks: [{ type: 'command', command: COMANDO, timeout: 20 }, { type: 'command', command: comando('secretos.cjs'), timeout: 10 }] }, { matcher: 'Grep', hooks: [{ type: 'command', command: comando('secretos.cjs'), timeout: 10 }] }], PreCompact: [{ hooks: [{ type: 'command', command: COMANDO_COMPACTAR, timeout: 10 }] }] } },
         null,
         2
       ) + '\n',
     'hooks/imagenes.cjs': SCRIPT_IMAGENES,
-    'hooks/secretos.cjs': SCRIPT_SECRETOS
+    'hooks/secretos.cjs': SCRIPT_SECRETOS,
+    'hooks/compactar.md': INSTRUCCIONES_COMPACTAR
   }
 }
 
