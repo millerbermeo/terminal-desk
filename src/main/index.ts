@@ -76,6 +76,8 @@ import { ejecutarOperacionCredenciales } from './credenciales'
 import { fijarAjustes, leerAjustes } from './ajustes'
 import { toDataURL as qrADataUrl } from 'qrcode'
 import { ServicioRemoto } from './remoto/servicio'
+import { busAsistente } from './remoto/bus'
+import { EspejoCelular } from './remoto/espejo'
 import { verificarPassword } from './autenticacion'
 import { verificarSudo } from './core/hitl/sudo'
 import { ejecutarHerramientaApp } from './core/herramientas-odesk'
@@ -947,6 +949,11 @@ async function cambiarModoGrupo(grupoId: string | null, modo: string) {
 
 function registrarIpc(): void {
   programadasRemoto = registrarIpcCore(nucleo).programadas
+  // Lo lanzado desde el celular se ve en vivo en la ventana principal (y una solicitud respondida en otro sitio sale del modal).
+  const espejo = new EspejoCelular((s) => {
+    if (principal && !principal.isDestroyed()) principal.webContents.send(s.canal === 'evento' ? Canales.coreEvento : Canales.coreExterna, s.datos)
+  })
+  busAsistente.oir((a) => espejo.alBus(a))
   gestorArchivosRemoto = registrarIpcArchivos(historial)
   ipcMain.handle(Canales.gitOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionGit(carpetaDeProyecto, op, entrada, nucleo.github.credencialesPara))
   ipcMain.handle(Canales.githubOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionGitHub(nucleo.github, op, entrada))

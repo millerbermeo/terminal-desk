@@ -590,7 +590,7 @@ export class ServicioRemoto {
     }
     const visible = linea ?? prompt
     const destino = proyectoId ? proyectos.find((x) => x.id === proyectoId)?.nombre : grupoId ? `grupo ${grupoId}` : undefined
-    const seguir = this.seguidor({ prompt: visible, modo, destino, proyectoId, autonomia })
+    const seguir = this.seguidor({ prompt: visible, modo, destino, proyectoId, autonomia, grupo: !!grupoId })
     const r = await this.d.nucleo.ejecutar(sol, seguir.alEvento)
     seguir.iniciada(r.ejecucionId, r.sesionId)
     this.anotar(controladorId, `Envió un mensaje al Asistente: «${visible.slice(0, 60)}${visible.length > 60 ? '…' : ''}»`)
@@ -601,7 +601,7 @@ export class ServicioRemoto {
    * Lleva los eventos de una ejecución lanzada desde el celular al bus (para los celulares suscritos y el registro de archivos) y,
    * al terminar, guarda su turno en la transcripción antes de avisar del fin (así el celular lo encuentra al releer).
    */
-  private seguidor(o: { prompt: string; modo: 'chat' | 'flujo'; destino?: string | undefined; proyectoId?: string | undefined; autonomia?: string; lateral?: boolean; sesionId?: string }) {
+  private seguidor(o: { prompt: string; modo: 'chat' | 'flujo'; destino?: string | undefined; proyectoId?: string | undefined; autonomia?: string; lateral?: boolean; sesionId?: string; grupo?: boolean }) {
     const eventos: EventoAgente[] = []
     let sesionFinal = o.sesionId
     const guardar = async (fin: Extract<EventoAgente, { tipo: 'fin' }>): Promise<void> => {
@@ -635,13 +635,17 @@ export class ServicioRemoto {
       alEvento: (ev: EventoAgente): void => {
         if (!o.lateral) this.d.nucleo.registrarArchivoTocado?.(o.proyectoId, ev)
         eventos.push(ev)
-        const emitir = () => busAsistente.emitir({ tipo: 'evento', evento: ev, ...(o.proyectoId ? { proyectoId: o.proyectoId } : {}) })
+        const emitir = () => busAsistente.emitir({ tipo: 'evento', evento: ev, origen: 'celular', ...(o.proyectoId ? { proyectoId: o.proyectoId } : {}) })
         if (ev.tipo === 'fin' && !ev.profundidad) void guardar(ev).catch(() => undefined).finally(emitir)
         else emitir()
       },
       iniciada: (ejecucionId: string, sesionId: string | undefined): void => {
         sesionFinal = sesionId || sesionFinal
-        busAsistente.emitir({ tipo: 'iniciada', ejecucionId, sesionId: sesionFinal ?? '', prompt: o.prompt, origen: 'celular', ...(o.proyectoId ? { proyectoId: o.proyectoId } : {}) })
+        busAsistente.emitir({
+          tipo: 'iniciada', ejecucionId, sesionId: sesionFinal ?? '', prompt: o.prompt, origen: 'celular', modo: o.grupo ? 'grupo' : o.modo,
+          ...(o.proyectoId ? { proyectoId: o.proyectoId } : {}), ...(o.destino ? { destino: o.destino } : {}), ...(o.lateral ? { lateral: true } : {}),
+          ...(o.autonomia === 'ediciones' || o.autonomia === 'autonomo' ? { autonomia: o.autonomia } : {})
+        })
       }
     }
   }

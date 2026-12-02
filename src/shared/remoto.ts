@@ -113,3 +113,23 @@ export const BLOQUEO_CONTRASENA_MS = 5 * 60_000
 export const DESBLOQUEO_TERMINALES_MS = 15 * 60_000
 /** Herramientas que, desde el celular, exigen tener las terminales desbloqueadas (ejecutan lo que se escriba). */
 export const HERRAMIENTAS_CON_DESBLOQUEO: ReadonlySet<string> = new Set(['terminal_escribir'])
+
+/**
+ * Aviso de main a la ventana principal (canal `core:externa`) para que el Asistente del escritorio vea en vivo lo que se lanza
+ * desde el celular: `iniciada` anuncia la ejecución (sus eventos llegan después por `core:evento`, en orden) y `resuelta` quita
+ * del modal una solicitud que ya se respondió en otro sitio (el celular o la propia interfaz).
+ */
+export type AvisoExterno =
+  | {
+      tipo: 'iniciada'
+      ejecucionId: string
+      sesionId: string
+      prompt: string
+      modo: 'chat' | 'flujo' | 'grupo'
+      proyectoId?: string
+      destino?: string
+      autonomia?: 'preguntar' | 'ediciones' | 'autonomo'
+      /** «Preguntar ahora» sobre una tarea en marcha: solo la recoge el chat que muestra esa conversación. */
+      lateral?: boolean
+    }
+  | { tipo: 'resuelta'; solicitudId: string }

@@ -1,5 +1,5 @@
 import type { AccionIa, ClienteMcpExterno, EstadoMcpExterno } from './control-app'
-import type { EstadoRemoto, NombreOperacionRemoto, OperacionesRemoto } from './remoto'
+import type { AvisoExterno, EstadoRemoto, NombreOperacionRemoto, OperacionesRemoto } from './remoto'
 import type { DecisionHumana, EjecucionIniciada, EventoAgente, InfoServidorMcp, InfoWorktree, ResultadoPublicar, SolicitudAgente } from './core/agente'
 import type { InfoSuite, InformeEval, ResultadoEvals } from './core/evals'
 import type { ResumenTraza, Traza } from './core/traza'
@@ -87,6 +87,7 @@ export const Canales = {
   coreMcpEstado: 'core:mcp-estado',
   coreMcpReiniciar: 'core:mcp-reiniciar',
   coreEvento: 'core:evento',
+  coreExterna: 'core:externa',
   coreResponder: 'core:responder',
   coreSudoVerificar: 'core:sudo-verificar',
   coreWorktreesListar: 'core:worktrees-listar',
@@ -428,6 +429,8 @@ export interface ApiCentro {
     /** Relee mcp.json y reconecta los servidores. */
     mcpReiniciar(): Promise<InfoServidorMcp[]>
     onEvento(cb: (e: EventoAgente) => void): () => void
+    /** Ejecuciones lanzadas desde el celular (sus eventos llegan por `onEvento`) y solicitudes respondidas en otro sitio. */
+    onExterna(cb: (a: AvisoExterno) => void): () => void
   }
   /** Tareas de proyectos: una sola operación tipada (`OperacionesTareas`); la interfaz actúa como «usuario». */
   tareas: {

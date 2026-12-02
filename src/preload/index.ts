@@ -1,5 +1,5 @@
 import type { AccionIa } from '@shared/control-app'
-import type { EstadoRemoto } from '@shared/remoto'
+import type { AvisoExterno, EstadoRemoto } from '@shared/remoto'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { EstadoArranque, TerminalArranque } from '@shared/arranque'
 import type { EstadoChrome } from '@shared/chrome'
@@ -92,7 +92,8 @@ const api: ApiCentro = {
     memoriaEliminar: (id, proyectoId) => ipcRenderer.invoke(Canales.coreMemoriaEliminar, id, proyectoId),
     mcpEstado: () => ipcRenderer.invoke(Canales.coreMcpEstado),
     mcpReiniciar: () => ipcRenderer.invoke(Canales.coreMcpReiniciar),
-    onEvento: (cb) => suscribir<EventoAgente>(Canales.coreEvento, cb)
+    onEvento: (cb) => suscribir<EventoAgente>(Canales.coreEvento, cb),
+    onExterna: (cb) => suscribir<AvisoExterno>(Canales.coreExterna, cb)
   },
   tareas: {
     operar: (op, entrada) => ipcRenderer.invoke(Canales.tareasOperar, op, entrada),

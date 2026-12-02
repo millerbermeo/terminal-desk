@@ -3,8 +3,20 @@ import type { EventoAgente } from '@shared/core/agente'
 export type OrigenEjecucion = 'escritorio' | 'celular'
 
 export type AvisoBus =
-  | { tipo: 'evento'; evento: EventoAgente; proyectoId?: string }
-  | { tipo: 'iniciada'; ejecucionId: string; sesionId: string; proyectoId?: string; prompt: string; origen: OrigenEjecucion }
+  /** `origen` solo lo pone quien lanza desde el celular: la interfaz ya recibe por IPC los eventos de lo que lanzó ella. */
+  | { tipo: 'evento'; evento: EventoAgente; proyectoId?: string; origen?: OrigenEjecucion }
+  | {
+      tipo: 'iniciada'
+      ejecucionId: string
+      sesionId: string
+      proyectoId?: string
+      prompt: string
+      origen: OrigenEjecucion
+      modo?: 'chat' | 'flujo' | 'grupo'
+      destino?: string
+      autonomia?: 'preguntar' | 'ediciones' | 'autonomo'
+      lateral?: boolean
+    }
   /** Una solicitud de aprobación se respondió (desde la interfaz o desde un celular). */
   | { tipo: 'resuelta'; solicitudId: string }
 

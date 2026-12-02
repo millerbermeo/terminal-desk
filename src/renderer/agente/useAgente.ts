@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { EventoAgente, SolicitudAgente } from '@shared/core/agente'
 import type { Adjunto } from '@shared/core/adjuntos'
 import type { EstadoTurno, TurnoGuardado } from '@shared/core/sesion'
+import type { AvisoExterno } from '@shared/remoto'
 import { etiquetarEjecucion, limpiarEjecucion } from './solicitudes'
 import { bloqueFijado, FIJADO_VACIO, guardarFijado, guardarHuellaEnviada, huellaFijado, leerFijado, leerHuellaEnviada, type ContextoFijado } from './fijado'
 
@@ -38,6 +39,8 @@ export interface Turno {
    * recuperados del historial no lo tienen y la vista ordena por secuencia.
    */
   tiempos?: number[]
+  /** Lanzado desde el celular: se ve aquí en vivo, pero cerrar esta celda no lo cancela (no lo lanzó ella). */
+  externo?: boolean
 }
 
 export interface OpcionesEnvio {
@@ -123,6 +126,18 @@ const guardarActiva = (clave: string, id: string | undefined): void => {
 const reclamadas = new Set<string>()
 const reclamar = (clave: string): boolean => (reclamadas.has(clave) ? false : (reclamadas.add(clave), true))
 const liberar = (clave: string): void => void reclamadas.delete(clave)
+// Ejecuciones del celular que ya muestra algún chat (solo una pantalla las recoge).
+const adoptadas = new Set<string>()
+
+/** Turno en vivo de una ejecución lanzada desde el celular. */
+function turnoExterno(a: Extract<AvisoExterno, { tipo: 'iniciada' }>, clave: string): Turno {
+  const modo = a.modo
+  return {
+    clave, ejecucionId: a.ejecucionId, prompt: a.prompt, modo, destino: a.destino ?? 'general', raiz: modo === 'flujo' ? 'flujo' : modo === 'grupo' ? 'coordinador' : 'asistente',
+    eventos: [], parcial: '', estado: 'en_curso', inicio: Date.now(), externo: true,
+    ...(a.proyectoId ? { proyectoId: a.proyectoId } : {}), ...(a.autonomia ? { autonomia: a.autonomia } : {}), ...(a.lateral ? { lateral: true } : {})
+  }
+}
 
 /**
  * Conversación con el agente. Cada llamada es independiente (una por celda o pantalla): solo atiende los eventos de las
@@ -151,6 +166,11 @@ export function useAgente(opciones: { clave?: string; /** ¿Este chat se ve ahor
 
   const opcionesRef = useRef(opciones)
   opcionesRef.current = opciones
+  const sesionRef = useRef(sesionId)
+  sesionRef.current = sesionId
+  /** Proyecto al que enviaría ahora este chat (`undefined` = sin proyecto; `null` = grupo o aún no se sabe): decide si recoge lo del celular. */
+  const destinoActual = useRef<string | undefined | null>(null)
+  const fijarDestino = useCallback((proyectoId: string | undefined | null): void => void (destinoActual.current = proyectoId), [])
   const pintado = useRef<ReturnType<typeof setTimeout> | undefined>(undefined) // repintado pendiente del texto en streaming
   const actualizar = useCallback((f: (ts: Turno[]) => Turno[]): void => {
     ref.current = f(ref.current)
@@ -186,6 +206,46 @@ export function useAgente(opciones: { clave?: string; /** ¿Este chat se ve ahor
 
   useEffect(() => window.api.core.onEvento(procesar), [procesar])
 
+  // Lo lanzado desde el celular se ve aquí en vivo: lo recoge el chat que ya muestra esa conversación o, si ninguno, un chat vacío
+  // del mismo proyecto (el que está a la vista primero). Los demás no lo pintan (queda en el historial al terminar).
+  useEffect(
+    () =>
+      window.api.core.onExterna((a) => {
+        if (a.tipo !== 'iniciada' || !a.sesionId || adoptadas.has(a.ejecucionId)) return
+        if (sesionRef.current === a.sesionId) {
+          adoptadas.add(a.ejecucionId)
+          actualizar((ts) => [...ts, turnoExterno(a, `t${++contador.current}`)])
+          return
+        }
+        const libre = (): boolean => ref.current.length === 0 && !sesionRef.current && destinoActual.current !== null && destinoActual.current === a.proyectoId
+        if (a.lateral || !libre()) return
+        enVuelo.current++ // mientras se decide, los eventos de esa ejecución se guardan como huérfanos
+        setTimeout(
+          () =>
+            void (async () => {
+              try {
+                if (!libre() || adoptadas.has(a.ejecucionId)) return
+                adoptadas.add(a.ejecucionId)
+                const s = await window.api.core.sesionObtener(a.sesionId).catch(() => undefined)
+                if (!libre()) return void adoptadas.delete(a.ejecucionId) // la persona empezó otra cosa mientras tanto
+                const recuperados: Turno[] = (s?.transcripcion ?? []).map((t, i) => ({ ...t, clave: `r${i}`, parcial: '' }))
+                guardados.current = recuperados.length
+                contador.current = recuperados.length
+                fijadoDesde.current = recuperados.length
+                const previos = huerfanos.current.get(a.ejecucionId) ?? []
+                actualizar(() => [...recuperados, previos.reduce(aplicar, turnoExterno(a, `t${++contador.current}`))])
+                setSesionId(a.sesionId)
+                if (s) setContextoEstimado(s.tokensContexto)
+              } finally {
+                if (--enVuelo.current === 0) huerfanos.current.clear()
+              }
+            })(),
+          opcionesRef.current.aLaVista?.() ? 0 : 40
+        )
+      }),
+    [actualizar]
+  )
+
   // Al montar: se retoma la conversación activa de este proyecto (sobrevive a cerrar la celda o reiniciar la app).
   useEffect(() => {
     if (!reclamar(claveActiva)) return // otra celda del mismo proyecto ya la tiene
@@ -217,7 +277,7 @@ export function useAgente(opciones: { clave?: string; /** ¿Este chat se ve ahor
     if (!sesionId || terminados.length === guardados.current || terminados.length === 0) return
     guardados.current = terminados.length
     const pid = terminados.find((t) => t.proyectoId)?.proyectoId
-    const lista: TurnoGuardado[] = terminados.map(({ clave: _c, ejecucionId: _e, parcial: _p, ...t }) => t)
+    const lista: TurnoGuardado[] = terminados.map(({ clave: _c, ejecucionId: _e, parcial: _p, externo: _x, ...t }) => t)
     void window.api.core.sesionTranscripcion(sesionId, lista, pid).catch(() => undefined)
   }, [turnos, sesionId])
 
@@ -229,7 +289,7 @@ export function useAgente(opciones: { clave?: string; /** ¿Este chat se ve ahor
   // Si la celda se cierra con una ejecución en marcha, se cancela (no debe seguir pidiendo confirmaciones sin pantalla).
   useEffect(
     () => () => {
-      for (const t of ref.current) if (t.estado === 'en_curso' && t.ejecucionId) void window.api.core.cancelar(t.ejecucionId)
+      for (const t of ref.current) if (t.estado === 'en_curso' && t.ejecucionId && !t.externo) void window.api.core.cancelar(t.ejecucionId)
     },
     []
   )
@@ -413,7 +473,7 @@ export function useAgente(opciones: { clave?: string; /** ¿Este chat se ve ahor
       if (i < 0) return
       const llevados = ref.current.slice(0, i + 1).filter((t) => !t.lateral && !t.descartado && t.estado !== 'en_curso')
       if (!llevados.length) throw new Error('No hay nada terminado que llevar a la rama.')
-      const guardables: TurnoGuardado[] = llevados.map(({ clave: _c, ejecucionId: _e, parcial: _p, inicio: _i, ...t }) => t)
+      const guardables: TurnoGuardado[] = llevados.map(({ clave: _c, ejecucionId: _e, parcial: _p, inicio: _i, externo: _x, ...t }) => t)
       const { resumen } = await window.api.core.ramificar(guardables).catch((err: Error) => {
         throw new Error(err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
       })
@@ -452,7 +512,7 @@ export function useAgente(opciones: { clave?: string; /** ¿Este chat se ve ahor
   return {
     contexto,
     tokensSesion, turnos, enCurso, sesionId, enviar, preguntarAhora, ejecutarComando, avisar, cancelar, nuevaConversacion, abrirSesion, borrarSesion,
-    herencia, traspasando, nuevaConContexto, ramificar, descartar, fijado, fijar, quitarHerencia: () => setHerencia(undefined), editarHerencia: (resumen: string) => setHerencia((h) => (h ? { ...h, resumen } : h)) }
+    herencia, traspasando, nuevaConContexto, ramificar, descartar, fijado, fijar, fijarDestino, quitarHerencia: () => setHerencia(undefined), editarHerencia: (resumen: string) => setHerencia((h) => (h ? { ...h, resumen } : h)) }
 }
 
 export interface Herencia {

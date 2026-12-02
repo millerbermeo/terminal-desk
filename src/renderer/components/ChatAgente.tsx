@@ -552,7 +552,8 @@ export function ChatAgente({ datos, agente, proyectoFijo }: Props) {
   const { cuenta } = useCuenta()
   const conSuscripcion = cuenta?.proveedor === 'suscripcion'
   // Modelo y autonomía por proyecto: viven en la cuenta (`ajustes/<proyecto>.json`, se sincronizan con tus demás equipos).
-  const claveAjustes = proyectoFijo?.id ?? 'global'
+  // El proyecto elegido en el selector usa sus propios ajustes (como su celda y el celular); sin proyecto o con un grupo, los globales.
+  const claveAjustes = proyectoFijo?.id ?? (destino.startsWith('p:') ? destino.slice(2) : 'global')
   // '' = nada guardado: se usa el Sonnet más avanzado de la lista (o el router si no hay ninguno).
   const [modeloGuardado, setModeloSel] = useState<string>('')
   const modeloSel = modeloGuardado || sonnetMasAvanzado(modelos) || 'auto'
@@ -738,6 +739,9 @@ export function ChatAgente({ datos, agente, proyectoFijo }: Props) {
 
   const grupoSeleccionado = !proyectoFijo && destino.startsWith('g:')
   const proyecto = proyectoFijo ?? (destino.startsWith('p:') ? datos?.proyectos.find((p) => p.id === destino.slice(2)) : undefined)
+  // Con el chat vacío, lo que se lance desde el celular a este mismo destino se verá aquí en vivo.
+  const { fijarDestino } = agente
+  useEffect(() => fijarDestino(grupoSeleccionado ? null : proyecto?.id), [fijarDestino, grupoSeleccionado, proyecto?.id])
   const etiqueta = useMemo(() => {
     if (grupoSeleccionado) return datos?.grupos.find((g) => g.id === destino.slice(2))?.nombre ?? 'grupo'
     return proyecto?.nombre ?? 'sin proyecto'

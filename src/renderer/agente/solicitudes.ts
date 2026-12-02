@@ -31,9 +31,23 @@ function publicar(nuevas: Solicitud[]): void {
   for (const o of oyentes) o()
 }
 
-/** Registra las solicitudes que llegan por el canal de eventos. Devuelve la función para darse de baja. */
+/**
+ * Registra las solicitudes que llegan por el canal de eventos (también las de lo lanzado desde el celular) y quita las que se
+ * respondieron en otro sitio. Devuelve la función para darse de baja.
+ */
 export function escucharSolicitudes(): () => void {
-  return window.api.core.onEvento((e: EventoAgente) => {
+  const delCelular = new Set<string>() // ejecuciones lanzadas desde el celular: nadie más las limpia si ningún chat las muestra
+  const quitarAvisos = window.api.core.onExterna((a) => {
+    if (a.tipo === 'iniciada') {
+      delCelular.add(a.ejecucionId)
+      etiquetarEjecucion(a.ejecucionId, `${a.destino ?? 'general'} · desde el celular`)
+    } else if (solicitudes.some((s) => s.solicitudId === a.solicitudId)) publicar(solicitudes.filter((s) => s.solicitudId !== a.solicitudId))
+  })
+  const quitarEventos = window.api.core.onEvento((e: EventoAgente) => {
+    if (delCelular.has(e.ejecucionId) && ((e.tipo === 'fin' && !e.profundidad) || e.tipo === 'flujo_fin' || e.tipo === 'comando_salida')) {
+      delCelular.delete(e.ejecucionId)
+      return limpiarEjecucion(e.ejecucionId)
+    }
     if (e.tipo !== 'solicitud_humana') return
     const destino = etiquetas.get(e.ejecucionId)
     publicar([
@@ -45,6 +59,10 @@ export function escucharSolicitudes(): () => void {
       }
     ])
   })
+  return () => {
+    quitarEventos()
+    quitarAvisos()
+  }
 }
 
 /** Asocia una ejecución con su destino para mostrarlo en el modal («Backend», «Frontend»…). */
@@ -70,6 +88,7 @@ export function useSolicitudes(): Solicitud[] {
       oyentes.add(cb)
       return () => oyentes.delete(cb)
     },
+    () => solicitudes,
     () => solicitudes
   )
 }
