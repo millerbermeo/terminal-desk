@@ -5,6 +5,119 @@ motor, entorno (backend) y formato, y Odesk prepara el entorno, compila en una p
 instala en un teléfono y limpia todo al terminar. También desde el Asistente (herramientas `compilaciones_*` del MCP `odesk`) y desde
 el celular (módulo remoto `compilaciones`).
 
+## Qué hace
+
+- **Nueva**: tarjetas Proyecto → App (monorepo) → Plataforma → Motor → Entorno → Formato → Resumen → Compilar. Presets «Local APK»,
+  «Producción AAB», «iOS simulador» y «Repetir la última» (se recuerda la última configuración de cada app). El resumen enseña el
+  perfil final resuelto (con `extends` fusionado y las variables aplicadas, secretos enmascarados), versión/versionCode/buildNumber, el
+  interruptor de `autoIncrement` (apagado por defecto en Local) y los avisos: `http://` en una release de Android sin
+  `usesCleartextTraffic`, `localhost` en una build para dispositivo, `.env.appbuild.*` fuera de `.gitignore`, `{{LAN_IP}}` sin IP, release
+  de Gradle sin keystore. «comprobar» junto a cada URL mira si el backend responde. Ctrl+Intro compila.
+- **Entornos y variables**: Local y Producción de serie (`.env.appbuild.local` / `.env.appbuild.prod`, los del script `appbuild`) y los
+  que cree la persona (staging, QA…), cada uno con su perfil base. Tabla clave/valor (los secretos se ocultan). `{{LAN_IP}}` = IP de la red
+  local sin docker/VPN/virtuales; con varias, se elige. Si Local no tiene archivo, se crea la plantilla con las URL del perfil base.
+- **En curso**: cola (una a la vez por defecto; nunca dos sobre el mismo `eas.json`) y la terminal en vivo de cada compilación (se
+  puede escribir: las preguntas de EAS se responden ahí), con búsqueda, copiar y descargar el log; progreso por fases, tiempo transcurrido
+  y estimado (mediana de compilaciones parecidas). Cancelar mata el árbol de procesos. Si falla: causa y solución en claro, comando para
+  copiar o escribir en una terminal, botón de arreglo cuando es seguro y «Pedir ayuda al Asistente» (resumen + final del log).
+- **Historial**: proyecto, app, plataforma, motor, entorno, formato, perfil, rama/commit (y si había cambios), versión, duración, estado,
+  tamaño, artefacto y log. Abrir carpeta, copiar ruta, instalar, recompilar, fijar (a salvo de la limpieza) y borrar.
+- **Dispositivos**: Android por adb (USB, Wi-Fi, emuladores, con estado y ayuda), APK directo, AAB con bundletool, abrir la app al
+  terminar, conflicto de firma → desinstalar la anterior solo con confirmación. En macOS, simuladores (`simctl`) y dispositivos
+  (`devicectl`).
+- **Almacenamiento**: tamaño por categoría con barras y «Limpiar…» con vista previa (qué y cuánto), a la papelera o definitivo.
+  «Limpieza segura» junta restos, logs viejos y cachés sin uso.
+- **Diagnóstico**: Node, gestor de paquetes, eas-cli frente a `cli.version`, sesión de EAS, Java (la que pide el SDK de Expo/RN), Android
+  SDK, build-tools, NDK, CMake, adb, licencias; en macOS Xcode, xcode-select, CocoaPods, fastlane y simuladores; RAM, swap, disco por
+  volumen, `/tmp` en tmpfs e inotify. Cada fallo con la instrucción para este sistema, «Copiar comando» y «Abrir en terminal» (se escribe
+  en una terminal de Odesk sin pulsar Intro: nunca se ejecuta `sudo` solo).
+- **Ajustes**: carpetas de artefactos y trabajo, retención, umbrales de disco y RAM, compilaciones a la vez, memoria de Gradle
+  (sugerida según la RAM), bloque opcional en `~/.gradle/gradle.properties`, rutas manuales (node, eas, java, Android SDK), keystores,
+  limpieza programada y tope de descarga al celular.
+- La barra lateral enseña un anillo de progreso mientras hay algo compilando; al terminar, aviso del sistema y push al celular.
+
+## Cómo está hecho
+
+| Pieza | Archivos |
+| --- | --- |
+| Lógica pura (probada sin Electron) | `src/shared/compilaciones.ts` (tipos, contrato IPC, matriz de motores, nombres, progreso), `compilaciones-perfiles.ts` (eas.json, `.env.appbuild.*`, `{{LAN_IP}}`, avisos, semver), `compilaciones-proyecto.ts` (detección, gestor), `compilaciones-log.ts` (fases y analizador de errores), `compilaciones-almacen.ts` (lista blanca y retención), `compilaciones-herramientas.ts` (MCP) |
+| Servicio (main) | `src/main/compilaciones/servicio.ts` (cola, bloqueo por app, ciclo de vida, retención, recuperación), `terminal.ts` (pty por paso, historial de 512 KB, log en disco con secretos tapados), `procesos.ts` (PIDs registrados y marca `ODESK_COMPILACION`), `eas-json.ts` (respaldo, restauración con hash, diario), `entorno.ts` (carpetas por SO, tmpfs, disco/RAM, variables), `detectar.ts`, `almacen.ts` (`~/.odesk-agent/compilaciones/` con cola), `almacenamiento.ts`, `dispositivos.ts`, `diagnostico.ts`, `ia.ts`, `operaciones.ts` (validación del canal), `modulo.ts` (lo arma todo) |
+| Motores (`MotorCompilacion`: disponibilidad, preparar, ejecutar, cancelar, limpiar) | `motores/eas-local.ts`, `motores/gradle.ts`, `motores/eas-nube.ts`, `motores/xcode.ts`, `motores/copia.ts` (copia respetando .gitignore, dependencias, prebuild) |
+| Interfaz | `src/renderer/compilaciones/` (`Compilaciones.tsx` con pestañas, `Nueva`, `Entornos`, `Listas` (En curso / Historial), `Detalle`, `TerminalCompilacion`, `Dispositivos`, `Almacenamiento`, `Diagnostico`, `Ajustes`, `almacen.ts` vivo fuera de la pantalla), `diseno/compilaciones.css` |
+| Canales | `compilaciones:operar` (`OperacionesCompilaciones`), eventos `compilaciones:evento` (estado, quitada, ajustes) y `compilaciones:datos` (salida de la pty con `fin`) |
+
+**Flujo de una compilación**: `iniciar` valida la configuración contra el proyecto (el renderer manda ids, main resuelve la carpeta),
+crea la plantilla de Local si falta, para en los avisos (salvo `ignorarAvisos`), comprueba disco y RAM y encola. Al tocarle: carpeta de
+trabajo `<trabajo>/<id>/{tmp,eas,salida}` en disco + diario en `<trabajo>/en-curso/<id>.json` → git y versión → `motor.preparar`
+(EAS: respaldo `eas.json.appbuild-bak`, perfil `__appbuild`, hash en el diario) → `motor.ejecutar` en una pty abierta por main (los
+programas se lanzan directos, sin shell, con el entorno del shell de login: `plataforma.ts#entornoDeLogin`) → el artefacto se mueve a
+`<artefactos>/<app>/<plataforma>/<app>-<entorno>-<version>(<build>)-<fecha>.<ext>`. Pase lo que pase: `motor.limpiar` (eas.json idéntico,
+verificado con SHA-256), se matan los procesos registrados (PID + hora de inicio y, en Linux, la marca en su entorno: nunca ajenos), se
+borra la carpeta de trabajo, se quita el diario, se guarda el historial, se aplica la retención y se avisa.
+
+**Memoria y disco**: todo lo temporal va a la carpeta de trabajo (`EAS_LOCAL_BUILD_WORKINGDIR`, `TMPDIR`/`TMP`/`TEMP`,
+`JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=… -XX:-UsePerfData` para que ninguna JVM escriba en `/tmp`); nunca se usa una carpeta en tmpfs.
+Memoria de Gradle por `GRADLE_OPTS` (`-Dorg.gradle.jvmargs`, `-Dorg.gradle.daemon=false`, workers). Recargar o cerrar la ventana no mata
+una compilación (la pty no pertenece a ninguna ventana); cerrar Odesk cancela, restaura y limpia (máx. 15 s) y, si se cerró de golpe, el
+diario lo recupera al arrancar. Mantenimiento cada hora: limpieza programada (retención, logs viejos, restos, Metro) y aviso de disco bajo.
+
+**Seguridad del borrado**: solo dentro de la lista blanca (`listaBlanca()`): artefactos, trabajo, `~/eas-tmp`, `~/eas-build`, cachés de
+Gradle/npm/Yarn/Bun/Metro, `.expo` y `node_modules/.cache` de las apps, `android/app/build` y `android/.gradle`, `~/.android/build-cache`,
+DerivedData/Archives/CocoaPods. Protegidas: SDK, AVD, `debug.keystore`, keystores guardados, `~/.ssh`, `~/.gnupg`, `~/.odesk-agent`,
+`gradle.properties`. Nunca `/`, el home, la raíz de un proyecto ni su `android/`/`ios/`. Se resuelven los enlaces del padre y de las
+permitidas (pero no el último tramo: si una permitida es un enlace, se borra el enlace, no su destino). Lo borrado queda en
+`~/.odesk-agent/compilaciones/borrados.log`. Pruebas en `tests/compilaciones-almacenamiento.test.ts` y `tests/compilaciones.test.ts`.
+
+## Herramientas MCP (`odesk`)
+
+| Herramienta | Riesgo | Confirmación en Odesk |
+| --- | --- | --- |
+| `compilaciones_opciones`, `compilaciones_estado`, `compilaciones_esperar`, `compilaciones_historial`, `compilaciones_log`, `compilaciones_diagnostico` | lectura | — |
+| `compilaciones_cancelar` | escritura | — |
+| `compilaciones_iniciar` (motores locales) | ejecución | — |
+| `compilaciones_iniciar` con `motor: eas-nube` | ejecución | Sí: gasta créditos de EAS |
+| `compilaciones_limpiar` | ejecución | Sí, con la lista y el tamaño real |
+| `compilaciones_borrar` | ejecución | Sí, con nombres y tamaños (avisa de los fijados) |
+
+## Control desde el celular (módulo remoto `compilaciones`)
+
+- **Libre**: `estado`, `historial`, `opciones`, `resumen`, `log`, `entornos`, `dispositivos`, `diagnostico`, `almacenamiento`,
+  `previaLimpieza`, `ajustes`, `keystores`, `fijar`.
+- **Desbloqueo (15 min)**: `iniciar`, `recompilar`, `cancelar`, `instalar`, `descargar` (el artefacto al celular, con el tope de
+  Ajustes → «Descarga al celular», 100 MB por defecto) y `variables` (pueden llevar claves).
+- **Contraseña cada vez**: `limpiar`, `borrar`, `quitarDelHistorial`.
+- App móvil: pantalla «Compilaciones» (`../terminal-desk-mobile/src/features/remoto/pantallas/compilaciones-screen.tsx`) para seguir la
+  cola, lanzar, cancelar, ver el log, recompilar, bajar el APK y compartirlo al instalador.
+
+## Prueba real (3 de diciembre de 2026, Linux, `/tmp` en tmpfs de 16 GB)
+
+`ODESK_COMPILACION_REAL=/home/dev/dev/chatbot-saas/mobile pnpm exec vitest run tests/compilaciones-real.test.ts` — Android, APK, entorno
+Local, EAS local, HOME real (sesión de EAS y caché de Gradle del usuario), ajustes e historial en una carpeta aparte (sin tocar
+`~/.odesk-agent`):
+
+- **Éxito en 536 s**, fases preparar → dependencias → prebuild → firma → compilar → empaquetar; perfil base `preview`, sin avisos.
+- **Artefacto**: `~/Compilaciones/appdomi/android/appdomi-local-2.1.0-20261203-021304.apk` (120 MB).
+- **eas.json idéntico**: SHA-256 `edd642c4…f6e0` antes y después; sin `eas.json.appbuild-bak`; `git status` de la app limpio.
+- **Carpeta de trabajo borrada** (`~/.cache/odesk-compilaciones` solo con `en-curso/` vacío).
+- **Sin daemons**: durante la compilación el daemon de Gradle corría con `-Xmx4g -XX:MaxMetaspaceSize=1g -XX:-UsePerfData
+  -Djava.io.tmpdir=~/.cache/odesk-compilaciones/<id>/tmp` y la marca `ODESK_COMPILACION=<id>` (más 3 daemons de Kotlin con la marca
+  heredada); al terminar no quedó ninguno.
+- **/tmp sin usar**: ninguna entrada nueva de Gradle, Metro, EAS, Kotlin ni hsperfdata (`metro-*` y `hsperfdata_dev` sin cambios desde
+  antes de empezar); lo nuevo en `/tmp` era de la suite de tests que corría a la vez.
+- No había ningún teléfono conectado: la instalación por adb solo está probada con un `adb` falso.
+
+## No probado en hardware real
+
+Implementado según la documentación y cubierto con tests (binarios falsos), pero sin probar en el sistema real:
+
+- **macOS**: EAS local iOS, xcodebuild (simulador, ad hoc, App Store), `simctl install/launch`, `devicectl`, limpieza de DerivedData,
+  Archives, CocoaPods y simuladores, diagnóstico de Xcode/CocoaPods/fastlane.
+- **Windows**: Gradle directo (`gradlew.bat`), `taskkill /T /F`, rutas de `%LOCALAPPDATA%`; EAS local no está soportado (WSL2).
+- **EAS nube** de verdad (gasta créditos): probado con un `eas` falso que imprime la URL real de expo.dev y `build:view --json`.
+- **Gradle directo** con un proyecto real (probados con Gradle real la memoria por `GRADLE_OPTS` y la firma por `JAVA_TOOL_OPTIONS`).
+- **bundletool** real (probado con un `java` falso; la URL del jar está verificada) e **instalación en un teléfono físico** (no había ninguno
+  conectado durante la prueba real).
+
 ## Plan
 
 Rama `feat/compilaciones`, un commit por fase (`feat(compilaciones): …`). Cada fase cierra con `pnpm typecheck`, `pnpm lint` y
@@ -36,7 +149,7 @@ Rama `feat/compilaciones`, un commit por fase (`feat(compilaciones): …`). Cada
   recursos con instrucciones por sistema, «Copiar comando» y «Abrir en terminal».
 - [x] **Fase 7 — integración.** Herramientas `compilaciones_*` (lectura/escritura/ejecución/confirmación), «Pedir ayuda al
   Asistente», `MODULOS_REMOTOS`, notificaciones (sistema + push al celular) y pantalla en `../terminal-desk-mobile`.
-- [ ] **Fase 8 — cierre.** Analizador de errores completo, pulido visual, atajos, E2E (`pnpm e2e:compilaciones`), documentación
+- [x] **Fase 8 — cierre.** Analizador de errores completo, pulido visual, atajos, E2E (`pnpm e2e:compilaciones`), documentación
   (`CLAUDE.md`, `OBLIGATORIO.md`) y prueba real con `/home/dev/dev/chatbot-saas/mobile`.
 
 ### Verificado en la documentación oficial (diciembre de 2026)

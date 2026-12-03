@@ -186,7 +186,7 @@ describe.skipIf(!LINUX)('servicio de compilaciones con eas falso', () => {
     expect(inf.env.TMPDIR).toBe(join(RAIZ, 'cache', c.id, 'tmp'))
     expect(inf.env.TMP).toBe(inf.env.TMPDIR)
     expect(inf.env.W).toBe(join(RAIZ, 'cache', c.id, 'eas'))
-    expect(inf.env.J).toBe(`-Djava.io.tmpdir=${inf.env.TMPDIR}`)
+    expect(inf.env.J).toBe(`-Djava.io.tmpdir=${inf.env.TMPDIR} -XX:-UsePerfData`)
     expect(inf.env.G).toContain('"-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g')
     expect(inf.env.G).toContain('-Dorg.gradle.daemon=false')
     expect(inf.env.M).toBe(c.id)
@@ -310,5 +310,23 @@ describe.skipIf(!LINUX)('servicio de compilaciones con eas falso', () => {
     expect(ok.version?.version).toBe('2.1.0')
     expect(ok.duracionMs).toBeGreaterThan(0)
     expect(ok.perfil).toBe('preview')
+  })
+})
+
+describe('secretos en la terminal y el log', () => {
+  it('tapa los valores conocidos y las credenciales con forma conocida (como las trazas)', async () => {
+    const { TerminalCompilacion } = await import('../src/main/compilaciones/terminal')
+    const ruta = join(RAIZ, 'secretos.log')
+    const vistos: string[] = []
+    const t = new TerminalCompilacion(ruta, { onDatos: (d) => vistos.push(d) })
+    await t.abrir(['claveDelKeystore99'])
+    t.linea('firma con claveDelKeystore99 y token ghp_abcdefghijklmnopqrstuvwxyz0123456789AB en https://ana:supersecreta@git.empresa.com/x')
+    await t.cerrar()
+    const log = readFileSync(ruta, 'utf8')
+    for (const texto of [log, vistos.join('')]) {
+      expect(texto).not.toContain('claveDelKeystore99')
+      expect(texto).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789AB')
+      expect(texto).not.toContain('supersecreta')
+    }
   })
 })

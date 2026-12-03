@@ -768,6 +768,62 @@ export const SECCIONES: Seccion[] = [
   },
 
   {
+    id: 'compilaciones',
+    titulo: 'Compilaciones de apps móviles',
+    icono: 'martillo',
+    categoria: 'Herramientas',
+    gancho: 'Compilar apps Expo y React Native para Android e iOS sin escribir comandos, instalarlas y gestionar el espacio',
+    resumen:
+      'Eliges proyecto, plataforma, motor (EAS local, Gradle directo, EAS nube o xcodebuild), entorno (a qué backend apunta la app) y formato, y Odesk prepara el entorno, compila en una terminal en vivo, guarda el APK/AAB/IPA, lo instala en tu teléfono y limpia al terminar. eas.json siempre queda como estaba.',
+    donde: 'Pantalla «Compilaciones» (barra lateral, Ctrl+Mayús+B)',
+    paraQue: [
+      'Sacar un APK contra tu backend local ({{LAN_IP}}) para probar en el teléfono sin tocar eas.json a mano.',
+      'Compilar el AAB de producción para Google Play o una build de simulador de iOS.',
+      'Que ninguna compilación falle por falta de RAM o de disco: se compila en disco, nunca en /tmp, y se limpia lo que sobra.'
+    ],
+    pasos: [
+      { titulo: '1. Nueva', texto: 'Proyecto → App (si es un monorepo) → Plataforma → Motor → Entorno → Formato. Los motores que no funcionan en tu sistema salen deshabilitados con el motivo y la alternativa. Atajos: «Local APK», «Producción AAB», «iOS simulador», «Repetir la última».' },
+      { titulo: '2. Revisa el resumen', texto: 'Perfil final de eas.json con extends fusionado y tus variables (secretos ocultos), versión y versionCode, autoIncrement (apagado en Local) y avisos: http en una release sin usesCleartextTraffic, localhost en una build para el teléfono. «comprobar» mira si tu backend responde.' },
+      { titulo: '3. Compila', texto: 'Ctrl+Intro o «Compilar». En «En curso» ves la cola, las fases, el tiempo estimado y la terminal en vivo (si EAS pregunta algo, escribe ahí). Cancelar detiene todo lo que lanzó y deja eas.json como estaba.' },
+      { titulo: '4. Instala', texto: 'En «Dispositivos», el teléfono por USB o Wi-Fi o un emulador: APK directo, AAB con bundletool, y la app se abre sola. Si hay otra firma instalada, te pregunta antes de desinstalarla.' }
+    ],
+    bloques: [
+      {
+        titulo: 'Entornos y variables',
+        items: [
+          'Local y Producción vienen de serie; crea los tuyos (staging, QA) con su perfil base.',
+          'Las variables viven en .env.appbuild.<entorno> de la app (compatible con el script appbuild); {{LAN_IP}} se cambia por la IP de tu PC en la red.',
+          'Avisa si ese archivo no está en .gitignore.'
+        ]
+      },
+      {
+        titulo: 'Memoria y disco',
+        items: [
+          'Todo lo temporal va a ~/.cache/odesk-compilaciones (en disco) y se borra al terminar; los artefactos, a ~/Compilaciones.',
+          'Antes de empezar comprueba disco y RAM; si no alcanza, propone limpiar y no arranca.',
+          'Almacenamiento: tamaño por categoría (artefactos, Gradle, npm, Metro, Android, Xcode…) y «Limpiar…» con vista previa. Nunca toca emuladores, el SDK, keystores ni tu código.',
+          'Retención: las últimas 5 por proyecto, plataforma y entorno y 20 GB en total; las fijadas nunca se borran.'
+        ]
+      },
+      {
+        titulo: 'Si falla',
+        items: [
+          'Causa y solución en claro (memoria de Gradle, disco, licencias del SDK, Java, NDK, keystore, sesión de EAS, red…) con el comando para copiar o escribir en una terminal.',
+          '«Pedir ayuda al Asistente» le manda el resumen del error y el final del log.',
+          'Diagnóstico revisa Node, eas-cli y su sesión, Java, Android SDK, licencias, adb, Xcode y los recursos del equipo.'
+        ]
+      }
+    ],
+    atajos: [
+      { tecla: 'Ctrl+Mayús+B', que: 'Abrir Compilaciones' },
+      { tecla: 'Ctrl+Intro', que: 'Compilar (en Nueva)' },
+      { tecla: 'Ctrl+F', que: 'Buscar en el log de una compilación' }
+    ],
+    limites: ['iOS local (EAS o xcodebuild) solo en macOS con Xcode; en Linux y Windows, EAS nube.', 'EAS local no funciona en Windows (solo dentro de WSL2): usa Gradle directo.', 'No sube nada a las tiendas: el AAB/IPA lo subes tú (o con eas submit).'],
+    relacionadas: ['terminales', 'asistente']
+  },
+
+  {
     id: 'api',
     titulo: 'Cliente API',
     icono: 'api',

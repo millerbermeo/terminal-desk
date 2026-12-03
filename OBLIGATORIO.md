@@ -145,3 +145,24 @@ Biblioteca de recursos (compartidos o individuales de un proyecto) con activaci�
 - Sin llavero seguro del sistema (Linux sin gnome-keyring/kwallet) la vinculación solo dura mientras Odesk esté abierto.
 - Avisos push en el celular: requieren un proyecto EAS (`extra.eas.projectId` en la app móvil) y build nativo; en web y Expo Go no hay push.
 
+## 17. Compilaciones de apps móviles
+
+- **Java**: un JDK 17 (de 17 a 21 para Expo SDK 50+ y React Native 0.73+) con `JAVA_HOME` definido en tu shell (o la ruta de `java` en
+  Compilaciones → Ajustes → Rutas). Ubuntu: `sudo apt install openjdk-17-jdk`; macOS: `brew install --cask zulu@17`; Windows:
+  `winget install Microsoft.OpenJDK.17`.
+- **Android SDK y licencias**: Android Studio (o las command-line tools) con Platform-Tools, Build-Tools y la plataforma que pide el
+  proyecto; `ANDROID_HOME` definido. Aceptar las licencias una vez: `"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses`
+  (responde «y»). Sin ellas Gradle no puede descargar NDK/CMake.
+- **EAS**: `npm install -g eas-cli` (la versión que pida `cli.version` del `eas.json`) y `eas login` una vez en este equipo. EAS nube
+  gasta créditos de tu cuenta de Expo. En Windows, EAS local no funciona (solo dentro de WSL2): usa Gradle directo o EAS nube.
+- **iOS local**: solo en macOS con Xcode instalado y seleccionado (`sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`),
+  CocoaPods (`brew install cocoapods`) y, para EAS local, fastlane. Para firmar un .ipa, la cuenta de Apple en Xcode (firma automática) o
+  las credenciales gestionadas por EAS. No se ha probado en un Mac real.
+- **Keystores**: Odesk guarda la ruta, el alias y las contraseñas (cifradas con el llavero del sistema; sin gnome-keyring/kwallet no se
+  pueden guardar) y **nunca** sube ni borra el archivo `.jks`. **Haz copia de seguridad de tus keystores** fuera del equipo: si pierdes el
+  de subida a Google Play no podrás actualizar la app. Si el proyecto firma con EAS, las credenciales viven en EAS (`eas credentials`).
+- **Linux**: si Metro falla con «ENOSPC … file watchers», sube el límite de inotify (Diagnóstico da el comando; pide `sudo`). Con `/tmp` en
+  tmpfs no hace falta nada: Odesk compila en `~/.cache/odesk-compilaciones`.
+- **App móvil**: para la pantalla «Compilaciones» del celular hay que publicar una build nueva de `../terminal-desk-mobile` (commit
+  `feat(compilaciones): seguir, lanzar y bajar compilaciones del PC desde el celular`). Bajar un APK al celular tiene un tope (100 MB por
+  defecto, Compilaciones → Ajustes) porque el celular lo arma en memoria.

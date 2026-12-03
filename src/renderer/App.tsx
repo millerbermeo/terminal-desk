@@ -757,6 +757,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
     }
   }
   for (const v of VISTAS_RAPIDAS) accionesAtajos[`ir-${v}`] = () => setVista(v)
+  accionesAtajos['ir-compilaciones'] = () => setVista('compilaciones')
   for (let n = 1; n <= 9; n++)
     accionesAtajos[`terminal-${n}`] = () => {
       const v = ventanas.find((x) => x.id === ventanaActiva)

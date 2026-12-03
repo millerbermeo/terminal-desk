@@ -4,7 +4,7 @@ import { ATAJOS as ATAJOS_TAREAS } from './tareas/AyudaAtajos'
 
 const MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
 
-const ORDEN: CategoriaAtajo[] = ['General', 'Ir a', 'Terminales', 'Dentro de la terminal', 'Asistente', 'Editor de archivos', 'Navegador', 'Tareas', 'Pantalla']
+const ORDEN: CategoriaAtajo[] = ['General', 'Ir a', 'Terminales', 'Dentro de la terminal', 'Asistente', 'Editor de archivos', 'Navegador', 'Tareas', 'Compilaciones', 'Pantalla']
 
 const NOTA: Partial<Record<CategoriaAtajo, string>> = {
   'Ir a': 'Saltan a esa sección desde cualquier sitio, también con el foco dentro de una terminal.',

@@ -6,7 +6,7 @@
  * Las teclas con Ctrl+Alt se evitan a propósito: en teclados con AltGr (Windows) esa combinación escribe caracteres (@, |, €…).
  */
 
-export type CategoriaAtajo = 'General' | 'Ir a' | 'Terminales' | 'Asistente' | 'Dentro de la terminal' | 'Navegador' | 'Editor de archivos' | 'Tareas' | 'Pantalla'
+export type CategoriaAtajo = 'General' | 'Ir a' | 'Terminales' | 'Asistente' | 'Dentro de la terminal' | 'Navegador' | 'Editor de archivos' | 'Tareas' | 'Compilaciones' | 'Pantalla'
 
 export interface DefAtajo {
   id: string
@@ -91,6 +91,11 @@ export const ATAJOS_DEF: readonly DefAtajo[] = [
   { id: 'chat-mencion', combos: ['@'], accion: 'Mencionar un archivo o proyecto', categoria: 'Asistente', donde: 'Campo de mensaje', informativo: true },
   { id: 'chat-mencion-tarea', combos: ['#'], accion: 'Mencionar una tarea', categoria: 'Asistente', donde: 'Campo de mensaje', informativo: true },
   { id: 'chat-esc', combos: ['Esc'], accion: 'Cerrar menús o cancelar el dictado', categoria: 'Asistente', donde: 'Campo de mensaje', informativo: true },
+  // ---- Compilaciones (los gestiona la pantalla del módulo)
+  { id: 'ir-compilaciones', combos: ['Ctrl+Shift+B'], accion: 'Compilaciones (compilar la app móvil)', categoria: 'Ir a' },
+  { id: 'cmp-compilar', combos: ['Ctrl+Enter'], accion: 'Compilar con la configuración elegida', categoria: 'Compilaciones', donde: 'Nueva compilación', informativo: true, mostrar: 'Ctrl + Intro' },
+  { id: 'cmp-buscar-log', combos: ['Ctrl+F'], accion: 'Buscar en el log (Intro: siguiente · Mayús+Intro: anterior)', categoria: 'Compilaciones', donde: 'Terminal de una compilación', informativo: true },
+  { id: 'cmp-tarjeta', combos: ['Enter', 'Espacio'], accion: 'Elegir la tarjeta enfocada (proyecto, plataforma, motor, entorno, formato)', categoria: 'Compilaciones', donde: 'Nueva compilación', informativo: true, mostrar: 'Intro / Espacio' },
   // ---- Navegador (ventana propia)
   { id: 'nav-direccion', combos: ['Ctrl+L'], accion: 'Ir a la barra de direcciones', categoria: 'Navegador', donde: 'Ventana del navegador', informativo: true },
   { id: 'nav-recargar', combos: ['Ctrl+R', 'F5'], accion: 'Recargar la página', categoria: 'Navegador', donde: 'Ventana del navegador', informativo: true },

@@ -80,8 +80,10 @@ export const ramTotal = (): number => totalmem()
 /** Entorno base del usuario (shell de login) con las rutas manuales de Ajustes delante. */
 export async function entornoBase(a: AjustesCompilaciones): Promise<NodeJS.ProcessEnv> {
   const env = { ...(await entornoDeLogin()) }
-  delete env.ELECTRON_RUN_AS_NODE
-  delete env.NODE_OPTIONS
+  // Lo que hereda la app de quien la lanzó (pnpm, electron-vite, vitest) no debe cambiar la compilación: Expo detecta el gestor de
+  // paquetes por npm_config_user_agent y NODE_ENV/BABEL_ENV cambian Babel y Metro.
+  for (const k of Object.keys(env)) if (/^(npm_|VITEST|VITE_|ELECTRON_|PNPM_SCRIPT)/i.test(k)) delete env[k]
+  for (const k of ['NODE_ENV', 'BABEL_ENV', 'NODE_OPTIONS', 'INIT_CWD', 'TEST', 'CI']) delete env[k]
   const extra: string[] = []
   if (a.rutas.node) extra.push(resolve(a.rutas.node, '..'))
   if (a.rutas.eas) extra.push(resolve(a.rutas.eas, '..'))
@@ -122,7 +124,8 @@ export function binario(bin: 'eas' | 'node' | 'npx' | 'java' | 'adb' | 'git' | '
  */
 export function variablesCompilacion(o: { id: string; tmp: string; trabajoEas: string; ajustes: AjustesCompilaciones }): Record<string, string> {
   const g = o.ajustes.gradle
-  const tmpJava = `-Djava.io.tmpdir=${o.tmp}`
+  // Sin hsperfdata: HotSpot lo escribe siempre en /tmp (ignora java.io.tmpdir) y aquí /tmp puede ser RAM.
+  const tmpJava = `-Djava.io.tmpdir=${o.tmp} -XX:-UsePerfData`
   const jvmargs = `-Xmx${g.xmx} -XX:MaxMetaspaceSize=${g.metaspace} -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8 ${tmpJava}`
   // gradlew parte GRADLE_OPTS con `xargs`, que respeta las comillas: así jvmargs llega entero aunque tenga espacios.
   const gradleOpts = [`"-Dorg.gradle.jvmargs=${jvmargs}"`, `-Dorg.gradle.daemon=${g.daemon}`, ...(g.workers ? [`-Dorg.gradle.workers.max=${g.workers}`] : []), tmpJava, '-Xmx512m']

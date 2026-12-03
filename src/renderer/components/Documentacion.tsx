@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { IconoMartillo } from '../compilaciones/Iconos'
 import { buscar, CATEGORIAS, SECCIONES, type Seccion } from '../documentacion/contenido'
 import {
   IconoActividad,
@@ -30,6 +31,7 @@ const ICONOS: Record<string, () => ReactNode> = {
   agente: IconoAgente,
   alerta: IconoAlerta,
   api: IconoApi,
+  martillo: () => <IconoMartillo />,
   archivo: IconoArchivo,
   carpeta: IconoCarpeta,
   cerebro: IconoCerebro,

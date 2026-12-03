@@ -3,6 +3,7 @@ import { mkdir, open } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import * as pty from 'node-pty'
 import { taparValores } from '@shared/compilaciones'
+import { redactarSecretos } from '../core/guardrails/secretos'
 import { buscarEnPath, prepararComando } from '../plataforma'
 
 /** Lo que se guarda en memoria de cada compilación (como el historial de `GestorTerminales`); el log completo va a disco. */
@@ -68,7 +69,9 @@ export class TerminalCompilacion {
   }
 
   private emitir(bruto: string): void {
-    const datos = taparValores(bruto, this.secretos)
+    // Los valores secretos conocidos (variables KEY/SECRET/TOKEN/PASSWORD, contraseñas del keystore) y, además, las credenciales con
+    // forma conocida que redactan las trazas (tokens de GitHub, claves de AWS, JWT, URLs con usuario:contraseña…).
+    const datos = redactarSecretos(taparValores(bruto, this.secretos))
     if (datos) this.finLinea = datos.endsWith('\n')
     this.trozos.push(datos)
     this.largo += datos.length
