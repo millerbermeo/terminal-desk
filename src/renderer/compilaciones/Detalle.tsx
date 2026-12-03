@@ -148,7 +148,7 @@ export function Detalle({ c, onIrA, onRecompilada, onPedirAyuda }: Props) {
             )
           })}
         </ol>
-        <div className="cmp-barra" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p * 100)}>
+        <div className="cmp-medidor" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p * 100)}>
           <span className={activa ? 'vivo' : claseEstado(c.estado)} style={{ width: `${Math.round(p * 100)}%` }} />
         </div>
         <p className="cmp-tiempos">

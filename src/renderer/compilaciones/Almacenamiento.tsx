@@ -159,7 +159,7 @@ export function Almacenamiento() {
                         <strong>{c.nombre}</strong>
                         <span className="cmp-categoria-tamano">{c.comando && !c.bytes ? '—' : tamanoTexto(c.bytes)}</span>
                       </div>
-                      <span className="cmp-barra">
+                      <span className="cmp-medidor">
                         <span className={c.bytes / maximo > 0.5 ? 'error' : ''} style={{ width: `${Math.max(c.bytes ? 1.5 : 0, (c.bytes / maximo) * 100)}%` }} />
                       </span>
                       <span className="ayuda">{c.descripcion}</span>

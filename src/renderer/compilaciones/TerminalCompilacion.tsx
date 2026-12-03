@@ -175,7 +175,7 @@ export function TerminalCompilacion({ id, viva, nombreLog }: Props) {
   return (
     <div className="cmp-terminal">
       <div className="cmp-terminal-barra">
-        <span className={`cmp-punto${viva ? ' vivo' : ''}`} aria-hidden="true" />
+        <span className={`cmp-luz${viva ? ' vivo' : ''}`} aria-hidden="true" />
         <span className="cmp-terminal-titulo">{viva ? 'Terminal en vivo: puedes responder a las preguntas de EAS aquí' : 'Log de la compilación'}</span>
         <span className="ag-espacio" />
         {buscando && (

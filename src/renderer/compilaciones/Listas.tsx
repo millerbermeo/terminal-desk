@@ -38,7 +38,7 @@ function Fila({ c, activa, onClick }: { c: Compilacion; activa: boolean; onClick
             {c.artefacto && !c.artefacto.borrado ? ` · ${tamanoTexto(c.artefacto.tamano)}` : ''}
           </span>
           {p !== undefined && (
-            <span className="cmp-barra mini" aria-hidden="true">
+            <span className="cmp-medidor mini" aria-hidden="true">
               <span className="vivo" style={{ width: `${Math.round(p * 100)}%` }} />
             </span>
           )}

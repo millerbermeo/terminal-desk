@@ -1,6 +1,9 @@
 /* ===== Módulo Compilaciones (renderer/compilaciones/) =====
    Usa solo las variables de tokens.css. Tarjetas grandes con icono para elegir, estados con color y una animación sutil en lo que
-   está vivo; todo el movimiento se apaga con prefers-reduced-motion. */
+   está vivo; todo el movimiento se apaga con prefers-reduced-motion.
+   OJO: el prefijo `cmp-` lo comparte con el compositor del Asistente (diseno/compositor.css, que se carga antes). Antes de
+   crear una clase `cmp-…` aquí, comprueba que no exista allí: `.cmp-barra` (barra de progreso) pisaba la barra de herramientas
+   del chat y la dejaba en 6 px sin mostrar nada; por eso aquí se llaman `cmp-medidor` y `cmp-luz`. */
 
 .compilaciones { flex: 1; min-width: 0; min-height: 0; flex-direction: column; background: var(--bg); }
 .cmp-barra-modulo { display: flex; }
@@ -137,12 +140,12 @@
 .cmp-fases li.actual .cmp-fase-punto { background: var(--acento); animation: cmp-latido 1.2s ease-in-out infinite; }
 .cmp-fases li.fallo { color: var(--error); background: var(--error-suave); border-color: transparent; }
 .cmp-fases li.fallo .cmp-fase-punto { background: var(--error); }
-.cmp-barra { position: relative; display: block; height: 6px; border-radius: var(--radio-pildora); background: var(--bg-hundido); overflow: hidden; }
-.cmp-barra.mini { height: 3px; margin-top: 4px; }
-.cmp-barra > span { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--borde-fuerte); transition: width 600ms var(--muelle); }
-.cmp-barra > span.vivo { background: var(--degradado-marca); background-size: 200% 100%; animation: cmp-flujo 2.4s linear infinite; }
-.cmp-barra > span.ok { background: var(--ok); }
-.cmp-barra > span.error { background: var(--error); }
+.cmp-medidor { position: relative; display: block; height: 6px; border-radius: var(--radio-pildora); background: var(--bg-hundido); overflow: hidden; }
+.cmp-medidor.mini { height: 3px; margin-top: 4px; }
+.cmp-medidor > span { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--borde-fuerte); transition: width 600ms var(--muelle); }
+.cmp-medidor > span.vivo { background: var(--degradado-marca); background-size: 200% 100%; animation: cmp-flujo 2.4s linear infinite; }
+.cmp-medidor > span.ok { background: var(--ok); }
+.cmp-medidor > span.error { background: var(--error); }
 .cmp-tiempos { margin: 0; font-size: 12px; color: var(--texto-tenue); font-variant-numeric: tabular-nums; }
 .cmp-tiempos a { color: var(--acento-claro); }
 .cmp-artefacto { display: flex; align-items: center; gap: var(--e2); flex-wrap: wrap; padding: var(--e3) var(--e4); border-radius: var(--radio-lg); background: var(--ok-suave); border: 1px solid rgba(52, 211, 153, 0.25); }
@@ -164,8 +167,8 @@
 .cmp-terminal { flex: 1; min-height: 280px; display: flex; flex-direction: column; border: 1px solid var(--borde); border-radius: var(--radio-lg); background: #07080b; overflow: hidden; }
 .cmp-terminal-barra { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 8px 0 12px; background: var(--bg-sidebar); border-bottom: 1px solid var(--borde-tenue); }
 .cmp-terminal-titulo { font-size: 11.5px; color: var(--texto-tenue); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmp-punto { width: 7px; height: 7px; border-radius: 50%; background: var(--borde-fuerte); flex: none; }
-.cmp-punto.vivo { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-suave); animation: cmp-latido 1.6s ease-in-out infinite; }
+.cmp-luz { width: 7px; height: 7px; border-radius: 50%; background: var(--borde-fuerte); flex: none; }
+.cmp-luz.vivo { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-suave); animation: cmp-latido 1.6s ease-in-out infinite; }
 .cmp-buscar { display: inline-flex; align-items: center; gap: 2px; }
 .cmp-buscar input { height: 26px; width: 240px; font-size: 12px; }
 .cmp-buscar.sin input { border-color: var(--error); box-shadow: var(--anillo-error); }
@@ -191,9 +194,9 @@
   .cmp-contenido { padding: var(--e4) var(--e3); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cmp-tarjeta, .cmp-barra > span, .cmp-indicador .avance, .chevron { transition: none; }
+  .cmp-tarjeta, .cmp-medidor > span, .cmp-indicador .avance, .chevron { transition: none; }
   .cmp-tarjeta:hover:not(.no) { transform: none; }
-  .cmp-estado.vivo::before, .cmp-fases li.actual .cmp-fase-punto, .cmp-punto.vivo, .cmp-barra > span.vivo { animation: none; }
+  .cmp-estado.vivo::before, .cmp-fases li.actual .cmp-fase-punto, .cmp-luz.vivo, .cmp-medidor > span.vivo { animation: none; }
 }
 @media (prefers-contrast: more) {
   .cmp-tarjeta, .cmp-paso, .cmp-fases li { border-color: var(--borde-fuerte); }
@@ -215,8 +218,8 @@
 .cmp-categoria-texto { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .cmp-categoria-titulo { display: flex; align-items: baseline; gap: var(--e2); }
 .cmp-categoria-tamano { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--texto); }
-.cmp-categoria .cmp-barra > span { background: var(--acento); }
-.cmp-categoria .cmp-barra > span.error { background: var(--aviso); }
+.cmp-categoria .cmp-medidor > span { background: var(--acento); }
+.cmp-categoria .cmp-medidor > span.error { background: var(--aviso); }
 .cmp-nunca { text-align: center; }
 .cmp-previa { padding: var(--e4); overflow: auto; display: flex; flex-direction: column; gap: var(--e3); }
 .cmp-previa p { margin: 0; }
