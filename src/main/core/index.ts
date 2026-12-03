@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, isAbsolute, join, relative } from 'node:path'
 import { busAsistente } from '../remoto/bus'
+import { MonitorEnVivo } from './en-vivo'
 import { BrowserWindow, Notification, ipcMain, shell } from 'electron'
 import type { InfoSuite, ResultadoEvals } from '@shared/core/evals'
 import type { TurnoGuardado } from '@shared/core/sesion'
@@ -1687,6 +1688,12 @@ export class Nucleo {
 
 /** Registra el IPC del núcleo. Devuelve los servicios que también usa el control remoto (tareas programadas). */
 export function registrarIpcCore(nucleo: Nucleo): { programadas: ServicioProgramadas } {
+  // «Conversaciones» del Asistente: toda ejecución (de cualquier chat del escritorio o del celular) se ve en vivo en todas las ventanas.
+  const enVivo = new MonitorEnVivo((a) => {
+    for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed() && !w.webContents.isDestroyed()) w.webContents.send(Canales.coreVivo, a)
+  })
+  busAsistente.oir((a) => enVivo.alBus(a))
+  ipcMain.handle(Canales.coreVivas, () => enVivo.instantanea())
   ipcMain.handle(Canales.coreEjecutar, async (e, sol: SolicitudAgente) => {
     if (typeof sol?.prompt !== 'string' || !sol.prompt.trim()) throw new Error('prompt vacío')
     const emisor = e.sender

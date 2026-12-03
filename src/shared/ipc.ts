@@ -1,5 +1,6 @@
 import type { AccionIa, ClienteMcpExterno, EstadoMcpExterno } from './control-app'
 import type { AvisoExterno, EstadoRemoto, NombreOperacionRemoto, OperacionesRemoto } from './remoto'
+import type { AvisoEnVivo, InstantaneaEnVivo } from './core/en-vivo'
 import type { DecisionHumana, EjecucionIniciada, EventoAgente, InfoServidorMcp, InfoWorktree, ResultadoPublicar, SolicitudAgente } from './core/agente'
 import type { InfoSuite, InformeEval, ResultadoEvals } from './core/evals'
 import type { ResumenTraza, Traza } from './core/traza'
@@ -89,6 +90,9 @@ export const Canales = {
   coreMcpReiniciar: 'core:mcp-reiniciar',
   coreEvento: 'core:evento',
   coreExterna: 'core:externa',
+  /** Ejecuciones del Asistente en vivo (todas: cualquier chat del escritorio y el celular): instantánea y avisos a todas las ventanas. */
+  coreVivas: 'core:vivas',
+  coreVivo: 'core:vivo',
   coreResponder: 'core:responder',
   coreSudoVerificar: 'core:sudo-verificar',
   coreWorktreesListar: 'core:worktrees-listar',
@@ -439,6 +443,10 @@ export interface ApiCentro {
     onEvento(cb: (e: EventoAgente) => void): () => void
     /** Ejecuciones lanzadas desde el celular (sus eventos llegan por `onEvento`) y solicitudes respondidas en otro sitio. */
     onExterna(cb: (a: AvisoExterno) => void): () => void
+    /** Todas las ejecuciones en vivo (y las recién terminadas) con sus eventos; `seq` para descartar avisos ya incluidos. */
+    vivas(): Promise<InstantaneaEnVivo>
+    /** Avisos de esas ejecuciones (altas, eventos, olvidadas), vengan del chat que vengan. */
+    onVivo(cb: (a: AvisoEnVivo) => void): () => void
   }
   /** Tareas de proyectos: una sola operación tipada (`OperacionesTareas`); la interfaz actúa como «usuario». */
   tareas: {

@@ -1,5 +1,6 @@
 import type { AccionIa } from '@shared/control-app'
 import type { AvisoExterno, EstadoRemoto } from '@shared/remoto'
+import type { AvisoEnVivo } from '@shared/core/en-vivo'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { EstadoArranque, TerminalArranque } from '@shared/arranque'
 import type { DatosCompilacion, EventoCompilaciones } from '@shared/compilaciones'
@@ -94,7 +95,9 @@ const api: ApiCentro = {
     mcpEstado: () => ipcRenderer.invoke(Canales.coreMcpEstado),
     mcpReiniciar: () => ipcRenderer.invoke(Canales.coreMcpReiniciar),
     onEvento: (cb) => suscribir<EventoAgente>(Canales.coreEvento, cb),
-    onExterna: (cb) => suscribir<AvisoExterno>(Canales.coreExterna, cb)
+    onExterna: (cb) => suscribir<AvisoExterno>(Canales.coreExterna, cb),
+    vivas: () => ipcRenderer.invoke(Canales.coreVivas),
+    onVivo: (cb) => suscribir<AvisoEnVivo>(Canales.coreVivo, cb)
   },
   tareas: {
     operar: (op, entrada) => ipcRenderer.invoke(Canales.tareasOperar, op, entrada),

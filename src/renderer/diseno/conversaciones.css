@@ -1,0 +1,45 @@
+/* ===== Asistente → pestaña «Conversaciones» (components/ConversacionesAsistente.tsx) =====
+   Lista por proyecto + lo que trabaja ahora (cualquier chat o el celular) y un visor en vivo de solo lectura.
+   Prefijo `cv-` (comprobado libre: no lo uses en otro módulo). */
+
+.cv { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(240px, 320px) 1fr; }
+.cv-lista { min-height: 0; overflow-y: auto; border-right: 1px solid var(--borde); padding: var(--e3) var(--e2); display: flex; flex-direction: column; gap: var(--e3); }
+.cv-filtros { display: flex; flex-direction: column; gap: 6px; }
+.cv-filtros input, .cv-filtros select { width: 100%; height: 30px; }
+
+.cv-seccion { display: flex; flex-direction: column; gap: 2px; }
+.cv-seccion h3 { display: flex; align-items: center; gap: 6px; margin: 0 6px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--texto-tenue); }
+.cv-seccion h3 small { margin-left: auto; font-weight: 500; text-transform: none; letter-spacing: 0; }
+
+.cv-item { display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: 100%; min-width: 0; padding: 7px 10px; text-align: left; border: 1px solid transparent; border-radius: 10px; background: transparent; }
+.cv-item strong { font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-item small { font-size: 11px; color: var(--texto-tenue); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-item:hover { background: var(--bg-hover); }
+.cv-item.activo { background: var(--acento-suave); border-color: rgba(129, 140, 248, 0.3); }
+.cv-item.vivo small { color: var(--ok); }
+.cv-mas { align-self: flex-start; margin-left: 6px; padding: 2px 6px; font-size: 11.5px; background: transparent; border: 0; color: var(--acento); }
+.cv-vacio { margin: 4px 8px; font-size: 12px; color: var(--texto-tenue); line-height: 1.5; }
+
+.cv-punto { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--borde-fuerte); }
+.cv-punto.vivo { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-suave); animation: cv-latido 1.6s ease-in-out infinite; }
+@keyframes cv-latido { 50% { box-shadow: 0 0 0 5px transparent; } }
+
+.cv-visor { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.cv-cabecera { display: flex; align-items: center; gap: var(--e2); padding: 10px 16px; border-bottom: 1px solid var(--borde); }
+.cv-titulo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cv-titulo strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-titulo small { display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: var(--texto-tenue); }
+.cv-chip-vivo { display: inline-flex; align-items: center; gap: 6px; color: var(--ok); }
+.cv-cuerpo { flex: 1; min-height: 0; overflow-y: auto; }
+.cv-nada { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 24px; text-align: center; color: var(--texto-tenue); font-size: 12.5px; }
+.cv-nada strong { color: var(--texto); font-size: 14px; font-weight: 600; }
+
+.ag-pestanas .insignia { margin-left: 6px; }
+
+@media (max-width: 760px) {
+  .cv { grid-template-columns: 1fr; grid-template-rows: minmax(160px, 40%) 1fr; }
+  .cv-lista { border-right: 0; border-bottom: 1px solid var(--borde); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-punto.vivo { animation: none; }
+}

@@ -474,6 +474,50 @@ const TurnoVista = memo(function TurnoVista({ t, onCancelar, onDeshacer, onEdita
   )
 })
 
+/**
+ * Turno de solo lectura para la sección «Conversaciones»: lo mismo que se ve en el chat (herramientas, diffs, texto en vivo) sin
+ * acciones que cambien la conversación. Mientras trabaja se puede detener y abrir «Ver trabajo».
+ */
+export const TurnoLectura = memo(function TurnoLectura({ t, quien, onVerTrabajo }: { t: Turno; /** Quién lo pidió («Tú», «Desde el celular»…). */ quien: string; onVerTrabajo: (t: Turno) => void }) {
+  const hayTrabajo = useMemo(() => t.eventos.some((e) => e.tipo === 'herramienta_inicio'), [t.eventos])
+  return (
+    <article className={`ag-turno${t.descartado ? ' descartado' : ''}`}>
+      <div className="ag-usuario">
+        <div className="ag-quien">
+          {quien} · {t.destino} {t.lateral && <span className="chip">pregunta lateral</span>} {t.modo !== 'chat' && t.modo !== 'comando' && <span className="chip">{t.modo === 'flujo' ? 'flujo de desarrollo' : 'grupo (A2A)'}</span>}
+          {t.descartado && <span className="chip">descartada</span>}
+        </div>
+        <div className="ag-texto">{t.prompt}</div>
+        {t.adjuntos && <AdjuntosAgente adjuntos={t.adjuntos} />}
+      </div>
+      <EventosTurno eventos={t.eventos} raiz={t.raiz} vivo={t.estado === 'en_curso'} />
+      {t.parcial && (
+        <div className="ag-burbuja parcial">
+          <div className="ag-texto">
+            {t.parcial}
+            <span className="ag-cursor" aria-hidden="true" />
+          </div>
+        </div>
+      )}
+      {t.estado === 'en_curso' && (
+        <EstadoVivo eventos={t.eventos} escribiendo={Boolean(t.parcial)} inicio={t.inicio} onDetener={() => t.ejecucionId && void window.api.core.cancelar(t.ejecucionId)} puedeDetener={Boolean(t.ejecucionId)} {...(t.modo !== 'comando' && !t.lateral ? { onVerTrabajo: () => onVerTrabajo(t) } : {})} />
+      )}
+      {t.error && <div className={`ag-final ${t.estado === 'limite_pasos' || t.estado === 'cancelado' ? 'aviso' : 'mal'}`}>{t.error}</div>}
+      {t.estado !== 'en_curso' && (
+        <div className="ag-pie">
+          <span className={`chip estado-${t.estado}`}>{ESTADO[t.estado]}</span>
+          {hayTrabajo && (
+            <button onClick={() => onVerTrabajo(t)} title="Árbol de agentes, línea de tiempo y actividad de esta respuesta">
+              <IconoTrabajo /> Ver trabajo
+            </button>
+          )}
+          {textoRespuesta(t) && <BotonCopiarRespuesta t={t} />}
+        </div>
+      )}
+    </article>
+  )
+})
+
 /** Copia la respuesta entera en Markdown (como «Copiar» de claude.ai); cada bloque además tiene su propio «Copiar». */
 function BotonCopiarRespuesta({ t }: { t: Turno }) {
   const [copiado, setCopiado] = useState(false)

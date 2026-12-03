@@ -84,7 +84,7 @@ function aplicar(t: Turno, e: EventoAgente): Turno {
 }
 
 /** Aplica un evento a un turno (el resultado de `fin`/`flujo_fin` cierra el turno). */
-function aplicarEvento(t: Turno, e: EventoAgente): Turno {
+export function aplicarEvento(t: Turno, e: EventoAgente): Turno {
   switch (e.tipo) {
     case 'texto_delta':
       return { ...t, parcial: t.parcial + e.texto }

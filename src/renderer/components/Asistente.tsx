@@ -2,6 +2,8 @@ import { useState, type ReactNode, useRef } from 'react'
 import type { DatosProyectos } from '@shared/modelos'
 import { useAgente } from '../agente/useAgente'
 import { ChatAgente } from './ChatAgente'
+import { ConversacionesAsistente } from './ConversacionesAsistente'
+import { useEnVivo } from '../agente/en-vivo'
 import { CredencialesAgente } from './CredencialesAgente'
 import { ComandosAgente } from './ComandosAgente'
 import { EvalsAgente } from './EvalsAgente'
@@ -10,9 +12,10 @@ import { PermisosAgente } from './PermisosAgente'
 import { RamasAgente } from './RamasAgente'
 import { TrazasAgente } from './TrazasAgente'
 
-type Pestana = 'chat' | 'trazas' | 'memoria' | 'permisos' | 'credenciales' | 'comandos' | 'ramas' | 'evals'
+type Pestana = 'chat' | 'conversaciones' | 'trazas' | 'memoria' | 'permisos' | 'credenciales' | 'comandos' | 'ramas' | 'evals'
 const PESTANAS: { id: Pestana; nombre: string }[] = [
   { id: 'chat', nombre: 'Conversación' },
+  { id: 'conversaciones', nombre: 'Conversaciones' },
   { id: 'trazas', nombre: 'Trazas' },
   { id: 'memoria', nombre: 'Memoria' },
   { id: 'permisos', nombre: 'Permisos' },
@@ -33,6 +36,7 @@ export function Asistente({ datos, visible }: Props) {
   visibleRef.current = visible
   const agente = useAgente({ aLaVista: () => visibleRef.current }) // siempre montado: la conversación y sus eventos no se pierden al cambiar de pantalla
   const [pestana, setPestana] = useState<Pestana>('chat')
+  const trabajando = useEnVivo().filter((v) => v.estado === 'en_curso' && !v.lateral).length
   return (
     <main className="asistente" style={{ display: visible ? 'flex' : 'none' }}>
       <div className="ag-pestanas" role="tablist">
@@ -40,12 +44,23 @@ export function Asistente({ datos, visible }: Props) {
           <button key={p.id} role="tab" aria-selected={pestana === p.id} className={pestana === p.id ? 'on' : ''} onClick={() => setPestana(p.id)}>
             {p.nombre}
             {p.id === 'chat' && agente.enCurso && <span className="punto" />}
+            {p.id === 'conversaciones' && trabajando > 0 && <span className="insignia" title="Conversaciones trabajando ahora (en cualquier chat o desde el celular)">{trabajando}</span>}
           </button>
         ))}
       </div>
       <div className="ag-cuerpo">
         <div className="ag-vista" style={{ display: pestana === 'chat' ? 'flex' : 'none' }}>
           <ChatAgente datos={datos} agente={agente} />
+        </div>
+        <div className="ag-vista" style={{ display: pestana === 'conversaciones' ? 'flex' : 'none' }}>
+          <ConversacionesAsistente
+            datos={datos}
+            visible={visible && pestana === 'conversaciones'}
+            onAbrirEnChat={(id) => {
+              void agente.abrirSesion(id)
+              setPestana('chat')
+            }}
+          />
         </div>
         <div className="ag-vista scroll" style={{ display: pestana === 'trazas' ? 'flex' : 'none' }}>
           <TrazasAgente visible={visible && pestana === 'trazas'} />
