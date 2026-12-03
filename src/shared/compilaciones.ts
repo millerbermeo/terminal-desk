@@ -311,7 +311,7 @@ export const AJUSTES_POR_DEFECTO: Omit<AjustesCompilaciones, 'carpetaArtefactos'
   gradle: { xmx: '4g', metaspace: '1g', workers: null, daemon: false },
   rutas: {},
   limpiezaProgramada: 'nunca',
-  descargaMovilMaxMb: 150
+  descargaMovilMaxMb: 100
 }
 
 /** Memoria de Gradle sugerida según la RAM total del equipo (deja sitio a Metro, Node y el sistema). */

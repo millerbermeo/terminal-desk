@@ -25,6 +25,8 @@ export interface DepsModulosRemotos {
   equipos: Operador
   historial: Operador
   arranque: Operador
+  /** Compilaciones de apps móviles (más `descargar`: el artefacto al celular, con el tope de Ajustes). */
+  compilaciones: Operador
   credenciales: Operador
   chrome: Operador
   /** Operaciones de cuenta (`sesion:cuenta`) que tienen sentido desde el celular. */
@@ -303,6 +305,7 @@ export function crearModulosRemotos(d: DepsModulosRemotos): (modulo: string, op:
     equipos: d.equipos,
     historial: d.historial,
     arranque: d.arranque,
+    compilaciones: d.compilaciones,
     credenciales: d.credenciales,
     chrome: d.chrome,
     cuenta: d.cuenta,

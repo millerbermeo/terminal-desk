@@ -897,8 +897,10 @@ export class ServicioRemoto {
   /** `{ datos: Uint8Array, … }` → `{ descarga: { id, bytes, trozo }, … }`: el celular lo baja por trozos (los sobres tienen tope). */
   private binarioADescarga(controladorId: string, r: unknown): unknown {
     if (!r || typeof r !== 'object' || !((r as { datos?: unknown }).datos instanceof Uint8Array)) return r
-    const { datos, ...resto } = r as { datos: Uint8Array } & Record<string, unknown>
-    if (datos.length > MAX_DESCARGA_BYTES) throw new ErrorRemoto('El archivo es demasiado grande para bajarlo al celular.', 'entrada')
+    const { datos, limite, ...resto } = r as { datos: Uint8Array; limite?: unknown } & Record<string, unknown>
+    // Un módulo puede pedir un tope propio (las compilaciones: el de sus Ajustes), nunca más de 512 MB.
+    const tope = typeof limite === 'number' && limite > 0 ? Math.min(limite, 512 * 1024 * 1024) : MAX_DESCARGA_BYTES
+    if (datos.length > tope) throw new ErrorRemoto('El archivo es demasiado grande para bajarlo al celular.', 'entrada')
     const ahora = this.ahora()
     for (const [id, d] of this.descargas) if (d.caduca < ahora) this.descargas.delete(id)
     while (this.descargas.size >= 20) this.descargas.delete(this.descargas.keys().next().value as string)

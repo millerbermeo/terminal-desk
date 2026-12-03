@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Notification, session, shell, webContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { homedir, hostname } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import icono from '../../resources/icon.png?asset'
 import type { Proveedor, Recurso } from '@shared/modelos'
 import type { AccionNavegador } from '@shared/navegador'
@@ -48,7 +48,7 @@ import { FuenteArchivos, FuenteTareas, SincronizadorCuenta } from './servidor/sy
 import { DIR, MIGRACION_DATOS, rutasLocales, agregarProyectos, carpetaDeProyecto, cambiarCarpetaProyecto, cambiarModo, enlazarCarpetaExistente, fijarEquipoActual, migrarProyectosLocales, crearGrupo, eliminarGrupo, eliminarProyecto, moverProyectoAGrupo, renombrarGrupo, renombrarProyecto, leerProyectos, proyectosSinCarpeta, sugerirRutas, validarRuta } from './proyectos'
 import { configurarMcpTareas } from './core/tareas/mcp-config'
 import { ejecutarOperacionGit } from './core/git/operaciones'
-import { appendFile, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, readFile, stat, writeFile } from 'node:fs/promises'
 import { AlmacenJson } from './core/memory/almacen'
 import { ServicioApi } from './api/servicio'
 import { ejecutarOperacionApi } from './api/operaciones'
@@ -70,6 +70,7 @@ import { estadoMcpExterno, instalarMcpExterno, refrescarMcpExterno } from './mcp
 import type { ClienteMcpExterno } from '@shared/control-app'
 import { ServicioArranque } from './arranque/servicio'
 import { crearModuloCompilaciones } from './compilaciones/modulo'
+import { ControlCompilacionesIA } from './compilaciones/ia'
 import { HistorialComandos } from './historial-comandos'
 import { Registro } from './registro'
 import { cierreAnteriorInesperado, LimitadorRecargas, marcarCierreLimpio, marcarInicio, motivoRecuperable } from './estabilidad'
@@ -647,6 +648,8 @@ const controlApp = new ControlApp({
   notificar: (titulo, cuerpo) => mostrarNotificacion(titulo, cuerpo)
 })
 nucleo.conectarApp(controlApp, confirmarEnOdesk)
+// Compilaciones de apps móviles desde cualquier asistente (EAS nube, limpiar y borrar se confirman aquí con los tamaños reales).
+nucleo.conectarCompilaciones(new ControlCompilacionesIA(compilaciones, (pregunta, cliente) => confirmarEnOdesk(pregunta, cliente)))
 
 /**
  * Control de este equipo desde el celular (app móvil vinculada por QR). Apagado por defecto; todo lo que viaja va cifrado de
@@ -713,6 +716,16 @@ const modulosRemotos = crearModulosRemotos({
   equipos: (op, e) => ejecutarOperacionEquipos(equipos, depsEquipos, op, e),
   historial: (op, e) => ejecutarOperacionHistorial(historial, op, e),
   arranque: (op, e) => ejecutarOperacionArranque(arranque, op as never, e as never),
+  compilaciones: async (op, e) => {
+    if (op !== 'descargar') return compilaciones.operar(op as never, e as never)
+    // El artefacto al celular (APK, IPA…), con el tope de Ajustes → «Descarga al celular».
+    const id = typeof e.id === 'string' ? e.id : ''
+    const ruta = await compilaciones.servicio.rutaArtefacto(id)
+    const tope = (await compilaciones.operar('ajustes', {})).descargaMovilMaxMb * 1024 * 1024
+    const { size } = await stat(ruta)
+    if (size > tope) throw new Error(`El artefacto ocupa ${Math.round(size / 1048576)} MB y el tope de descarga al celular es ${Math.round(tope / 1048576)} MB (Compilaciones → Ajustes).`)
+    return { datos: new Uint8Array(await readFile(ruta)), nombre: basename(ruta), tipo: ruta.endsWith('.apk') ? 'application/vnd.android.package-archive' : 'application/octet-stream', bytes: size, limite: tope }
+  },
   credenciales: (op, e) => ejecutarOperacionCredenciales(op as 'listar' | 'guardar' | 'eliminar', e as never),
   chrome: (op, e) => ejecutarOperacionChrome(puenteChrome, { carpeta: carpetaChrome, abrirCarpeta: async () => '' }, op as NombreOperacionChrome, e),
   cuenta: (op, e) => operarCuenta(op as NombreOperacionCuenta, e),

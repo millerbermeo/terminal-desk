@@ -96,6 +96,17 @@ export const MODULOS_REMOTOS: Readonly<Record<string, Readonly<Record<string, Re
     detener: C('Detener servicios de arranque.'),
     eliminar: C('Borrar ese comando de arranque de la cuenta.')
   },
+  /** Compilaciones de apps móviles: ver y seguir es libre; lanzar, cancelar o instalar ejecuta en el PC (desbloqueo); borrar pide contraseña. */
+  compilaciones: {
+    estado: L, historial: L, opciones: L, resumen: L, log: L, entornos: L, dispositivos: L, diagnostico: L, almacenamiento: L,
+    previaLimpieza: L, ajustes: L, keystores: L, fijar: L,
+    // Las variables de un entorno pueden llevar claves: van desbloqueadas, como el cliente API.
+    variables: D,
+    iniciar: D, recompilar: D, cancelar: D, instalar: D, descargar: D,
+    limpiar: C((e) => `Limpiar en el PC: ${Array.isArray(e.categorias) ? e.categorias.map(s).join(', ') : 'cachés'} (${e.modo === 'papelera' ? 'a la papelera' : 'se borra definitivamente'}).`),
+    borrar: C((e) => `Borrar ${Array.isArray(e.ids) ? e.ids.length : 1} artefacto(s) compilado(s) del PC.`),
+    quitarDelHistorial: C('Quitar esas compilaciones del historial.')
+  },
   /** Credenciales de prueba (usuarios y contraseñas de las apps en desarrollo). */
   credenciales: { listar: D, guardar: D, eliminar: C('Borrar esa credencial de prueba.') },
   /** Biblioteca de agentes y skills de Claude Code y su activación por grupo o proyecto. */

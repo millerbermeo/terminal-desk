@@ -622,8 +622,10 @@ describe('seguridad de las herramientas', () => {
     const nombres = HERRAMIENTAS_ODESK.map((h) => h.nombre)
     // Excepciones: configuración de Odesk que se gestiona desde el chat (credenciales de prueba, comandos de arranque, comandos «/»,
     // grupos: borrar uno deja sus proyectos sin grupo, no borra proyectos ni carpetas).
-    // Borrar cualquiera pide confirmación siempre (`esDestructiva` / `confirmacionApp`); nada de git ni GitHub.
-    expect(nombres.filter((n) => /borrar|eliminar|descartar|forzar|reset|fusionar|merge|delete/i.test(n)).sort()).toEqual(['comando_eliminar', 'credenciales_eliminar', 'grupo_eliminar', 'servicio_eliminar'])
+    // Borrar cualquiera pide confirmación siempre (`esDestructiva` / `confirmacionApp`); nada de git ni GitHub. `compilaciones_borrar` solo
+    // borra artefactos compilados (APK/AAB/IPA) y lo confirma la persona en Odesk con nombres y tamaños (`compilaciones/ia.ts`).
+    expect(nombres.filter((n) => /borrar|eliminar|descartar|forzar|reset|fusionar|merge|delete/i.test(n)).sort()).toEqual(['comando_eliminar', 'compilaciones_borrar', 'credenciales_eliminar', 'grupo_eliminar', 'servicio_eliminar'])
+    expect(HERRAMIENTAS_ODESK.find((h) => h.nombre === 'compilaciones_borrar')?.riesgo).toBe('ejecucion')
     for (const n of ['comando_eliminar', 'grupo_eliminar', 'servicio_eliminar']) expect(confirmacionApp(n, {}), n).toBeTruthy()
     expect(new Set(nombres).size).toBe(nombres.length)
     for (const h of [...HERRAMIENTAS_GIT, ...HERRAMIENTAS_GITHUB]) expect(['lectura', 'escritura', 'ejecucion']).toContain(h.riesgo)

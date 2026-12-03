@@ -34,7 +34,7 @@ Rama `feat/compilaciones`, un commit por fase (`feat(compilaciones): …`). Cada
 - [x] **Fase 6 — dispositivos y diagnóstico.** `adb` (de `shared/movil.ts`), instalar APK, AAB con bundletool (jar cacheado),
   abrir tras instalar, conflicto de firma con desinstalación confirmada, `simctl`/`devicectl` en macOS. Diagnóstico de herramientas y
   recursos con instrucciones por sistema, «Copiar comando» y «Abrir en terminal».
-- [ ] **Fase 7 — integración.** Herramientas `compilaciones_*` (lectura/escritura/ejecución/confirmación), «Pedir ayuda al
+- [x] **Fase 7 — integración.** Herramientas `compilaciones_*` (lectura/escritura/ejecución/confirmación), «Pedir ayuda al
   Asistente», `MODULOS_REMOTOS`, notificaciones (sistema + push al celular) y pantalla en `../terminal-desk-mobile`.
 - [ ] **Fase 8 — cierre.** Analizador de errores completo, pulido visual, atajos, E2E (`pnpm e2e:compilaciones`), documentación
   (`CLAUDE.md`, `OBLIGATORIO.md`) y prueba real con `/home/dev/dev/chatbot-saas/mobile`.
