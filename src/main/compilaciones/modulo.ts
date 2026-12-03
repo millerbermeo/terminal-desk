@@ -67,7 +67,18 @@ export function crearModuloCompilaciones(o: OpcionesModulo): ModuloCompilaciones
       }
     },
     dialogos: o.dialogos,
-    comprobarBackend: pendiente('La comprobación del backend')
+    comprobarBackend: async (url) => {
+      if (!/^https?:\/\/[^\s]+$/i.test(url)) return { ok: false, detalle: 'No es una URL http(s).' }
+      const inicio = Date.now()
+      try {
+        // Cualquier respuesta HTTP (aunque sea 404) significa que el backend está escuchando en esa dirección.
+        const r = await fetch(url, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(5000) })
+        return { ok: true, detalle: `Responde (HTTP ${r.status}, ${Date.now() - inicio} ms)` }
+      } catch (err) {
+        const causa = (err as { cause?: { code?: string } }).cause?.code
+        return { ok: false, detalle: causa === 'ECONNREFUSED' ? 'Nada escucha en ese puerto' : causa === 'ENOTFOUND' ? 'No se encuentra el servidor' : (err as Error).name === 'TimeoutError' ? 'No responde (5 s)' : 'No responde' }
+      }
+    }
   }
   return {
     servicio,

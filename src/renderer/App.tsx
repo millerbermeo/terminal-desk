@@ -15,6 +15,8 @@ import { controlLlamada } from './chat/llamadas'
 import { Inicio } from './components/Inicio'
 import { Versiones } from './components/Versiones'
 import { Api } from './components/Api'
+import { Compilaciones } from './compilaciones/Compilaciones'
+import { iniciarAlmacenCompilaciones } from './compilaciones/almacen'
 import { Navegador } from './components/Navegador'
 import { NavegadorRapido, type ItemRapido } from './components/NavegadorRapido'
 import { useAtajosGlobales } from './atajos/useAtajosGlobales'
@@ -532,6 +534,8 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
     if (a.tipo === 'asistente-enviar') encolarExterno(p.id, a.mensaje)
   }
   useEffect(() => window.api.ia.onAccion((a) => void accionIa.current(a)), [])
+  // Compilaciones: el almacén vive aunque la sección esté cerrada (indicador de progreso en la barra lateral).
+  useEffect(() => iniciarAlmacenCompilaciones(), [])
   // «Ejecutar en terminal» de un bloque de código del Asistente (ya confirmado allí): se escribe en la terminal «⚡» del proyecto si sigue
   // viva y esperando órdenes; si no, se abre una nueva en la carpeta del proyecto. Nunca en la terminal de un CLI (Claude, Codex…).
   const terminalComandos = useRef(new Map<string, string>()) // proyectoId -> ptyId
@@ -880,6 +884,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
       <Llamada />
       <Versiones datos={datos} visible={vista === 'versiones'} onDatos={setDatos} avisos={avisosEquipos} />
       <Api visible={vista === 'api'} />
+      <Compilaciones datos={datos} visible={vista === 'compilaciones'} onPedirAyuda={(proyectoId, mensaje) => void accionIa.current({ tipo: 'asistente-enviar', proyectoId, mensaje })} />
       <Navegador visible={vista === 'navegador'} />
       <Servicios
         visible={vista === 'servicios'}

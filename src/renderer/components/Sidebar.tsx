@@ -4,6 +4,8 @@ import { proyectosConNombreRepetido, type DatosProyectos, type Proyecto, type Pr
 import { sinRaiz } from '../raizGrupo'
 import logo from '../assets/logo.png'
 import { useChat } from '../chat/almacen'
+import { resumenActivas, useCompilaciones } from '../compilaciones/almacen'
+import { IconoMartillo } from '../compilaciones/Iconos'
 import { IconoCarpeta, IconoAbrirTodas, IconoAgente, IconoChevron, IconoChispa, IconoEngranaje, IconoApi, IconoBuscar, IconoChat, IconoGitHub, IconoCelular, IconoGlobo, IconoInicio, IconoLibro, IconoMas, IconoNube, IconoPanelLateral, IconoRama, IconoRayo, IconoTareas, IconoTeclado, IconoUsuario } from './Iconos'
 
 interface Props {
@@ -60,6 +62,7 @@ const NAV: { grupo: string; items: ItemNav[] }[] = [
       { vista: 'tareas', icono: <IconoTareas />, texto: 'Tareas' },
       { vista: 'chat', icono: <IconoChat />, texto: 'Chat', titulo: 'Chat con otras cuentas: mensajes, archivos, notas de voz y llamadas' },
       { vista: 'versiones', icono: <IconoRama />, texto: 'Versiones' },
+      { vista: 'compilaciones', icono: <IconoMartillo />, texto: 'Compilaciones', titulo: 'Compilar apps móviles (Expo y React Native) para Android e iOS, instalarlas y gestionar el espacio' },
       { vista: 'api', icono: <IconoApi />, texto: 'Cliente API' },
       { vista: 'navegador', icono: <IconoGlobo />, texto: 'Navegador' }
     ]
@@ -110,7 +113,7 @@ function useBarraCompacta(): [boolean, boolean, () => void] {
   return [manual || estrecho, estrecho, alternar]
 }
 
-export type Vista = 'inicio' | 'chat' | 'terminales' | 'servicios' | 'config' | 'github' | 'remoto' | 'proveedores' | 'agentes' | 'asistente' | 'tareas' | 'versiones' | 'api' | 'navegador' | 'guia' | 'atajos'
+export type Vista = 'inicio' | 'chat' | 'terminales' | 'servicios' | 'config' | 'github' | 'remoto' | 'proveedores' | 'agentes' | 'asistente' | 'tareas' | 'versiones' | 'compilaciones' | 'api' | 'navegador' | 'guia' | 'atajos'
 
 interface MenuIA {
   proyecto: Proyecto
@@ -120,6 +123,7 @@ interface MenuIA {
 
 export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorProyecto, caidos, onNueva, onMulti, onAbrirCarpeta, onAgregarRuta, proveedores, onAbrirConProveedor, vista, onVista, pendientesAsistente, onAbrirAsistente, onArranque, enMarcha, serviciosActivos, email, onCuenta, pendientes, avisosPorProyecto, onClonarPendientes }: Props) {
   const chatNoLeidos = useChat().noLeidos
+  const compilando = resumenActivas(useCompilaciones().compilaciones)
   const [cerrados, setCerrados] = useState<Set<string>>(new Set())
   const [menu, setMenu] = useState<MenuIA | null>(null)
   const [compacta, forzada, alternarCompacta] = useBarraCompacta()
@@ -359,6 +363,15 @@ export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorP
                 <span className="item-icono">{i.icono}</span>
                 <span className="txt">{i.texto}</span>
                 {i.vista === 'servicios' && serviciosActivos > 0 && <span className="insignia" title="Servicios abiertos">{serviciosActivos}</span>}
+                {i.vista === 'compilaciones' && compilando.activas > 0 && (
+                  <span className="cmp-indicador" title={`${compilando.titulo ?? 'En cola'}${compilando.progreso !== undefined ? ` · ${Math.round(compilando.progreso * 100)} %` : ''} · ${compilando.activas} activa${compilando.activas > 1 ? 's' : ''}`} role="status" aria-label={`Compilando: ${Math.round((compilando.progreso ?? 0) * 100)} %`}>
+                    <svg viewBox="0 0 20 20" aria-hidden="true">
+                      <circle cx="10" cy="10" r="8" className="pista" />
+                      <circle cx="10" cy="10" r="8" className="avance" style={{ strokeDashoffset: 50.27 * (1 - (compilando.progreso ?? 0)) }} />
+                    </svg>
+                    {compilando.activas > 1 && <span>{compilando.activas}</span>}
+                  </span>
+                )}
                 {i.vista === 'chat' && chatNoLeidos > 0 && <span className="insignia" title="Mensajes sin leer">{chatNoLeidos > 99 ? '99+' : chatNoLeidos}</span>}
                 {i.vista === 'asistente' && pendientesAsistente > 0 && <span className="insignia" title="El asistente espera tu confirmación">{pendientesAsistente}</span>}
               </button>

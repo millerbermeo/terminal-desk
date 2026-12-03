@@ -20,7 +20,7 @@ Rama `feat/compilaciones`, un commit por fase (`feat(compilaciones): …`). Cada
   restauración de `eas.json` verificada por hash (también tras un cierre de golpe: diario en la carpeta de trabajo), historial en
   `~/.odesk-agent/compilaciones/` con `enCola`, canal `compilaciones:operar` + eventos `compilaciones:evento`/`compilaciones:datos`.
   Ayudante `entornoDeLogin()` en `plataforma.ts` (PATH, nvm, JAVA_HOME, ANDROID_HOME del shell de login).
-- [ ] **Fase 3 — pantalla.** Vista `compilaciones` (Sidebar/App): pestañas Nueva, En curso (cola + terminal con búsqueda, copiar y
+- [x] **Fase 3 — pantalla.** Vista `compilaciones` (Sidebar/App): pestañas Nueva, En curso (cola + terminal con búsqueda, copiar y
   descargar log), Historial; entornos y editor de variables; presets, «Repetir la última», resumen del perfil resuelto con secretos
   enmascarados; indicador en la barra lateral.
 - [ ] **Fase 4 — memoria y almacenamiento.** Trabajo en disco (`EAS_LOCAL_BUILD_WORKINGDIR`, `TMPDIR`/`TMP`/`TEMP`,

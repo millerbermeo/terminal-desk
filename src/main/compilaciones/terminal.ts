@@ -35,6 +35,7 @@ export class TerminalCompilacion {
   private cols = 120
   private rows = 30
   private secretos: string[] = []
+  private finLinea = true
 
   constructor(
     private readonly rutaLog: string,
@@ -63,11 +64,12 @@ export class TerminalCompilacion {
   /** Escribe una línea propia de Odesk (en cian) en la terminal y en el log. */
   linea(texto: string, tono: 'info' | 'ok' | 'error' = 'info'): void {
     const color = tono === 'ok' ? '32' : tono === 'error' ? '31' : '36'
-    this.emitir(`\r\n\x1b[${color}m› ${texto}\x1b[0m\r\n`)
+    this.emitir(`${this.finLinea ? '' : '\r\n'}\x1b[${color}m› ${texto}\x1b[0m\r\n`)
   }
 
   private emitir(bruto: string): void {
     const datos = taparValores(bruto, this.secretos)
+    if (datos) this.finLinea = datos.endsWith('\n')
     this.trozos.push(datos)
     this.largo += datos.length
     this.fin += datos.length
