@@ -332,12 +332,29 @@ try {
   paso('contraseña incorrecta → rechazada (verificada en el PC con sudo)', !malaClave.ok && malaClave.codigo === 'contrasena', JSON.stringify(malaClave))
   const vivas = await A.pedir('ejecuciones')
   paso('la ejecución sigue esperando con la solicitud pendiente', vivas.ok && vivas.datos.some((v) => v.ejecucionId === envSudo.datos.ejecucionId && v.pendientes.length === 1))
+
+  // ───────── Asistente → «Conversaciones» del PC: lo lanzado desde el celular se ve en vivo aunque ningún chat lo tenga abierto
+  const vivasPc = await hasta(async () => {
+    const s = await ev('window.api.core.vivas()')
+    return s.ejecuciones.some((v) => v.ejecucionId === envSudo.datos.ejecucionId && v.eventos.some((e) => e.tipo === 'solicitud_humana')) && s
+  }, 10000)
+  const vivaPc = vivasPc?.ejecuciones.find((v) => v.ejecucionId === envSudo.datos.ejecucionId)
+  paso('el PC sigue en vivo lo lanzado desde el celular (core:vivas)', vivaPc?.origen === 'celular' && vivaPc.estado === 'en_curso' && vivaPc.sesionId === env.datos.sesionId, JSON.stringify(vivaPc ?? {}).slice(0, 300))
+  const clic = (sel, texto) => ev(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => x.textContent.trim().startsWith(${JSON.stringify(texto)})); b?.click(); return Boolean(b) })()`)
+  paso('abre Asistente → Conversaciones', (await clic('.sidebar button', 'Asistente')) && (await clic('.ag-pestanas button', 'Conversaciones')))
+  const enLista = await hasta(() => ev(`document.querySelector('.cv-item.vivo')?.textContent ?? ''`), 10000)
+  paso('la lista «En vivo ahora» la muestra (desde el celular)', String(enLista).includes('desde el celular'), String(enLista))
+  await ev(`document.querySelector('.cv-item.vivo')?.click()`)
+  const enVisor = await hasta(() => ev(`(() => { const t = document.querySelector('.cv-visor')?.textContent ?? ''; return t.includes('PIDE-SUDO') && t.includes('En vivo desde el celular') ? t : '' })()`), 10000)
+  paso('…y al abrirla se ve en vivo (mensaje y estado)', Boolean(enVisor), String(enVisor).slice(0, 200))
   const ok = await A.pedir('responder', { solicitudId: sol?.datos.evento.solicitudId, aprobado: true, password: CLAVE_PC })
   paso('contraseña correcta → aprobada', ok.ok, JSON.stringify(ok))
   const finSudo = await A.esperar((m) => m.t === 'msg' && m.k === 'evt' && m.canal === 'asistente' && m.datos.evento.tipo === 'fin' && m.datos.evento.ejecucionId === envSudo.datos.ejecucionId, 30000)
   const permiso = volcado().find((x) => x.permiso)?.permiso
   paso('el CLI recibe el permiso con el comando reescrito a sudo -A', finSudo && permiso?.behavior === 'allow' && String(permiso.updatedInput?.command).includes('sudo -A'), JSON.stringify(permiso))
   paso('la contraseña nunca viaja en el comando', !JSON.stringify(volcado()).includes(CLAVE_PC))
+  const visorFin = await hasta(() => ev(`(() => { const t = document.querySelector('.cv-visor')?.textContent ?? ''; return t.includes('sudo aprobado') && !t.includes('En vivo desde') ? t : '' })()`), 15000, 300)
+  paso('al terminar, la vista muestra el resultado (una sola vez)', Boolean(visorFin) && visorFin.split('PIDE-SUDO').length === 2, String(visorFin).slice(0, 300))
 
   // ───────── Lo lanzado desde la interfaz del PC también se ve en el celular
   const desdePc = await ev(`window.api.core.ejecutar({prompt:'tarea lanzada en el PC', proyectoId:${JSON.stringify(idTienda)}})`)
@@ -345,6 +362,8 @@ try {
   paso('el celular ve una ejecución lanzada desde el PC', iniPc?.datos.ejecucion.origen === 'escritorio' && iniPc.datos.ejecucion.prompt === 'tarea lanzada en el PC', JSON.stringify(iniPc ?? {}).slice(0, 300))
   const finPc = await A.esperar((m) => m.t === 'msg' && m.k === 'evt' && m.canal === 'asistente' && m.datos.evento.tipo === 'fin' && m.datos.evento.ejecucionId === desdePc.ejecucionId, 30000)
   paso('…y su final', finPc?.datos.evento.estado === 'completado')
+  const pcEnVivas = (await ev('window.api.core.vivas()')).ejecuciones.find((v) => v.ejecucionId === desdePc.ejecucionId)
+  paso('«Conversaciones» del PC también sigue lo lanzado en el propio PC', pcEnVivas?.origen === 'escritorio' && pcEnVivas.estado === 'completado' && pcEnVivas.prompt === 'tarea lanzada en el PC', JSON.stringify(pcEnVivas ?? {}).slice(0, 200))
 
   // ───────── Herramientas de la app
   const h1 = await A.pedir('herramienta', { nombre: 'odesk_proyectos', args: {} })
