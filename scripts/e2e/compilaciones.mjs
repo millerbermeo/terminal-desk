@@ -238,6 +238,26 @@ try {
   paso('el historial lista las tres', (await op('historial', {})).length >= 3)
   await captura('5-historial')
 
+  // ───────── dispositivos: instalar el APK de la primera compilación
+  await ev(`window.dispatchEvent(new CustomEvent('odesk:compilaciones-ir', { detail: { pestana: 'dispositivos' } }))`)
+  paso('Dispositivos lista el teléfono USB, el emulador y el que falta autorizar', await hasta(async () => /SM A525M/.test(await texto()) && /Pixel 8/.test(await texto()) && /unauthorized/.test(await texto()), 15000))
+  await captura('8-dispositivos')
+  const inst = await op('instalar', { id: activa.id, dispositivo: 'R58M123ABC', abrir: true })
+  paso('instala el APK en el teléfono y lo abre', inst.ok === true && /install -r/.test(readFileSync(join(INFORME, 'adb.log'), 'utf8')) && /monkey -p com\.tienda\.movil/.test(readFileSync(join(INFORME, 'adb.log'), 'utf8')), inst.mensaje)
+  writeFileSync(join(INFORME, 'conflicto'), '')
+  const conf = await op('instalar', { id: activa.id, dispositivo: 'R58M123ABC' })
+  paso('con otra firma instalada avisa y NO desinstala sola', conf.ok === false && conf.codigo === 'conflicto-firma' && existsSync(join(INFORME, 'conflicto')))
+  const conf2 = await op('instalar', { id: activa.id, dispositivo: 'R58M123ABC', desinstalarAntes: true })
+  paso('con confirmación desinstala la anterior e instala', conf2.ok === true && /uninstall com\.tienda\.movil/.test(readFileSync(join(INFORME, 'adb.log'), 'utf8')))
+
+  // ───────── diagnóstico
+  await ev(`window.dispatchEvent(new CustomEvent('odesk:compilaciones-ir', { detail: { pestana: 'diagnostico' } }))`)
+  paso('Diagnóstico revisa herramientas, EAS, Android y recursos', await hasta(async () => /Android SDK/.test(await texto()) && /eas-cli/.test(await texto()) && /RAM/.test(await texto()), 60000))
+  const diag = await op('diagnostico', { proyectoId })
+  paso('ve eas-cli 22 (cumple >= 18.7.0) y la sesión de EAS', diag.find((c) => c.id === 'eas-cli')?.estado === 'ok' && diag.find((c) => c.id === 'eas-sesion')?.estado === 'ok', JSON.stringify(diag.filter((c) => c.grupo === 'eas')))
+  paso('Java 17 del binario falso y licencias aceptadas', diag.find((c) => c.id === 'java')?.estado === 'ok' && diag.find((c) => c.id === 'licencias')?.estado === 'ok')
+  await captura('9-diagnostico')
+
   // ───────── almacenamiento y ajustes
   await ev(`window.dispatchEvent(new CustomEvent('odesk:compilaciones-ir', { detail: { pestana: 'almacenamiento' } }))`)
   const midio = await hasta(async () => /Libre donde se compila/i.test(await texto()) && /Caché de Gradle/.test(await texto()), 60000)

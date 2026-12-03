@@ -246,3 +246,29 @@
 .cmp-keystore-form { display: flex; flex-direction: column; gap: 6px; max-width: 560px; }
 .cmp-keystore-form input { height: 30px; }
 @media (max-width: 720px) { .cmp-campo { grid-template-columns: 1fr; } .cmp-campo > .ayuda { grid-column: 1; } }
+
+/* ---------- Dispositivos ---------- */
+.cmp-dispositivos, .cmp-diag { max-width: 980px; margin-inline: auto; display: flex; flex-direction: column; gap: var(--e4); }
+.cmp-dispositivos-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cmp-dispositivos-lista li { display: flex; align-items: center; gap: var(--e3); padding: 10px 12px; border-radius: var(--radio-lg); background: var(--bg-elevado); border: 1px solid var(--borde); }
+.cmp-dispositivos-lista li.no-listo { background: transparent; border-style: dashed; }
+.cmp-dispositivos-lista li button { display: inline-flex; align-items: center; gap: 6px; }
+.cmp-dispositivo-texto { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cmp-dispositivo-texto > span { font-size: 11.5px; color: var(--texto-tenue); overflow-wrap: anywhere; }
+.cmp-dispositivo-ayuda { color: var(--aviso) !important; line-height: 1.45; }
+.cmp-dispositivo-texto .chip { align-self: flex-start; white-space: normal; }
+
+/* ---------- Diagnóstico ---------- */
+.cmp-diag-cab { display: flex; align-items: center; gap: var(--e2); flex-wrap: wrap; }
+.cmp-diag-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--borde-tenue); border-radius: var(--radio-lg); overflow: hidden; }
+.cmp-diag-lista li { display: flex; align-items: flex-start; gap: var(--e3); padding: 10px var(--e4); background: var(--bg-sutil); }
+.cmp-diag-lista li + li { border-top: 1px solid var(--borde-tenue); }
+.cmp-diag-icono { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-size: 12px; font-weight: 700; }
+.cmp-diag-icono.ok { background: var(--ok-suave); color: var(--ok); }
+.cmp-diag-icono.aviso { background: var(--aviso-suave); color: var(--aviso); }
+.cmp-diag-icono.error { background: var(--error-suave); color: var(--error); }
+.cmp-diag-icono.omitida { background: var(--bg-hover); color: var(--texto-tenue); }
+.cmp-diag-texto { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.cmp-diag-texto > span { font-size: 12px; color: var(--texto-suave); overflow-wrap: anywhere; }
+.cmp-diag-solucion { color: var(--texto) !important; }
+.cmp-diag-texto button { display: inline-flex; align-items: center; gap: 6px; }

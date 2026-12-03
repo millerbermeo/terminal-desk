@@ -17,7 +17,7 @@ interface Props {
 }
 
 function ejecutarEnTerminal(proyectoId: string, comando: string): void {
-  window.dispatchEvent(new CustomEvent<DetalleEjecutarEnTerminal>(EVENTO_EJECUTAR_EN_TERMINAL, { detail: { proyectoId, comando } }))
+  window.dispatchEvent(new CustomEvent<DetalleEjecutarEnTerminal>(EVENTO_EJECUTAR_EN_TERMINAL, { detail: { proyectoId, comando, soloEscribir: true } }))
 }
 
 function useAhora(activo: boolean): number {

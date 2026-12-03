@@ -147,9 +147,19 @@ export async function infoVersion(dir: string, env: NodeJS.ProcessEnv, tipo: App
   const gradle = await readFile(join(dir, 'android', 'app', 'build.gradle'), 'utf8').catch(() => '')
   const manifiesto = await readFile(join(dir, 'android', 'app', 'src', 'main', 'AndroidManifest.xml'), 'utf8').catch(() => '')
   const v = versionGradle(gradle)
-  const app = await leerJson<{ expo?: { version?: string } }>(join(dir, 'app.json'))
+  const app = await leerJson<{ expo?: { version?: string; android?: { package?: string; versionCode?: number }; ios?: { buildNumber?: string } } }>(join(dir, 'app.json'))
+  const deApp = app?.expo
   const cleartext = /usesCleartextTraffic="true"/.test(manifiesto) ? true : manifiesto ? false : undefined
-  return { ...base, ...(v.version ?? app?.expo?.version ?? pkg?.version ? { version: v.version ?? app?.expo?.version ?? pkg?.version } : {}), ...(v.versionCode !== undefined ? { versionCode: v.versionCode } : {}), ...(cleartext !== undefined ? { cleartext } : {}) }
+  const versionCode = v.versionCode ?? deApp?.android?.versionCode
+  const paquete = /applicationId\s*[= ]\s*["']([^"']+)["']/.exec(gradle)?.[1] ?? deApp?.android?.package
+  return {
+    ...base,
+    ...(v.version ?? deApp?.version ?? pkg?.version ? { version: v.version ?? deApp?.version ?? pkg?.version } : {}),
+    ...(versionCode !== undefined ? { versionCode } : {}),
+    ...(deApp?.ios?.buildNumber ? { buildNumber: deApp.ios.buildNumber } : {}),
+    ...(paquete ? { paquete } : {}),
+    ...(cleartext !== undefined ? { cleartext } : {})
+  }
 }
 
 /** Fecha de modificación (para cachés). */

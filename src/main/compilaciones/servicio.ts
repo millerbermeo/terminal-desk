@@ -812,6 +812,15 @@ export class ServicioCompilaciones {
     return c.artefacto.ruta
   }
 
+  /** La app de un proyecto (la pedida, la recordada o la primera) con su carpeta: para el diagnóstico. */
+  async appDe(proyectoId: string, app?: string): Promise<{ app: AppDetectada; carpeta: string } | undefined> {
+    const p = await this.d.proyecto(proyectoId)
+    const apps = await this.apps(p.ruta)
+    const recordada = (await this.d.almacen.datosProyecto(proyectoId)).app
+    const a = apps.find((x) => x.ruta === app) ?? apps.find((x) => x.ruta === recordada) ?? apps[0]
+    return a ? { app: a, carpeta: carpetaDeApp(p.ruta, a.ruta) } : undefined
+  }
+
   async compilacionPorId(id: string): Promise<Compilacion | undefined> {
     return this.compilacion(id)
   }

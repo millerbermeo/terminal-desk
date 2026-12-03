@@ -541,7 +541,8 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
   const terminalComandos = useRef(new Map<string, string>()) // proyectoId -> ptyId
   useEffect(() => {
     const alPedir = (e: Event): void => {
-      const { proyectoId, comando } = (e as CustomEvent<DetalleEjecutarEnTerminal>).detail
+      const { proyectoId, comando, soloEscribir } = (e as CustomEvent<DetalleEjecutarEnTerminal>).detail
+      const fin = soloEscribir ? '' : '\r'
       void (async () => {
         const p = datosRef.current.proyectos.find((x) => x.id === proyectoId)
         if (!p || !comando.trim()) return
@@ -552,7 +553,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
           cambiar(celda.v.id, (v) => ({ ...v, activa: celda.t.id }))
           setVentanaActiva(celda.v.id)
           setVista('terminales')
-          window.api.terminal.escribir(previo, `${comando}\r`)
+          window.api.terminal.escribir(previo, `${comando}${fin}`)
           return
         }
         const ptyId = await window.api.terminal.crear({ cwd: p.ruta, proyectoId: p.id, cols: 120, rows: 30 })
@@ -560,7 +561,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
         const ventana = ventanasRef.current.find((v) => v.id === id)
         agregar(id, nombre, [{ ...nuevaTerminal(tituloUnico(`⚡ ${p.nombre}`, ventana?.terminales ?? []), p.ruta, undefined, p.id), ptyId }])
         // El shell lee lo que se escribe aunque aún esté cargando su configuración: se deja un margen para que el prompt salga antes.
-        setTimeout(() => window.api.terminal.escribir(ptyId, `${comando}\r`), 600)
+        setTimeout(() => window.api.terminal.escribir(ptyId, `${comando}${fin}`), 600)
       })()
     }
     window.addEventListener(EVENTO_EJECUTAR_EN_TERMINAL, alPedir)

@@ -4,6 +4,8 @@ import { isAbsolute, join } from 'node:path'
 import { gradleSugerido, type DatosCompilacion, type EventoCompilaciones, type NombreOperacionCompilaciones, type OperacionesCompilaciones } from '@shared/compilaciones'
 import { AlmacenCompilaciones, type CifradorSecretos } from './almacen'
 import { ServicioAlmacenamiento } from './almacenamiento'
+import { diagnosticar } from './diagnostico'
+import { ServicioDispositivos } from './dispositivos'
 import { carpetasPorDefecto, discoLibre, enRam, entornoBase, ramTotal } from './entorno'
 import { motorEasLocal } from './motores/eas-local'
 import { motorEasNube } from './motores/eas-nube'
@@ -70,11 +72,9 @@ export function crearModuloCompilaciones(o: OpcionesModulo): ModuloCompilaciones
     xcode: async () => existsSync('/Applications/Xcode.app'),
     liberable: () => alm.liberable()
   })
+  const dispositivos = new ServicioDispositivos({ entorno: async () => entornoBase(await almacen.ajustes()), ajustes: () => almacen.ajustes(), compilacion: (id) => servicio.compilacionPorId(id) })
   servicio.comprobarBorrado = (r) => alm.comprobar(r)
   servicio.alBorrar = (e) => alm.anotar({ ...e, origen: 'compilaciones' })
-  const pendiente = (que: string) => async (): Promise<never> => {
-    throw new Error(`${que} todavía no está disponible.`)
-  }
   const deps: DepsOperaciones = {
     servicio,
     almacenamiento: {
@@ -87,8 +87,13 @@ export function crearModuloCompilaciones(o: OpcionesModulo): ModuloCompilaciones
       limpiar: (c, m) => alm.limpiar(c, m),
       gradleBloque: async (aplicar) => ({ ...(await alm.gradleBloque(aplicar)), sugerido: gradleSugerido(ramTotal(), cpus().length), ramTotal: ramTotal() })
     },
-    dispositivos: { listar: pendiente('Dispositivos'), instalar: pendiente('Dispositivos') },
-    diagnostico: pendiente('Diagnóstico'),
+    dispositivos: { listar: (p) => dispositivos.listar(p), instalar: (id, serie, abrir, desinstalar) => dispositivos.instalar(id, serie, abrir, desinstalar) },
+    diagnostico: (proyectoId, app) =>
+      diagnosticar({
+        entorno: async () => entornoBase(await almacen.ajustes()),
+        ajustes: () => almacen.ajustes(),
+        ...(proyectoId ? { app: () => servicio.appDe(proyectoId, app) } : {})
+      }),
     ajustes: () => almacen.ajustes(),
     guardarAjustes: async (a) => {
       if (a.carpetaTrabajo && (await enRam(a.carpetaTrabajo))) throw new Error('Esa carpeta está en RAM (tmpfs): compilar ahí agota la memoria. Elige una carpeta en disco.')

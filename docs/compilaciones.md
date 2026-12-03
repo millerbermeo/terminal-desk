@@ -31,7 +31,7 @@ Rama `feat/compilaciones`, un commit por fase (`feat(compilaciones): …`). Cada
 - [x] **Fase 5 — más motores y iOS.** Gradle directo (copia respetando `.gitignore`, dependencias, `expo prebuild`, firma con
   `ORG_GRADLE_PROJECT_android.injected.signing.*`, debug sin keystore), EAS nube (log en vivo, `eas build:view --json`, descarga con
   progreso), iOS (EAS local y `xcodebuild` en macOS, EAS nube en todos) y formatos de iOS.
-- [ ] **Fase 6 — dispositivos y diagnóstico.** `adb` (de `shared/movil.ts`), instalar APK, AAB con bundletool (jar cacheado),
+- [x] **Fase 6 — dispositivos y diagnóstico.** `adb` (de `shared/movil.ts`), instalar APK, AAB con bundletool (jar cacheado),
   abrir tras instalar, conflicto de firma con desinstalación confirmada, `simctl`/`devicectl` en macOS. Diagnóstico de herramientas y
   recursos con instrucciones por sistema, «Copiar comando» y «Abrir en terminal».
 - [ ] **Fase 7 — integración.** Herramientas `compilaciones_*` (lectura/escritura/ejecución/confirmación), «Pedir ayuda al

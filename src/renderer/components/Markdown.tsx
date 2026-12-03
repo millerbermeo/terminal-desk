@@ -9,6 +9,8 @@ export const EVENTO_EJECUTAR_EN_TERMINAL = 'odesk:terminal-ejecutar'
 export interface DetalleEjecutarEnTerminal {
   proyectoId: string
   comando: string
+  /** Solo escribirlo, sin pulsar Intro: la persona lo revisa y lo lanza (Compilaciones: diagnóstico y errores, p. ej. con sudo). */
+  soloEscribir?: boolean
 }
 
 /** Lo que el chat ofrece a los botones de acción: enviar un mensaje como si lo escribiera la persona (con los permisos de siempre). */

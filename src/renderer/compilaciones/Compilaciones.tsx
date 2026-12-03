@@ -4,6 +4,8 @@ import type { DatosProyectos } from '@shared/modelos'
 import { useCompilaciones } from './almacen'
 import { Ajustes } from './Ajustes'
 import { Almacenamiento } from './Almacenamiento'
+import { Diagnostico } from './Diagnostico'
+import { Dispositivos } from './Dispositivos'
 import type { DestinoArreglo } from './Detalle'
 import { EnCurso, Historial } from './Listas'
 import { Nueva } from './Nueva'
@@ -17,7 +19,7 @@ interface Props {
   onPedirAyuda(proyectoId: string, mensaje: string): void
 }
 
-const PESTANAS: PestanaCompilaciones[] = ['nueva', 'curso', 'historial', 'almacenamiento', 'ajustes']
+const PESTANAS: PestanaCompilaciones[] = ['nueva', 'curso', 'historial', 'dispositivos', 'almacenamiento', 'diagnostico', 'ajustes']
 
 const NOMBRES: Record<PestanaCompilaciones, string> = {
   nueva: 'Nueva',
@@ -37,7 +39,7 @@ export function Compilaciones({ datos, visible, onPedirAyuda }: Props) {
   const { compilaciones, cargado } = useCompilaciones()
   const [pestana, setPestana] = useState<PestanaCompilaciones>('nueva')
   const [seleccion, setSeleccion] = useState<string | null>(null)
-  const [, setParaDispositivos] = useState<string | undefined>()
+  const [paraDispositivos, setParaDispositivos] = useState<string | undefined>()
   const activas = compilaciones.filter((c) => esActiva(c.estado)).length
   const pestanas = PESTANAS
 
@@ -85,7 +87,9 @@ export function Compilaciones({ datos, visible, onPedirAyuda }: Props) {
           />
         )}
         {pestana === 'curso' && <EnCurso compilaciones={compilaciones} cargado={cargado} seleccion={seleccion} onSeleccion={setSeleccion} onIrA={irA} onNueva={() => setPestana('nueva')} onPedirAyuda={onPedirAyuda} />}
+        {pestana === 'dispositivos' && <Dispositivos visible={visible} {...(paraDispositivos ? { compilacionInicial: paraDispositivos } : {})} />}
         {pestana === 'almacenamiento' && <Almacenamiento />}
+        {pestana === 'diagnostico' && <Diagnostico proyectos={datos.proyectos} />}
         {pestana === 'ajustes' && <Ajustes />}
         {pestana === 'historial' && <Historial compilaciones={compilaciones} cargado={cargado} seleccion={seleccion} onSeleccion={setSeleccion} onIrA={irA} onNueva={() => setPestana('nueva')} onPedirAyuda={onPedirAyuda} />}
       </div>
