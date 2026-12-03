@@ -22,6 +22,7 @@ import { NavegadorRapido, type ItemRapido } from './components/NavegadorRapido'
 import { useAtajosGlobales } from './atajos/useAtajosGlobales'
 import { VISTAS_RAPIDAS, formatearCombo } from '@shared/atajos'
 import { escucharSolicitudes, useSolicitudes } from './agente/solicitudes'
+import { atenderDecodificacionesRemotas } from './agente/grabadora'
 import { ArranqueProyecto } from './components/ArranqueProyecto'
 import { sinRaiz } from './raizGrupo'
 import { EVENTO_IR_A_ARCHIVO, type DestinoArchivo } from './irArchivo'
@@ -157,6 +158,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
   if (vista === 'guia' && !guiaAbierta) setGuiaAbierta(true)
   const solicitudes = useSolicitudes()
   useEffect(() => escucharSolicitudes(), [])
+  useEffect(() => atenderDecodificacionesRemotas(), [])
   const [proveedores, setProveedores] = useState<ProveedorEstado[]>([])
   const [biblioteca, setBiblioteca] = useState<BibliotecaAgentes>({ recursos: [], activaciones: { proyectos: {}, grupos: {} } })
   const [porCerrar, setPorCerrar] = useState<string | null>(null)

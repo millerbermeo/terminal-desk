@@ -173,7 +173,9 @@ export const MODULOS_REMOTOS: Readonly<Record<string, Readonly<Record<string, Re
     quitarSitio: L
   },
   /** Navegador integrado del PC: servidores locales detectados (las acciones van por las herramientas `navegador_*`). */
-  navegador: { puertos: L }
+  navegador: { puertos: L },
+  /** Dictado por voz del chat del celular: se transcribe en el PC (Whisper local) y el texto vuelve al campo, sin enviarse. */
+  voz: { estado: L, transcribir: L }
 }
 
 /** Política de una operación (`undefined` = no permitida desde el celular). */

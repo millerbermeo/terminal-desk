@@ -326,6 +326,22 @@ const dependenciasNavegador = (): DependenciasGrabadora => ({
   }
 })
 
+/**
+ * Dictado desde el celular: main manda aquí su grabación (m4a…) para pasarla a PCM 16 kHz con el mismo `decodificar` del dictado del
+ * escritorio, y luego la transcribe con Whisper. Solo la ventana principal recibe estas peticiones.
+ */
+export function atenderDecodificacionesRemotas(): () => void {
+  const { decodificar } = dependenciasNavegador()
+  return window.api.voz.alPedirDecodificar(({ id, audio }) => {
+    decodificar(new Blob([audio as Uint8Array<ArrayBuffer>]))
+      .then(
+        (pcm) => window.api.voz.responderDecodificar(id, pcm),
+        (e: unknown) => window.api.voz.responderDecodificar(id, null, e instanceof Error ? e.message : String(e))
+      )
+      .catch(() => undefined)
+  })
+}
+
 /** Grabadora de la interfaz: una por chat. Al desmontar se cancela (el micrófono nunca queda abierto). */
 export function useGrabadora(alTexto: (t: TextoDictado) => void, alParcial?: (texto: string | null) => void) {
   const alTextoRef = useRef(alTexto)

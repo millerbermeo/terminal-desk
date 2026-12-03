@@ -51,9 +51,70 @@ export function crearMotorWhisper(dirModelos: string): MotorVoz {
   }
 }
 
+/** Tope del audio comprimido que llega del celular (3 min en AAC de alta calidad ocupan ~3 MB). */
+export const MAX_AUDIO_REMOTO_BYTES = 8 * 1024 * 1024
+
+/**
+ * Audio comprimido (la nota m4a del celular…) → PCM mono 16 kHz. Node no trae decodificador de audio, así que se lo pide a la
+ * ventana principal, que lo decodifica con Web Audio igual que el dictado del escritorio (`grabadora.ts#decodificar`).
+ */
+export class DecodificadorPorVentana {
+  private readonly pendientes = new Map<string, { ok(pcm: Float32Array): void; mal(e: Error): void; reloj: ReturnType<typeof setTimeout> }>()
+  private siguiente = 0
+
+  /** `enviar` manda la petición a la ventana; devuelve `false` si no hay ventana que la atienda. */
+  constructor(
+    private readonly enviar: (id: string, audio: Uint8Array) => boolean,
+    private readonly esperaMs = 30_000
+  ) {}
+
+  decodificar(audio: Uint8Array): Promise<Float32Array> {
+    const id = `d${++this.siguiente}`
+    return new Promise<Float32Array>((ok, mal) => {
+      const reloj = setTimeout(() => {
+        this.pendientes.delete(id)
+        mal(new Error('La ventana de Odesk Code no respondió a tiempo.'))
+      }, this.esperaMs)
+      this.pendientes.set(id, { ok, mal, reloj })
+      if (!this.enviar(id, audio)) this.responder(id, null, 'La ventana de Odesk Code no está abierta.')
+    })
+  }
+
+  /** Respuesta de la ventana: el PCM o el motivo del fallo. Un id desconocido (ya caducó) se ignora. */
+  responder(id: unknown, pcm: unknown, error?: unknown): void {
+    const p = typeof id === 'string' ? this.pendientes.get(id) : undefined
+    if (!p) return
+    this.pendientes.delete(id as string)
+    clearTimeout(p.reloj)
+    if (pcm instanceof Float32Array) p.ok(pcm)
+    else p.mal(new Error(typeof error === 'string' && error ? error.slice(0, 300) : 'No se pudo leer el audio.'))
+  }
+}
+
 /** Dictado: el audio se transcribe en este equipo. Nada sale a internet salvo la descarga única del modelo. */
 export class ServicioVoz {
-  constructor(private readonly motor: MotorVoz) {}
+  constructor(
+    private readonly motor: MotorVoz,
+    /** Para el audio comprimido del celular (`transcribirAudio`). Sin él, solo se admite PCM. */
+    private readonly decodificar?: (audio: Uint8Array) => Promise<Float32Array>
+  ) {}
+
+  /**
+   * Dictado desde el celular: llega el archivo grabado (m4a…), se convierte a PCM en este equipo y se transcribe igual que el del
+   * escritorio. Solo devuelve el texto: el celular lo deja en el campo para editarlo, sin enviarlo.
+   */
+  async transcribirAudio(audio: unknown, idioma?: unknown): Promise<ResultadoVoz> {
+    if (!(audio instanceof Uint8Array) || !this.decodificar) return { ok: false, codigo: 'VOZ_FORMATO', mensaje: 'Formato de audio no admitido.' }
+    if (audio.length === 0) return { ok: false, codigo: 'VOZ_VACIO', mensaje: 'La grabación está vacía.' }
+    if (audio.length > MAX_AUDIO_REMOTO_BYTES) return { ok: false, codigo: 'VOZ_DURACION', mensaje: 'La grabación es demasiado larga.' }
+    let pcm: Float32Array
+    try {
+      pcm = await this.decodificar(audio)
+    } catch (err) {
+      return { ok: false, codigo: 'VOZ_FORMATO', mensaje: `No se pudo leer el audio en el PC. ${err instanceof Error ? err.message : ''}`.trim() }
+    }
+    return this.transcribir(pcm, (pcm.length / MUESTREO_VOZ) * 1000, idioma)
+  }
 
   estado(): EstadoVoz {
     return { ok: true, maxSegundos: LIMITES_GRABACION.maxMs / 1000, modeloListo: this.motor.listo() }

@@ -63,6 +63,8 @@ export interface DepsModulosRemotos {
   ajustes: { leer(clave: string): Promise<unknown>; fijar(clave: string, cambios: E): Promise<unknown> }
   mcpExterno: { estado(): Promise<unknown>; instalar(cliente: string, instalar: boolean): Promise<unknown> }
   puertos(): Promise<unknown>
+  /** Dictado por voz: el celular sube su grabación y este equipo la transcribe con su Whisper (solo el texto, no envía nada). */
+  voz: { estado(): unknown; transcribirAudio(audio: Uint8Array, idioma?: unknown): Promise<unknown> }
 }
 
 const t = (v: unknown, max = 4000): string => (typeof v === 'string' ? v.slice(0, max) : typeof v === 'number' ? String(v) : '')
@@ -318,6 +320,15 @@ export function crearModulosRemotos(d: DepsModulosRemotos): (modulo: string, op:
     mcpExterno,
     navegador: async (op) => {
       if (op === 'puertos') return d.puertos()
+      throw new Error(`Operación desconocida: ${op}`)
+    },
+    voz: async (op, e) => {
+      if (op === 'estado') return d.voz.estado()
+      if (op === 'transcribir') {
+        // `datos` lo pone `operar` con el archivo subido antes (`subida`).
+        if (!(e.datos instanceof Uint8Array)) throw new Error('Falta la grabación.')
+        return d.voz.transcribirAudio(e.datos, e.idioma)
+      }
       throw new Error(`Operación desconocida: ${op}`)
     }
   }

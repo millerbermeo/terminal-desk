@@ -37,7 +37,7 @@ import { Repositorio } from './core/git/repositorio'
 import { importarProyectosLocales } from './servidor/importar'
 import { iniciarSesionGoogle } from './servidor/google'
 import { ErrorServidor, ErrorSesion, servidor } from './servidor/cliente'
-import { ServicioVoz, crearMotorWhisper } from './voz'
+import { DecodificadorPorVentana, ServicioVoz, crearMotorWhisper } from './voz'
 import { servidorPorDefecto } from './servidor/por-defecto'
 import { cifradorDelSistema } from './cifrador'
 import { type CredencialesSesion, type EstadoSesion, type NombreOperacionCuenta, type ResultadoBoveda, type ResultadoPaso, type ResultadoSesion } from '@shared/sesion'
@@ -701,6 +701,13 @@ const servicioRemoto = new ServicioRemoto({
   modulos: (modulo, op, entrada) => modulosRemotos(modulo, op, entrada)
 })
 ganchoRemoto.emitir = (canal, datos) => servicioRemoto.emitirModulo(canal, datos)
+// Dictado: el del escritorio llega ya en PCM; el del celular llega comprimido y lo decodifica la ventana principal (Web Audio).
+const decodificadorVoz = new DecodificadorPorVentana((id, audio) => {
+  if (!principal || principal.isDestroyed()) return false
+  principal.webContents.send(Canales.vozDecodificarPedir, { id, audio })
+  return true
+})
+const voz = new ServicioVoz(crearMotorWhisper(join(DIR, 'modelos')), (audio) => decodificadorVoz.decodificar(audio))
 const modulosRemotos = crearModulosRemotos({
   nucleo,
   tareas: (op, e) => ejecutarOperacionTareas(nucleo.tareas, op, e),
@@ -756,7 +763,8 @@ const modulosRemotos = crearModulosRemotos({
   proveedores: { listar: () => listarProveedores(), guardar: (p) => guardarProveedor(p), eliminar: (id) => eliminarProveedor(id) },
   ajustes: { leer: (clave) => leerAjustes(clave), fijar: (clave, cambios) => fijarAjustes(clave, cambios as never) },
   mcpExterno: { estado: () => estadoMcpExterno(), instalar: (cliente, instalar) => instalarMcpExterno(cliente as ClienteMcpExterno, instalar) },
-  puertos: () => servidoresLocales()
+  puertos: () => servidoresLocales(),
+  voz: { estado: () => voz.estado(), transcribirAudio: (audio, idioma) => voz.transcribirAudio(audio, idioma) }
 })
 nucleo.alEscribirIA = (momento, proyectoId, ruta, meta) => {
   const hecho = momento === 'antes' ? historial.antesDeEscribir(proyectoId, ruta) : historial.despuesDeEscribir(proyectoId, ruta, 'ia', meta)
@@ -1016,9 +1024,12 @@ function registrarIpc(): void {
     throw new Error('Operación no válida')
   })
   ipcMain.handle(Canales.historialOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionHistorial(historial, op, entrada))
-  const voz = new ServicioVoz(crearMotorWhisper(join(DIR, 'modelos')))
   ipcMain.handle(Canales.vozEstado, () => voz.estado())
   ipcMain.handle(Canales.vozTranscribir, (_e, pcm: unknown, duracionMs: unknown, idioma: unknown) => voz.transcribir(pcm, Number(duracionMs) || 0, idioma))
+  // Solo la ventana principal recibe las peticiones de decodificar: una respuesta de otra ventana se ignora.
+  ipcMain.handle(Canales.vozDecodificarRespuesta, (e, id: unknown, pcm: unknown, error: unknown) => {
+    if (principal && !principal.isDestroyed() && e.sender.id === principal.webContents.id) decodificadorVoz.responder(id, pcm, error)
+  })
   ipcMain.handle(Canales.arranqueOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionArranque(arranque, op as never, entrada as never))
   ipcMain.handle(Canales.compilacionesOperar, (_e, op: string, entrada: unknown) => compilaciones.operar(op as never, entrada as never))
   // Notificación del sistema pedida por la interfaz (el Asistente terminó). Al pulsarla, la ventana que la pidió vuelve al frente y se le

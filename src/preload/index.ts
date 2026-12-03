@@ -108,7 +108,9 @@ const api: ApiCentro = {
   },
   voz: {
     estado: () => ipcRenderer.invoke(Canales.vozEstado),
-    transcribir: (pcm, duracionMs, idioma) => ipcRenderer.invoke(Canales.vozTranscribir, pcm, duracionMs, idioma)
+    transcribir: (pcm, duracionMs, idioma) => ipcRenderer.invoke(Canales.vozTranscribir, pcm, duracionMs, idioma),
+    alPedirDecodificar: (cb) => suscribir<{ id: string; audio: Uint8Array }>(Canales.vozDecodificarPedir, cb),
+    responderDecodificar: (id, pcm, error) => ipcRenderer.invoke(Canales.vozDecodificarRespuesta, id, pcm, error)
   },
   notificaciones: {
     mostrar: (n) => ipcRenderer.invoke(Canales.notificacionMostrar, n),

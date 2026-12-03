@@ -123,6 +123,9 @@ export const Canales = {
   arranqueOperar: 'arranque:operar',
   vozEstado: 'voz:estado',
   vozTranscribir: 'voz:transcribir',
+  /** main → ventana principal: decodificar a PCM 16 kHz el audio que dictó un celular; la respuesta vuelve por `vozDecodificarRespuesta`. */
+  vozDecodificarPedir: 'voz:decodificar-pedir',
+  vozDecodificarRespuesta: 'voz:decodificar-respuesta',
   arranqueEstado: 'arranque:estado',
   /** Compilaciones de apps móviles: operaciones tipadas (`OperacionesCompilaciones`), estado y salida de la terminal de cada una. */
   compilacionesOperar: 'compilaciones:operar',
@@ -458,6 +461,10 @@ export interface ApiCentro {
     /** `pcm`: audio mono a 16 kHz (`MUESTREO_VOZ`). */
     /** `idioma`: uno de `IDIOMAS_VOZ` (por defecto español; un valor desconocido se ignora). */
     transcribir(pcm: Float32Array, duracionMs: number, idioma?: string): Promise<ResultadoVoz>
+    /** Dictado desde el celular: main pide decodificar su audio (m4a…) a PCM mono 16 kHz. Solo lo atiende la ventana principal. */
+    alPedirDecodificar(cb: (p: { id: string; audio: Uint8Array }) => void): () => void
+    /** Respuesta a `alPedirDecodificar`: el PCM o, si falló, `null` y el motivo. */
+    responderDecodificar(id: string, pcm: Float32Array | null, error?: string): Promise<void>
   }
   /** Notificaciones del sistema (el Asistente terminó de responder). Al pulsar una, la ventana vuelve al frente y `onClic` dice de qué chat era. */
   notificaciones: {

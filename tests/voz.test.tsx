@@ -4,7 +4,7 @@ import { LIMITES_GRABACION, elegirFormato, formatoTiempo, type EstadoVoz, type R
 import { Grabadora, type DependenciasGrabadora, type EstadoGrabacion, type Grabador, type TextoDictado } from '../src/renderer/agente/grabadora'
 import { BarraGrabacion, BotonMicrofono } from '../src/renderer/components/GrabadorVoz'
 import type { ControlGrabadora } from '../src/renderer/agente/grabadora'
-import { ServicioVoz, type MotorVoz } from '../src/main/voz'
+import { DecodificadorPorVentana, MAX_AUDIO_REMOTO_BYTES, ServicioVoz, type MotorVoz } from '../src/main/voz'
 
 /** Micrófono, MediaRecorder, reloj y backend falsos: se controla a mano cuándo pasa cada cosa. */
 function montar(opciones: { estado?: EstadoVoz; resultado?: ResultadoVoz | Promise<ResultadoVoz>; microfono?: 'ok' | 'denegado'; admite?: (m: string) => boolean; conEspera?: boolean; niveles?: number[] } = {}) {
@@ -275,6 +275,53 @@ describe('ServicioVoz (proceso principal)', () => {
     expect(await s.transcribir(new Float32Array(0), 1000)).toMatchObject({ codigo: 'VOZ_VACIO' })
     expect(await s.transcribir(new Float32Array(16_000 * 200), 1000)).toMatchObject({ codigo: 'VOZ_DURACION' })
     expect(m.transcribir).not.toHaveBeenCalled()
+  })
+})
+
+describe('dictado desde el celular (audio comprimido)', () => {
+  const motor = (): MotorVoz & { transcribir: ReturnType<typeof vi.fn> } => ({ listo: () => true, transcribir: vi.fn(async () => 'abre el proyecto') }) as never
+
+  it('pide a la ventana el PCM y lo transcribe con la duración real', async () => {
+    let pedido: { id: string; audio: Uint8Array } | undefined
+    const dec = new DecodificadorPorVentana((id, audio) => ((pedido = { id, audio }), true))
+    const m = motor()
+    const s = new ServicioVoz(m, (a) => dec.decodificar(a))
+    const r = s.transcribirAudio(new Uint8Array([1, 2, 3]), 'en')
+    await Promise.resolve()
+    expect(pedido?.audio).toEqual(new Uint8Array([1, 2, 3]))
+    dec.responder('otro', new Float32Array(10)) // id desconocido: se ignora
+    dec.responder(pedido!.id, new Float32Array(32_000))
+    expect(await r).toEqual({ ok: true, texto: 'abre el proyecto' })
+    expect(m.transcribir).toHaveBeenCalledWith(expect.any(Float32Array), 'english')
+  })
+
+  it('un fallo al decodificar o sin ventana es un error de formato, sin llamar a Whisper', async () => {
+    const m = motor()
+    const dec = new DecodificadorPorVentana((id) => (queueMicrotask(() => dec.responder(id, null, 'codec')), true))
+    expect(await new ServicioVoz(m, (a) => dec.decodificar(a)).transcribirAudio(new Uint8Array(5))).toMatchObject({ ok: false, codigo: 'VOZ_FORMATO', mensaje: expect.stringContaining('codec') })
+    const sinVentana = new DecodificadorPorVentana(() => false)
+    expect(await new ServicioVoz(m, (a) => sinVentana.decodificar(a)).transcribirAudio(new Uint8Array(5))).toMatchObject({ codigo: 'VOZ_FORMATO' })
+    expect(m.transcribir).not.toHaveBeenCalled()
+  })
+
+  it('caduca si la ventana no responde', async () => {
+    vi.useFakeTimers()
+    try {
+      const dec = new DecodificadorPorVentana(() => true, 1000)
+      const p = dec.decodificar(new Uint8Array(5))
+      vi.advanceTimersByTime(1001)
+      await expect(p).rejects.toThrow('no respondió')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('rechaza lo vacío, lo enorme y lo que no son bytes', async () => {
+    const s = new ServicioVoz(motor(), async () => new Float32Array(32_000))
+    expect(await s.transcribirAudio(new Uint8Array(0))).toMatchObject({ codigo: 'VOZ_VACIO' })
+    expect(await s.transcribirAudio(new Uint8Array(MAX_AUDIO_REMOTO_BYTES + 1))).toMatchObject({ codigo: 'VOZ_DURACION' })
+    expect(await s.transcribirAudio('hola')).toMatchObject({ codigo: 'VOZ_FORMATO' })
+    expect(await new ServicioVoz(motor()).transcribirAudio(new Uint8Array(5))).toMatchObject({ codigo: 'VOZ_FORMATO' })
   })
 })
 
