@@ -3,7 +3,7 @@ import { mkdir, open } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import * as pty from 'node-pty'
 import { taparValores } from '@shared/compilaciones'
-import { prepararComando } from '../plataforma'
+import { buscarEnPath, prepararComando } from '../plataforma'
 
 /** Lo que se guarda en memoria de cada compilación (como el historial de `GestorTerminales`); el log completo va a disco. */
 export const LIMITE_MEMORIA = 512 * 1024
@@ -82,7 +82,9 @@ export class TerminalCompilacion {
   correr(paso: PasoPty): Promise<number> {
     if (this.actual) return Promise.reject(new Error('Ya hay un paso en marcha en esta compilación.'))
     this.linea(paso.titulo)
-    const c = prepararComando(paso.bin, paso.args, paso.env)
+    // Ruta absoluta con el PATH de la compilación (el del shell de login): la pty no hereda el de la app.
+    const bin = process.platform === 'win32' || /[\\/]/.test(paso.bin) ? paso.bin : (buscarEnPath(paso.bin, paso.env) ?? paso.bin)
+    const c = prepararComando(bin, paso.args, paso.env)
     return new Promise<number>((resolver, rechazar) => {
       let proc: pty.IPty
       try {

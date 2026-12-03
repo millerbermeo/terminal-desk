@@ -28,7 +28,7 @@ Rama `feat/compilaciones`, un commit por fase (`feat(compilaciones): …`). Cada
   trabajo, procesos huérfanos registrados por PID), limpieza al arrancar, retención (N por proyecto/plataforma/entorno y tope total),
   pestaña Almacenamiento con vista previa por categoría, memoria de Gradle por variables (`GRADLE_OPTS`) o bloque reversible en
   `~/.gradle/gradle.properties` con consentimiento, aviso de disco bajo y limpieza programada.
-- [ ] **Fase 5 — más motores y iOS.** Gradle directo (copia respetando `.gitignore`, dependencias, `expo prebuild`, firma con
+- [x] **Fase 5 — más motores y iOS.** Gradle directo (copia respetando `.gitignore`, dependencias, `expo prebuild`, firma con
   `ORG_GRADLE_PROJECT_android.injected.signing.*`, debug sin keystore), EAS nube (log en vivo, `eas build:view --json`, descarga con
   progreso), iOS (EAS local y `xcodebuild` en macOS, EAS nube en todos) y formatos de iOS.
 - [ ] **Fase 6 — dispositivos y diagnóstico.** `adb` (de `shared/movil.ts`), instalar APK, AAB con bundletool (jar cacheado),
@@ -52,5 +52,11 @@ Rama `feat/compilaciones`, un commit por fase (`feat(compilaciones): …`). Cada
 - Gradle: `ORG_GRADLE_PROJECT_<nombre>` fija propiedades de proyecto; `GRADLE_OPTS="-Dorg.gradle.jvmargs=…"` es la vía documentada para
   los argumentos del daemon por entorno; `org.gradle.workers.max`, `org.gradle.daemon`.
 - AGP: `android.injected.signing.store.file|store.password|key.alias|key.password` (en `StringOption` de AGP 7, 8 y 9).
+- **Probado en esta máquina** (Gradle 9.4.1): `GRADLE_OPTS="\"-Dorg.gradle.jvmargs=-Xmx… -XX:MaxMetaspaceSize=…\" -Dorg.gradle.daemon=false"` llega al
+  daemon (se ve en sus `inputArguments`; con daemon apagado Gradle crea uno de un solo uso y lo para al terminar).
+  `ORG_GRADLE_PROJECT_android.injected.signing.*` **no llega**: `gradlew` es un guion `#!/bin/sh` y dash descarta las variables con
+  puntos. Sí funciona `-Dorg.gradle.project.android.injected.signing.*` dentro de `JAVA_TOOL_OPTIONS` (entorno, no argv: no se ve en la
+  lista de procesos); la JVM imprime «Picked up JAVA_TOOL_OPTIONS…» y esa línea se tapa en el log.
+- Expo CLI actual: `expo prebuild` ya limpia y regenera por defecto (solo existe `--no-clean`); `--clean` ya no es una opción.
 - bundletool: `build-apks --connected-device --device-id=… --bundle=… --output=…` y `install-apks --apks=… --device-id=…`;
   jar en `https://github.com/google/bundletool/releases/download/<versión>/bundletool-all-<versión>.jar`.

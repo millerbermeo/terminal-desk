@@ -90,6 +90,8 @@ interface Ejecucion {
   procesos: ProcesoRegistrado[]
   vigilante?: NodeJS.Timeout
   resto: string
+  /** Motores que leen la salida mientras llega (EAS nube busca la URL de la build). */
+  oyentes: Set<(texto: string) => void>
   /** Promesa del trabajo (para esperar al cerrar Odesk). */
   trabajo?: Promise<void>
 }
@@ -306,7 +308,7 @@ export class ServicioCompilaciones {
       ...(estimarDuracion(historial, config) ? { estimadoMs: estimarDuracion(historial, config)! } : {})
     }
     const terminal = new TerminalCompilacion(c.log, { onDatos: (datos, fin) => this.alDatos(id, datos, fin) })
-    this.activas.set(id, { c, terminal, abortar: new AbortController(), procesos: [], resto: '' })
+    this.activas.set(id, { c, terminal, abortar: new AbortController(), procesos: [], resto: '', oyentes: new Set() })
     this.cola.push(id)
     await this.d.almacen.recordarUltima(config)
     await this.guardar(c)
@@ -442,6 +444,10 @@ export class ServicioCompilaciones {
           }
         },
         diario: anotar,
+        escuchar: (cb) => {
+          e.oyentes.add(cb)
+          return () => e.oyentes.delete(cb)
+        },
         progreso: (cambio) => {
           if (cambio.fase) this.fase(c, cambio.fase)
           if (cambio.descarga !== undefined) c.descarga = cambio.descarga
@@ -559,6 +565,10 @@ export class ServicioCompilaciones {
       const lineas = texto.split('\n')
       e.resto = (lineas.pop() ?? '').slice(-2000)
       for (const l of lineas) this.fase(e.c, faseDeLinea(l, e.c.config.motor))
+      if (e.oyentes.size) {
+        const limpio = sinAnsi(datos)
+        for (const o of e.oyentes) o(limpio)
+      }
     }
     const lote = this.lotes.get(id)
     if (lote) {

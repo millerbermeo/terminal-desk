@@ -6,6 +6,9 @@ import { AlmacenCompilaciones, type CifradorSecretos } from './almacen'
 import { ServicioAlmacenamiento } from './almacenamiento'
 import { carpetasPorDefecto, discoLibre, enRam, entornoBase, ramTotal } from './entorno'
 import { motorEasLocal } from './motores/eas-local'
+import { motorEasNube } from './motores/eas-nube'
+import { motorGradle } from './motores/gradle'
+import { motorXcode } from './motores/xcode'
 import { ejecutarOperacionCompilaciones, type DepsOperaciones } from './operaciones'
 import { ServicioCompilaciones } from './servicio'
 
@@ -59,7 +62,7 @@ export function crearModuloCompilaciones(o: OpcionesModulo): ModuloCompilaciones
     almacen,
     proyecto: o.proyecto,
     proyectos: o.proyectos,
-    motores: { 'eas-local': motorEasLocal },
+    motores: { 'eas-local': motorEasLocal, gradle: motorGradle, 'eas-nube': motorEasNube, xcode: motorXcode },
     alEvento: o.alEvento,
     alDatos: o.alDatos,
     ...(o.notificar ? { notificar: o.notificar } : {}),

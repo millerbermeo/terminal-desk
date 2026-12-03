@@ -28,6 +28,8 @@ export interface ContextoMotor {
   correr(paso: Omit<PasoPty, 'env'> & { env?: NodeJS.ProcessEnv }): Promise<void>
   /** Anota en el diario (para recuperar `eas.json` si Odesk se cierra de golpe). */
   diario(cambio: Partial<EntradaDiario>): Promise<void>
+  /** Recibe la salida (sin códigos ANSI) a medida que llega; devuelve la función para dejar de escuchar. */
+  escuchar(cb: (texto: string) => void): () => void
   /** Mensaje de progreso propio (fase explícita, descarga…). */
   progreso(cambio: Partial<Pick<Compilacion, 'fase' | 'descarga' | 'urlNube'>>): void
 }

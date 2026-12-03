@@ -31,9 +31,11 @@ export function ignoradoPorGit(dir: string, ruta: string): Promise<boolean> {
 async function describir(carpetaProyecto: string, dir: string): Promise<AppDetectada | undefined> {
   const entradas = await entradasDe(dir)
   const packageJson = await leerJson<PackageJson>(join(dir, 'package.json'))
+  // Si la propia carpeta de la app está ignorada (vive dentro de un repo ajeno que la ignora entera), sus reglas no cuentan.
+  const appIgnorada = await ignoradoPorGit(dir, '.')
   const [androidIgnorado, iosIgnorado] = await Promise.all([
-    entradas.includes('android') ? ignoradoPorGit(dir, 'android') : Promise.resolve(false),
-    entradas.includes('ios') ? ignoradoPorGit(dir, 'ios') : Promise.resolve(false)
+    entradas.includes('android') && !appIgnorada ? ignoradoPorGit(dir, 'android') : Promise.resolve(false),
+    entradas.includes('ios') && !appIgnorada ? ignoradoPorGit(dir, 'ios') : Promise.resolve(false)
   ])
   const datos = { entradas, ...(packageJson ? { packageJson } : {}), androidIgnorado, iosIgnorado }
   if (!esCarpetaApp(datos)) return undefined
