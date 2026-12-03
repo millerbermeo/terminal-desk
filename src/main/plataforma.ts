@@ -223,3 +223,48 @@ export function ejecutarArchivo(
   }
   return execFile(c.archivo, c.args, { ...opcionesDe(c, opciones), encoding: 'utf8' }, (err, stdout, stderr) => alTerminar(err, String(stdout), String(stderr)))
 }
+
+/** Marcas para leer el entorno del shell de login sin la basura que algunos `.bashrc`/`.zshrc` imprimen al abrirse. */
+const MARCA_ENTORNO = '__ODESK_ENTORNO__'
+let entornoLogin: Promise<NodeJS.ProcessEnv> | undefined
+
+/** Analiza la salida de `env -0` entre las marcas (`CLAVE=valor\0…`). Exportada para los tests. */
+export function analizarEntornoLogin(salida: string): Record<string, string> {
+  const ini = salida.indexOf(MARCA_ENTORNO)
+  const fin = salida.lastIndexOf(MARCA_ENTORNO)
+  if (ini < 0 || fin <= ini) return {}
+  const env: Record<string, string> = {}
+  for (const par of salida.slice(ini + MARCA_ENTORNO.length, fin).split('\0')) {
+    const i = par.indexOf('=')
+    if (i > 0) env[par.slice(0, i).replace(/^\n+/, '')] = par.slice(i + 1)
+  }
+  return env
+}
+
+/**
+ * Entorno completo del shell de login del usuario (PATH con nvm/pnpm/volta, JAVA_HOME, ANDROID_HOME, NVM_DIR…), unido al de la app:
+ * una app abierta desde el menú no hereda nada de eso. Se calcula una sola vez y se reutiliza. En Windows no hace falta (el entorno ya es
+ * el del usuario). Lo de la app manda salvo PATH, que se une (primero el del shell) y las variables que la app no tenga.
+ */
+export function entornoDeLogin(): Promise<NodeJS.ProcessEnv> {
+  if (WINDOWS) return Promise.resolve({ ...process.env })
+  entornoLogin ??= new Promise((resolver) => {
+    const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash')
+    execFile(shell, ['-ilc', `printf '${MARCA_ENTORNO}'; env -0; printf '${MARCA_ENTORNO}'`], { timeout: 10_000, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' }, (_err, salida) => {
+      const login = analizarEntornoLogin(String(salida ?? ''))
+      const env: NodeJS.ProcessEnv = { ...login, ...process.env }
+      const path = [...new Set([...(login.PATH ?? '').split(delimiter), ...(process.env.PATH ?? '').split(delimiter)])].filter(Boolean).join(delimiter)
+      if (path) env.PATH = path
+      // Variables de herramientas que la app pudo heredar vacías: manda el shell si las define.
+      for (const k of ['JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'NVM_DIR', 'NVM_BIN', 'VOLTA_HOME', 'PNPM_HOME', 'BUN_INSTALL', 'GRADLE_USER_HOME']) if (login[k]) env[k] = login[k]
+      resolver(env)
+    })
+  })
+  return entornoLogin
+}
+
+/** Ruta de un programa con el entorno de login (y si no, en los sitios habituales). */
+export async function buscarBinario(bin: string, env?: NodeJS.ProcessEnv): Promise<string | undefined> {
+  const e = env ?? (await entornoDeLogin())
+  return buscarEnPath(bin, e) ?? buscarHabitual(bin)
+}

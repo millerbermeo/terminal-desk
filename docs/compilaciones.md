@@ -15,7 +15,7 @@ Rama `feat/compilaciones`, un commit por fase (`feat(compilaciones): …`). Cada
   `autoIncrement` apagado en local), `.env.appbuild.<entorno>` y `{{LAN_IP}}` (IP de red sin docker/VPN/virtuales), matriz de motores
   por sistema, detección de proyecto (Expo administrado, Expo con nativas, RN bare, monorepo, gestor de paquetes por lockfile), fases del
   log, analizador de errores, retención y lista blanca de borrado. Tests `tests/compilaciones*.test.ts`.
-- [ ] **Fase 2 — servicio en main + EAS local Android.** `src/main/compilaciones/`: pty abierta por main (no muere al recargar la
+- [x] **Fase 2 — servicio en main + EAS local Android.** `src/main/compilaciones/`: pty abierta por main (no muere al recargar la
   ventana), cola (una a la vez por defecto) y bloqueo por proyecto, fases y progreso, cancelación del árbol de procesos, respaldo y
   restauración de `eas.json` verificada por hash (también tras un cierre de golpe: diario en la carpeta de trabajo), historial en
   `~/.odesk-agent/compilaciones/` con `enCola`, canal `compilaciones:operar` + eventos `compilaciones:evento`/`compilaciones:datos`.

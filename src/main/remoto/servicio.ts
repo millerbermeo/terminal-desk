@@ -1025,6 +1025,12 @@ export class ServicioRemoto {
     this.difundir('asistente', { ...(v?.sesionId ? { sesionId: v.sesionId } : {}), ...(d.proyectoId ? { proyectoId: d.proyectoId } : {}), evento: d.ev })
   }
 
+  /** Aviso push a los celulares vinculados por algo del equipo que no es una conversación (p. ej. una compilación que terminó). */
+  avisarCelulares(cuerpo: string): void {
+    if (!this.vinculos.length || !this.equipo) return
+    this.conexion.enviar({ t: 'notificar', titulo: `Odesk · ${this.equipo.nombre}`, cuerpo: cuerpo.slice(0, 200) })
+  }
+
   /** Aviso push a los celulares vinculados (el servidor solo ve este texto genérico, nunca la conversación). */
   private notificar(cuerpo: string, v: Viva): void {
     if (!this.vinculos.length || !this.equipo) return

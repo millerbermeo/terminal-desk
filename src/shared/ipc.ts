@@ -14,6 +14,7 @@ import type { NombreOperacionGit, OperacionesGit } from './versiones'
 import type { EstadoZoom } from './zoom'
 import type { NombreOperacionApi, OperacionesApi } from './api'
 import type { EstadoArranque, NombreOperacionArranque, OperacionesArranque, TerminalArranque } from './arranque'
+import type { DatosCompilacion, EventoCompilaciones, NombreOperacionCompilaciones, OperacionesCompilaciones } from './compilaciones'
 import type { EstadoVoz, ResultadoVoz } from './voz'
 import type { NombreOperacionCredenciales, OperacionesCredenciales } from './credenciales'
 import type { NombreOperacionEquipos, OperacionesEquipos } from './equipos'
@@ -123,6 +124,10 @@ export const Canales = {
   vozEstado: 'voz:estado',
   vozTranscribir: 'voz:transcribir',
   arranqueEstado: 'arranque:estado',
+  /** Compilaciones de apps móviles: operaciones tipadas (`OperacionesCompilaciones`), estado y salida de la terminal de cada una. */
+  compilacionesOperar: 'compilaciones:operar',
+  compilacionesEvento: 'compilaciones:evento',
+  compilacionesDatos: 'compilaciones:datos',
   arranqueTerminal: 'arranque:terminal',
   /** main → interfaz: un asistente maneja Odesk por MCP (abrir proyecto, mostrar terminal, mandar mensaje al Asistente…). */
   iaAccion: 'ia:accion',
@@ -471,6 +476,14 @@ export interface ApiCentro {
     onEstado(cb: (e: EstadoArranque) => void): () => void
     /** main abrió la terminal de un comando: hay que mostrarla en la pestaña del proyecto. */
     onTerminal(cb: (t: TerminalArranque) => void): () => void
+  }
+  /** Compilaciones de apps móviles (Expo / React Native): main abre la pty de cada una y la interfaz la adjunta (no muere al recargar). */
+  compilaciones: {
+    operar<K extends NombreOperacionCompilaciones>(op: K, entrada: OperacionesCompilaciones[K]['entrada']): Promise<OperacionesCompilaciones[K]['salida']>
+    /** Cambió una compilación (estado, fase, artefacto…), se quitó del historial o cambiaron los ajustes. */
+    onEvento(cb: (e: EventoCompilaciones) => void): () => void
+    /** Salida de la terminal de una compilación (con `fin` acumulado, como `terminal:datos`). */
+    onDatos(cb: (d: DatosCompilacion) => void): () => void
   }
   /** Credenciales de prueba de este equipo (por proyecto o grupo): no se sincronizan. */
   credenciales: {

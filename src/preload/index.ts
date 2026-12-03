@@ -2,6 +2,7 @@ import type { AccionIa } from '@shared/control-app'
 import type { AvisoExterno, EstadoRemoto } from '@shared/remoto'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { EstadoArranque, TerminalArranque } from '@shared/arranque'
+import type { DatosCompilacion, EventoCompilaciones } from '@shared/compilaciones'
 import type { EstadoChrome } from '@shared/chrome'
 import type { EventoChat } from '@shared/chat'
 import type { CambioArchivo } from '@shared/archivos'
@@ -116,6 +117,11 @@ const api: ApiCentro = {
   ia: {
     onAccion: (cb) => suscribir<AccionIa>(Canales.iaAccion, cb),
     mcpExterno: (op, cliente) => ipcRenderer.invoke(Canales.mcpExterno, op, cliente)
+  },
+  compilaciones: {
+    operar: (op, entrada) => ipcRenderer.invoke(Canales.compilacionesOperar, op, entrada),
+    onEvento: (cb) => suscribir<EventoCompilaciones>(Canales.compilacionesEvento, cb),
+    onDatos: (cb) => suscribir<DatosCompilacion>(Canales.compilacionesDatos, cb)
   },
   arranque: {
     operar: (op, entrada) => ipcRenderer.invoke(Canales.arranqueOperar, op, entrada),

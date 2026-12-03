@@ -69,6 +69,7 @@ import type { NombreOperacionArranque, OperacionesArranque } from '@shared/arran
 import { estadoMcpExterno, instalarMcpExterno, refrescarMcpExterno } from './mcp-externo'
 import type { ClienteMcpExterno } from '@shared/control-app'
 import { ServicioArranque } from './arranque/servicio'
+import { crearModuloCompilaciones } from './compilaciones/modulo'
 import { HistorialComandos } from './historial-comandos'
 import { Registro } from './registro'
 import { cierreAnteriorInesperado, LimitadorRecargas, marcarCierreLimpio, marcarInicio, motivoRecuperable } from './estabilidad'
@@ -270,6 +271,63 @@ const arranque = new ServicioArranque({
   cerrarProceso: (pid) => cerrarProceso(pid),
   alEstado: (e) => avisarPrincipal(Canales.arranqueEstado, e),
   alTerminal: (t) => avisarPrincipal(Canales.arranqueTerminal, t)
+})
+
+/** Aviso del sistema; al pulsarlo, la ventana principal vuelve al frente. */
+function mostrarNotificacion(titulo: string, cuerpo: string): boolean {
+  if (!Notification.isSupported()) return false
+  const aviso = new Notification({ title: titulo.slice(0, 120), body: cuerpo.slice(0, 300), icon: icono })
+  avisosVivos.add(aviso)
+  const soltar = (): void => void avisosVivos.delete(aviso)
+  aviso.on('close', soltar)
+  aviso.on('failed', soltar)
+  aviso.on('click', () => {
+    soltar()
+    if (principal && !principal.isDestroyed()) {
+      if (principal.isMinimized()) principal.restore()
+      principal.show()
+      principal.focus()
+    }
+  })
+  setTimeout(soltar, 10 * 60_000).unref()
+  aviso.show()
+  return true
+}
+
+/**
+ * Compilaciones de apps móviles (`main/compilaciones/`): la pty de cada compilación la abre main y no depende de ninguna ventana (recargar
+ * o cerrar la ventana no la mata); la interfaz la adjunta con `compilaciones:operar adjuntar`. Artefactos y trabajo fuera de ~/.odesk-agent.
+ */
+const compilaciones = crearModuloCompilaciones({
+  dirDatos: DIR,
+  proyecto: async (id) => {
+    const p = (await leerProyectos()).proyectos.find((x) => x.id === id)
+    if (!p) throw new Error('El proyecto ya no existe.')
+    exigirConexion(p.ruta)
+    return { ruta: p.ruta, nombre: p.nombre }
+  },
+  proyectos: async () => (await leerProyectos()).proyectos.map((p) => ({ id: p.id, nombre: p.nombre, ruta: p.ruta })),
+  alEvento: (e) => avisarPrincipal(Canales.compilacionesEvento, e),
+  alDatos: (d) => avisarPrincipal(Canales.compilacionesDatos, d),
+  notificar: (titulo, cuerpo) => {
+    mostrarNotificacion(titulo, cuerpo)
+    servicioRemoto.avisarCelulares(`${titulo}: ${cuerpo}`)
+  },
+  papelera: (ruta) => shell.trashItem(ruta),
+  cifrador: cifradorDelSistema(),
+  dialogos: {
+    elegirCarpeta: async (para) => {
+      const opciones: Electron.OpenDialogOptions = { title: para === 'trabajo' ? 'Carpeta de trabajo de las compilaciones (en disco)' : 'Carpeta de artefactos', properties: ['openDirectory', 'createDirectory'] }
+      const r = principal ? await dialog.showOpenDialog(principal, opciones) : await dialog.showOpenDialog(opciones)
+      return r.canceled || !r.filePaths[0] ? null : r.filePaths[0]
+    },
+    elegirKeystore: async () => {
+      const opciones: Electron.OpenDialogOptions = { title: 'Keystore de Android', properties: ['openFile'], filters: [{ name: 'Keystore', extensions: ['jks', 'keystore', 'p12'] }, { name: 'Todos', extensions: ['*'] }] }
+      const r = principal ? await dialog.showOpenDialog(principal, opciones) : await dialog.showOpenDialog(opciones)
+      return r.canceled || !r.filePaths[0] ? null : r.filePaths[0]
+    },
+    mostrar: (ruta) => shell.showItemInFolder(ruta)
+  }
 })
 
 // Núcleo de agentes (Fase 1): sin aprobador, solo herramientas de lectura. La Fase 4 añade confirmación humana.
@@ -586,25 +644,7 @@ const controlApp = new ControlApp({
     if (!r.ok) throw new Error(r.mensaje)
     return r.valor
   },
-  notificar: (titulo, cuerpo) => {
-    if (!Notification.isSupported()) return false
-    const aviso = new Notification({ title: titulo.slice(0, 120), body: cuerpo.slice(0, 300), icon: icono })
-    avisosVivos.add(aviso)
-    const soltar = (): void => void avisosVivos.delete(aviso)
-    aviso.on('close', soltar)
-    aviso.on('failed', soltar)
-    aviso.on('click', () => {
-      soltar()
-      if (principal && !principal.isDestroyed()) {
-        if (principal.isMinimized()) principal.restore()
-        principal.show()
-        principal.focus()
-      }
-    })
-    setTimeout(soltar, 10 * 60_000).unref()
-    aviso.show()
-    return true
-  }
+  notificar: (titulo, cuerpo) => mostrarNotificacion(titulo, cuerpo)
 })
 nucleo.conectarApp(controlApp, confirmarEnOdesk)
 
@@ -967,6 +1007,7 @@ function registrarIpc(): void {
   ipcMain.handle(Canales.vozEstado, () => voz.estado())
   ipcMain.handle(Canales.vozTranscribir, (_e, pcm: unknown, duracionMs: unknown, idioma: unknown) => voz.transcribir(pcm, Number(duracionMs) || 0, idioma))
   ipcMain.handle(Canales.arranqueOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionArranque(arranque, op as never, entrada as never))
+  ipcMain.handle(Canales.compilacionesOperar, (_e, op: string, entrada: unknown) => compilaciones.operar(op as never, entrada as never))
   // Notificación del sistema pedida por la interfaz (el Asistente terminó). Al pulsarla, la ventana que la pidió vuelve al frente y se le
   // dice de qué chat era. Se guarda la referencia: sin ella el recolector de basura se la lleva y el clic no llega.
   ipcMain.handle(Canales.notificacionMostrar, (e, n: { titulo?: unknown; cuerpo?: unknown; clave?: unknown }) => {
@@ -1160,6 +1201,8 @@ app.whenReady().then(() => {
   void puenteChrome.iniciar().then(() => puenteChrome.error && registro.registrar({ level: 'warn', source: 'main', kind: 'chrome-puente', message: puenteChrome.error }))
   const anterior = cierreAnteriorInesperado(ARCHIVO_SESION)
   marcarInicio(ARCHIVO_SESION)
+  // Compilaciones interrumpidas por un cierre de golpe: restaurar eas.json, matar sus procesos y limpiar su carpeta de trabajo.
+  void compilaciones.arrancar().catch((err: Error) => registro.registrar({ level: 'error', source: 'main', kind: 'compilaciones-arranque', message: err.message }))
   void registro.iniciar().then(() => {
     if (anterior) registro.registrar({ level: 'warn', source: 'main', kind: 'cierre-inesperado', message: 'La sesión anterior no terminó bien (se cerró de golpe, se colgó o hubo que matarla)', context: { minutosDesdeEseInicio: Math.round((Date.now() - anterior.inicio) / 60000) } })
     registro.registrar({ level: 'info', source: 'main', kind: 'app-inicio', message: `Odesk Code ${app.getVersion()} iniciado` })
@@ -1230,7 +1273,8 @@ app.on('before-quit', (e) => {
     e.preventDefault()
     sincronizadoAlSalir = true
     detenerBucleCuenta()
-    void Promise.race([Promise.all([nucleo.sync.vaciar(), sincronizarCuenta()]), new Promise((r) => setTimeout(r, 3000))])
+    // Las compilaciones en marcha se cancelan y se espera a que restauren eas.json y limpien (máx. 15 s).
+    void Promise.all([Promise.race([Promise.all([nucleo.sync.vaciar(), sincronizarCuenta()]), new Promise((r) => setTimeout(r, 3000))]), compilaciones.cerrar(15_000)])
       .catch(() => undefined)
       .finally(() => app.quit())
     return

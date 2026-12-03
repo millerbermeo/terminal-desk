@@ -128,3 +128,12 @@ describe('lanzar', () => {
     expect(salida).toBe('hola "mundo"\ny más')
   })
 })
+
+describe('entorno del shell de login', () => {
+  it('lee `env -0` entre las marcas e ignora lo que imprima el .bashrc', async () => {
+    const { analizarEntornoLogin } = await import('../src/main/plataforma')
+    const salida = 'Bienvenido a tu shell\n__ODESK_ENTORNO__PATH=/home/u/.nvm/versions/node/v24/bin:/usr/bin\0JAVA_HOME=/usr/lib/jvm/java-17\0MULTI=a\nb=c\0__ODESK_ENTORNO__'
+    expect(analizarEntornoLogin(salida)).toEqual({ PATH: '/home/u/.nvm/versions/node/v24/bin:/usr/bin', JAVA_HOME: '/usr/lib/jvm/java-17', MULTI: 'a\nb=c' })
+    expect(analizarEntornoLogin('sin marcas')).toEqual({})
+  })
+})
