@@ -6,6 +6,9 @@ import { turnoEnVivo, useEnVivo, yaGuardada } from '../agente/en-vivo'
 import type { Turno } from '../agente/useAgente'
 import { TurnoLectura } from './ChatAgente'
 import { PanelTrabajo } from './PanelTrabajo'
+import { SolicitudesChat } from './ModalSolicitud'
+import { quitarSolicitud, sembrarSolicitud } from '../agente/solicitudes'
+import type { EventoAgente } from '@shared/core/agente'
 
 /** Conversaciones por grupo que se ven antes de «Ver más». */
 const POR_GRUPO = 6
@@ -220,6 +223,27 @@ function Visor({ sel, vivas, nombreDe, onAbrirEnChat }: { sel: Seleccion; vivas:
   }, [sesion, propias, destino])
 
   const trabajando = propias.find((v) => v.estado === 'en_curso')
+
+  // Lo que espera aprobación se puede responder aquí aunque esta ventana no viera llegar la solicitud (se abrió después, se
+  // recargó o la lanzó otra ventana): se toma de lo que guarda main y se quita en cuanto se responde en cualquier sitio.
+  const esperando = useMemo(
+    () =>
+      propias.flatMap((v) =>
+        v.estado !== 'en_curso' ? [] : v.eventos.filter((e): e is Extract<EventoAgente, { tipo: 'solicitud_humana' }> => e.tipo === 'solicitud_humana' && !v.resueltas?.includes(e.solicitudId))
+      ),
+    [propias]
+  )
+  const sembradas = useRef(new Set<string>()) // solo las que añadió esta vista (las demás son de un chat y las quita él)
+  useEffect(() => {
+    const ahora = new Set(esperando.map((e) => e.solicitudId))
+    for (const id of [...sembradas.current]) {
+      if (ahora.has(id)) continue
+      quitarSolicitud(id)
+      sembradas.current.delete(id)
+    }
+    for (const e of esperando) if (sembrarSolicitud(e)) sembradas.current.add(e.solicitudId)
+  }, [esperando])
+  useEffect(() => () => sembradas.current.forEach(quitarSolicitud), [])
   const turnoTrabajo = verTrabajo ? turnos.find((x) => x.t.clave === verTrabajo)?.t : undefined
   const abrirTrabajo = useCallback((t: Turno) => setVerTrabajo(t.clave), [])
 
@@ -267,6 +291,8 @@ function Visor({ sel, vivas, nombreDe, onAbrirEnChat }: { sel: Seleccion; vivas:
           <TurnoLectura key={t.clave} t={t} quien={quien} onVerTrabajo={abrirTrabajo} />
         ))}
       </div>
+      {/* Lo que espera aprobación (sudo, permisos, preguntas) se responde aquí igual que en el chat. */}
+      <SolicitudesChat ejecuciones={propias.filter((v) => v.estado === 'en_curso').map((v) => v.ejecucionId)} />
       {turnoTrabajo && <PanelTrabajo key={turnoTrabajo.clave} turno={turnoTrabajo} onCerrar={() => setVerTrabajo(undefined)} />}
     </>
   )

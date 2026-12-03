@@ -31,7 +31,14 @@ export class MonitorEnVivo {
 
   alBus(a: AvisoBus): void {
     this.podar()
-    if (a.tipo === 'resuelta') return
+    if (a.tipo === 'resuelta') {
+      for (const v of this.vivas.values()) {
+        if (!v.eventos.some((e) => e.tipo === 'solicitud_humana' && e.solicitudId === a.solicitudId) || v.resueltas?.includes(a.solicitudId)) continue
+        v.resueltas = [...(v.resueltas ?? []), a.solicitudId]
+        this.anunciar(v)
+      }
+      return
+    }
     if (a.tipo === 'iniciada') {
       const v = this.asegurar(a.ejecucionId, a.origen, a.proyectoId)
       if (a.sesionId) v.sesionId = a.sesionId

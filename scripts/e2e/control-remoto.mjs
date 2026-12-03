@@ -9,7 +9,8 @@
  *
  * Comprueba: presencia, vinculación por QR (rechaza pruebas falsas, de un solo uso), métodos, enviar al Asistente y ver su
  * respuesta en vivo, aprobar un `sudo` con la contraseña del equipo (incorrecta → rechazo), ver desde el celular lo lanzado en
- * el PC, herramientas con confirmación, dos celulares a la vez, repeticiones descartadas y revocar desde el PC.
+ * el PC, la pestaña «Conversaciones» del PC (lo del celular en vivo, su aprobación y el final una sola vez), herramientas con
+ * confirmación, dos celulares a la vez, repeticiones descartadas y revocar desde el PC.
  */
 import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -341,12 +342,20 @@ try {
   const vivaPc = vivasPc?.ejecuciones.find((v) => v.ejecucionId === envSudo.datos.ejecucionId)
   paso('el PC sigue en vivo lo lanzado desde el celular (core:vivas)', vivaPc?.origen === 'celular' && vivaPc.estado === 'en_curso' && vivaPc.sesionId === env.datos.sesionId, JSON.stringify(vivaPc ?? {}).slice(0, 300))
   const clic = (sel, texto) => ev(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => x.textContent.trim().startsWith(${JSON.stringify(texto)})); b?.click(); return Boolean(b) })()`)
-  paso('abre Asistente → Conversaciones', (await clic('.sidebar button', 'Asistente')) && (await clic('.ag-pestanas button', 'Conversaciones')))
+  // la sesión se inició por la API: la interfaz sigue en el acceso hasta recargar (como al abrir la app ya con sesión)
+  await cdp('Page.reload')
+  const conInterfaz = await hasta(() => ev(`Boolean(document.querySelector('.sidebar'))`), 20000, 300)
+  const abreAsistente = conInterfaz && (await clic('.sidebar button', 'Asistente'))
+  const abreConversaciones = abreAsistente && (await clic('.ag-pestanas button', 'Conversaciones'))
+  paso('abre Asistente → Conversaciones', Boolean(abreConversaciones), await ev(`document.body.innerText.slice(0, 300)`).catch(() => ''))
   const enLista = await hasta(() => ev(`document.querySelector('.cv-item.vivo')?.textContent ?? ''`), 10000)
   paso('la lista «En vivo ahora» la muestra (desde el celular)', String(enLista).includes('desde el celular'), String(enLista))
   await ev(`document.querySelector('.cv-item.vivo')?.click()`)
   const enVisor = await hasta(() => ev(`(() => { const t = document.querySelector('.cv-visor')?.textContent ?? ''; return t.includes('PIDE-SUDO') && t.includes('En vivo desde el celular') ? t : '' })()`), 10000)
   paso('…y al abrirla se ve en vivo (mensaje y estado)', Boolean(enVisor), String(enVisor).slice(0, 200))
+  const panelAprobar = await hasta(() => ev(`document.body.innerText.includes('Se requieren permisos de administrador') && document.body.innerText.includes('sudo ls /root') ? 'si' : ''`), 5000)
+  paso('…y la aprobación pendiente se puede responder desde ahí', panelAprobar === 'si')
+  if (process.env.E2E_CAPTURA) await dormir(1500), writeFileSync(process.env.E2E_CAPTURA, Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).result.data, 'base64')) // ver cómo queda la pestaña
   const ok = await A.pedir('responder', { solicitudId: sol?.datos.evento.solicitudId, aprobado: true, password: CLAVE_PC })
   paso('contraseña correcta → aprobada', ok.ok, JSON.stringify(ok))
   const finSudo = await A.esperar((m) => m.t === 'msg' && m.k === 'evt' && m.canal === 'asistente' && m.datos.evento.tipo === 'fin' && m.datos.evento.ejecucionId === envSudo.datos.ejecucionId, 30000)

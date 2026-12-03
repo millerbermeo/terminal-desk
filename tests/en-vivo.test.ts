@@ -73,6 +73,17 @@ describe('MonitorEnVivo', () => {
     expect(m.instantanea().ejecuciones[0]!.estado).toBe('rechazado')
   })
 
+  it('anota las solicitudes ya respondidas (aquí o en el celular)', () => {
+    const { m } = monitor()
+    m.alBus({ tipo: 'evento', evento: inicio('s') })
+    m.alBus({ tipo: 'evento', evento: { ...base('s'), tipo: 'solicitud_humana', solicitudId: 'q1', clase: 'accion', contenido: 'sudo ls' } as EventoAgente })
+    expect(m.instantanea().ejecuciones[0]!.resueltas).toBeUndefined()
+    m.alBus({ tipo: 'resuelta', solicitudId: 'otra' })
+    m.alBus({ tipo: 'resuelta', solicitudId: 'q1' })
+    m.alBus({ tipo: 'resuelta', solicitudId: 'q1' })
+    expect(m.instantanea().ejecuciones[0]!.resueltas).toEqual(['q1'])
+  })
+
   it('un oyente que falla no rompe el monitor', () => {
     const m = new MonitorEnVivo(() => {
       throw new Error('ventana cerrada')

@@ -25,6 +25,8 @@ export interface ResumenEnVivo {
   ultimo: number
   estado: EstadoTurno
   fin?: number
+  /** Solicitudes (`solicitud_humana`) ya respondidas, aquí o en el celular: las demás siguen esperando. */
+  resueltas?: string[]
 }
 
 export interface EjecucionEnVivo extends ResumenEnVivo {

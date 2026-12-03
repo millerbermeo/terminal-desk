@@ -48,21 +48,35 @@ export function escucharSolicitudes(): () => void {
       delCelular.delete(e.ejecucionId)
       return limpiarEjecucion(e.ejecucionId)
     }
-    if (e.tipo !== 'solicitud_humana') return
-    const destino = etiquetas.get(e.ejecucionId)
-    publicar([
-      ...solicitudes,
-      {
-        solicitudId: e.solicitudId, ejecucionId: e.ejecucionId, agente: e.agente, clase: e.clase, contenido: e.contenido,
-        ...(e.detalle ? { detalle: e.detalle } : {}), ...(e.destructivo ? { destructivo: true } : {}), ...(e.herramienta ? { herramienta: e.herramienta } : {}), ...(e.puedeSiempre ? { puedeSiempre: true } : {}), ...(e.preguntas ? { preguntas: e.preguntas } : {}), ...(e.sudo ? { sudo: true } : {}), ...(e.credenciales ? { credenciales: true } : {}), ...(e.secretos ? { secretos: true } : {}),
-        ...(destino ? { destino } : {})
-      }
-    ])
+    if (e.tipo === 'solicitud_humana') void sembrarSolicitud(e)
   })
   return () => {
     quitarEventos()
     quitarAvisos()
   }
+}
+
+/**
+ * Añade una solicitud a partir de su evento si aún no está (la sección «Conversaciones» la recupera también de lo que guarda
+ * main, para poder responder lo que pidió una ejecución antes de abrir esta ventana). Devuelve si la añadió.
+ */
+export function sembrarSolicitud(e: Extract<EventoAgente, { tipo: 'solicitud_humana' }>): boolean {
+  if (solicitudes.some((s) => s.solicitudId === e.solicitudId)) return false
+  const destino = etiquetas.get(e.ejecucionId)
+  publicar([
+    ...solicitudes,
+    {
+      solicitudId: e.solicitudId, ejecucionId: e.ejecucionId, agente: e.agente, clase: e.clase, contenido: e.contenido,
+      ...(e.detalle ? { detalle: e.detalle } : {}), ...(e.destructivo ? { destructivo: true } : {}), ...(e.herramienta ? { herramienta: e.herramienta } : {}), ...(e.puedeSiempre ? { puedeSiempre: true } : {}), ...(e.preguntas ? { preguntas: e.preguntas } : {}), ...(e.sudo ? { sudo: true } : {}), ...(e.credenciales ? { credenciales: true } : {}), ...(e.secretos ? { secretos: true } : {}),
+      ...(destino ? { destino } : {})
+    }
+  ])
+  return true
+}
+
+/** Quita una solicitud que ya se respondió en otro sitio. */
+export function quitarSolicitud(solicitudId: string): void {
+  if (solicitudes.some((s) => s.solicitudId === solicitudId)) publicar(solicitudes.filter((s) => s.solicitudId !== solicitudId))
 }
 
 /** Asocia una ejecución con su destino para mostrarlo en el modal («Backend», «Frontend»…). */
