@@ -764,6 +764,7 @@ export class ServicioCompilaciones {
         }
         salida.liberado += c.artefacto.tamano
         salida.borrados.push({ categoria: 'artefactos', ruta: c.artefacto.ruta, bytes: c.artefacto.tamano, descripcion: c.artefacto.nombre })
+        await this.alBorrar?.({ categoria: 'artefactos', ruta: c.artefacto.ruta, bytes: c.artefacto.tamano, descripcion: c.artefacto.nombre, modo })
         const nueva = { ...c, artefacto: { ...c.artefacto, borrado: true } }
         await this.d.almacen.guardarCompilacion(nueva)
         this.emitir(nueva)
@@ -773,6 +774,9 @@ export class ServicioCompilaciones {
     }
     return salida
   }
+
+  /** Registro de lo borrado (lo pone `modulo.ts` con el del almacenamiento). */
+  alBorrar?: (e: { categoria: 'artefactos'; ruta: string; bytes: number; descripcion: string; modo: string }) => Promise<void>
 
   /** Comprobación de la lista blanca para artefactos (la pone `operaciones.ts` con la del módulo de almacenamiento). */
   comprobarBorrado: (ruta: string) => Promise<string | undefined> = async () => 'Sin comprobación de rutas configurada.'
@@ -872,6 +876,11 @@ export class ServicioCompilaciones {
       } else void this.cancelar(e.c.id)
     }
     await Promise.race([Promise.all(vivas.map((e) => e.trabajo).filter(Boolean)), new Promise((r) => setTimeout(r, maxMs))])
+  }
+
+  /** Ids de las compilaciones en marcha (no en cola). */
+  idsActivos(): string[] {
+    return [...this.activas.values()].filter((e) => e.c.estado !== 'en-cola').map((e) => e.c.id)
   }
 
   hayActivas(): boolean {

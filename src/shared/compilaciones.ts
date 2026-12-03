@@ -571,6 +571,19 @@ export interface EstadoGradleBloque {
   aplicado: boolean
   archivo: string
   contenido?: string
+  /** Memoria sugerida según la RAM total y los núcleos de este equipo. */
+  sugerido?: AjustesGradle
+  ramTotal?: number
+}
+
+export interface EstadoAlmacenamiento {
+  categorias: CategoriaAlmacen[]
+  carpetaTrabajo: string
+  carpetaArtefactos: string
+  libreTrabajo: number
+  libreArtefactos: number
+  /** La carpeta de trabajo está en RAM (tmpfs): no se compila ahí. */
+  trabajoEnRam: boolean
 }
 
 // ───────────────────────────── Contrato IPC ─────────────────────────────
@@ -599,7 +612,7 @@ export interface OperacionesCompilaciones {
   ajustes: { entrada: Record<string, never>; salida: AjustesCompilaciones }
   guardarAjustes: { entrada: { ajustes: Partial<AjustesCompilaciones> }; salida: AjustesCompilaciones }
   elegirCarpeta: { entrada: { para: 'artefactos' | 'trabajo' }; salida: string | null }
-  almacenamiento: { entrada: Record<string, never>; salida: CategoriaAlmacen[] }
+  almacenamiento: { entrada: Record<string, never>; salida: EstadoAlmacenamiento }
   previaLimpieza: { entrada: { categorias: IdCategoria[] }; salida: ElementoLimpieza[] }
   limpiar: { entrada: { categorias: IdCategoria[]; modo: 'papelera' | 'borrar' }; salida: ResultadoLimpieza }
   gradleBloque: { entrada: { aplicar?: boolean }; salida: EstadoGradleBloque }

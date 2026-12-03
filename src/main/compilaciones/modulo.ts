@@ -1,8 +1,10 @@
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
-import type { DatosCompilacion, EventoCompilaciones, NombreOperacionCompilaciones, OperacionesCompilaciones } from '@shared/compilaciones'
+import { cpus } from 'node:os'
+import { isAbsolute, join } from 'node:path'
+import { gradleSugerido, type DatosCompilacion, type EventoCompilaciones, type NombreOperacionCompilaciones, type OperacionesCompilaciones } from '@shared/compilaciones'
 import { AlmacenCompilaciones, type CifradorSecretos } from './almacen'
-import { carpetasPorDefecto } from './entorno'
+import { ServicioAlmacenamiento } from './almacenamiento'
+import { carpetasPorDefecto, discoLibre, enRam, entornoBase, ramTotal } from './entorno'
 import { motorEasLocal } from './motores/eas-local'
 import { ejecutarOperacionCompilaciones, type DepsOperaciones } from './operaciones'
 import { ServicioCompilaciones } from './servicio'
@@ -30,7 +32,30 @@ export interface ModuloCompilaciones {
 /** Arma el módulo Compilaciones (servicio, motores y pestañas) para `main/index.ts`, el celular y las herramientas de la IA. */
 export function crearModuloCompilaciones(o: OpcionesModulo): ModuloCompilaciones {
   const almacen = new AlmacenCompilaciones(join(o.dirDatos, 'compilaciones'), carpetasPorDefecto(), o.cifrador)
-  const servicio = new ServicioCompilaciones({
+  const alm: ServicioAlmacenamiento = new ServicioAlmacenamiento({
+    ajustes: () => almacen.ajustes(),
+    historial: () => almacen.historial(),
+    apps: async () => {
+      const proyectos = await o.proyectos().catch(() => [])
+      const vistos = new Set<string>()
+      const salida: { proyecto: string; app: string }[] = []
+      for (const c of await almacen.historial()) {
+        const p = proyectos.find((x) => x.id === c.config.proyectoId)
+        const clave = `${c.config.proyectoId}|${c.config.app}`
+        if (!p || vistos.has(clave)) continue
+        vistos.add(clave)
+        salida.push({ proyecto: p.ruta, app: c.config.app })
+      }
+      return salida
+    },
+    keystores: async () => (await almacen.keystores()).map((k) => k.ruta),
+    activas: () => servicio.idsActivos(),
+    borrarArtefactos: (ids, modo) => servicio.borrarArtefactos(ids, modo, (r) => alm.comprobar(r)),
+    ...(o.papelera ? { papelera: o.papelera } : {}),
+    entorno: async () => entornoBase(await almacen.ajustes()),
+    dirDatos: join(o.dirDatos, 'compilaciones')
+  })
+  const servicio: ServicioCompilaciones = new ServicioCompilaciones({
     almacen,
     proyecto: o.proyecto,
     proyectos: o.proyectos,
@@ -39,18 +64,33 @@ export function crearModuloCompilaciones(o: OpcionesModulo): ModuloCompilaciones
     alDatos: o.alDatos,
     ...(o.notificar ? { notificar: o.notificar } : {}),
     ...(o.papelera ? { papelera: o.papelera } : {}),
-    xcode: async () => existsSync('/Applications/Xcode.app')
+    xcode: async () => existsSync('/Applications/Xcode.app'),
+    liberable: () => alm.liberable()
   })
+  servicio.comprobarBorrado = (r) => alm.comprobar(r)
+  servicio.alBorrar = (e) => alm.anotar({ ...e, origen: 'compilaciones' })
   const pendiente = (que: string) => async (): Promise<never> => {
     throw new Error(`${que} todavía no está disponible.`)
   }
   const deps: DepsOperaciones = {
     servicio,
-    almacenamiento: { categorias: pendiente('Almacenamiento'), previa: pendiente('Almacenamiento'), limpiar: pendiente('Almacenamiento'), gradleBloque: pendiente('Almacenamiento') },
+    almacenamiento: {
+      categorias: async () => {
+        const a = await almacen.ajustes()
+        const [categorias, libreTrabajo, libreArtefactos, trabajoEnRam] = await Promise.all([alm.categorias(true), discoLibre(a.carpetaTrabajo), discoLibre(a.carpetaArtefactos), enRam(a.carpetaTrabajo)])
+        return { categorias, carpetaTrabajo: a.carpetaTrabajo, carpetaArtefactos: a.carpetaArtefactos, libreTrabajo, libreArtefactos, trabajoEnRam }
+      },
+      previa: (c) => alm.previa(c),
+      limpiar: (c, m) => alm.limpiar(c, m),
+      gradleBloque: async (aplicar) => ({ ...(await alm.gradleBloque(aplicar)), sugerido: gradleSugerido(ramTotal(), cpus().length), ramTotal: ramTotal() })
+    },
     dispositivos: { listar: pendiente('Dispositivos'), instalar: pendiente('Dispositivos') },
     diagnostico: pendiente('Diagnóstico'),
     ajustes: () => almacen.ajustes(),
     guardarAjustes: async (a) => {
+      if (a.carpetaTrabajo && (await enRam(a.carpetaTrabajo))) throw new Error('Esa carpeta está en RAM (tmpfs): compilar ahí agota la memoria. Elige una carpeta en disco.')
+      if (a.carpetaTrabajo && !isAbsolute(a.carpetaTrabajo)) throw new Error('La carpeta de trabajo debe ser una ruta absoluta.')
+      if (a.carpetaArtefactos && !isAbsolute(a.carpetaArtefactos)) throw new Error('La carpeta de artefactos debe ser una ruta absoluta.')
       const nuevo = await almacen.guardarAjustes(a)
       o.alEvento({ tipo: 'ajustes', ajustes: nuevo })
       return nuevo
@@ -85,6 +125,25 @@ export function crearModuloCompilaciones(o: OpcionesModulo): ModuloCompilaciones
     operar: (op, entrada) => ejecutarOperacionCompilaciones(deps, op, entrada),
     arrancar: async () => {
       await servicio.arrancar()
+      // Mantenimiento: limpieza programada (retención, logs viejos y restos) y aviso de disco bajo, cada hora.
+      const mantener = async (): Promise<void> => {
+        const a = await almacen.ajustes()
+        const periodo = a.limpiezaProgramada === 'diaria' ? 24 : a.limpiezaProgramada === 'semanal' ? 24 * 7 : 0
+        if (periodo && !servicio.hayActivas() && Date.now() - (a.ultimaLimpieza ?? 0) > periodo * 3600_000) {
+          await servicio.aplicarRetencion().catch(() => 0)
+          const r = await alm.limpiar(['logs', 'trabajo', 'metro'], 'borrar', 'programada').catch(() => undefined)
+          await almacen.guardarAjustes({ ultimaLimpieza: Date.now() })
+          if (r && r.liberado > 0) o.notificar?.('Limpieza de compilaciones', `Se liberaron ${(r.liberado / 1024 ** 3).toFixed(1)} GB (logs viejos y restos).`)
+        }
+        const libre = await discoLibre(a.carpetaTrabajo)
+        if (libre < a.avisoDiscoGb * 1024 ** 3 && Date.now() - ultimoAvisoDisco > 6 * 3600_000) {
+          ultimoAvisoDisco = Date.now()
+          o.notificar?.('Poco espacio para compilar', `Quedan ${(libre / 1024 ** 3).toFixed(1)} GB libres donde se compila. Libera espacio en Compilaciones → Almacenamiento.`)
+        }
+      }
+      let ultimoAvisoDisco = 0
+      setTimeout(() => void mantener().catch(() => undefined), 60_000).unref()
+      setInterval(() => void mantener().catch(() => undefined), 3600_000).unref()
     },
     cerrar: (maxMs) => servicio.cerrar(maxMs)
   }

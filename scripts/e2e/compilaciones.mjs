@@ -238,6 +238,23 @@ try {
   paso('el historial lista las tres', (await op('historial', {})).length >= 3)
   await captura('5-historial')
 
+  // ───────── almacenamiento y ajustes
+  await ev(`window.dispatchEvent(new CustomEvent('odesk:compilaciones-ir', { detail: { pestana: 'almacenamiento' } }))`)
+  const midio = await hasta(async () => /Libre donde se compila/i.test(await texto()) && /Caché de Gradle/.test(await texto()), 60000)
+  paso('Almacenamiento mide las categorías', midio, midio ? '' : (await texto()).slice(0, 400).replace(/\n/g, ' | '))
+  await captura('6-almacenamiento')
+  const previa = await op('previaLimpieza', { categorias: ['artefactos'] })
+  paso('la vista previa lista el artefacto con su tamaño', previa.length >= 1 && previa.every((e) => e.bytes > 0 && e.ruta.startsWith(join(HOME, 'Compilaciones'))))
+  const lim = await op('limpiar', { categorias: ['artefactos'], modo: 'borrar' })
+  paso('limpiar artefactos los borra y deja el registro', lim.errores.length === 0 && lim.borrados.length >= 1 && !existsSync(lim.borrados[0].ruta) && (await op('historial', {})).some((c) => c.artefacto?.borrado))
+  paso('borrados.log anota lo borrado', readFileSync(join(HOME, '.odesk-agent', 'compilaciones', 'borrados.log'), 'utf8').includes('artefactos'))
+  await ev(`window.dispatchEvent(new CustomEvent('odesk:compilaciones-ir', { detail: { pestana: 'ajustes' } }))`)
+  paso('Ajustes muestra carpetas, retención, memoria de Gradle y keystores', await hasta(async () => /Retención/i.test(await texto()) && /Memoria de Gradle/i.test(await texto()) && /Keystores de Android/i.test(await texto()), 10000))
+  await captura('7-ajustes')
+  let errRam = ''
+  try { await op('guardarAjustes', { ajustes: { carpetaTrabajo: '/dev/shm/odesk-prueba' } }) } catch (e) { errRam = String(e.message) }
+  paso('no deja poner la carpeta de trabajo en RAM (tmpfs)', /RAM/.test(errRam), errRam)
+
   // ───────── recargar la ventana no mata una compilación en curso
   variables('lento')
   const rRecarga = await op('iniciar', { config: { proyectoId, app: 'apps/movil', plataforma: 'android', motor: 'eas-local', entorno: 'local', formato: 'apk' }, ignorarAvisos: true })

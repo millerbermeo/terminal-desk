@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { esActiva } from '@shared/compilaciones'
 import type { DatosProyectos } from '@shared/modelos'
 import { useCompilaciones } from './almacen'
+import { Ajustes } from './Ajustes'
+import { Almacenamiento } from './Almacenamiento'
 import type { DestinoArreglo } from './Detalle'
 import { EnCurso, Historial } from './Listas'
 import { Nueva } from './Nueva'
@@ -15,7 +17,7 @@ interface Props {
   onPedirAyuda(proyectoId: string, mensaje: string): void
 }
 
-const PESTANAS: PestanaCompilaciones[] = ['nueva', 'curso', 'historial']
+const PESTANAS: PestanaCompilaciones[] = ['nueva', 'curso', 'historial', 'almacenamiento', 'ajustes']
 
 const NOMBRES: Record<PestanaCompilaciones, string> = {
   nueva: 'Nueva',
@@ -83,6 +85,8 @@ export function Compilaciones({ datos, visible, onPedirAyuda }: Props) {
           />
         )}
         {pestana === 'curso' && <EnCurso compilaciones={compilaciones} cargado={cargado} seleccion={seleccion} onSeleccion={setSeleccion} onIrA={irA} onNueva={() => setPestana('nueva')} onPedirAyuda={onPedirAyuda} />}
+        {pestana === 'almacenamiento' && <Almacenamiento />}
+        {pestana === 'ajustes' && <Ajustes />}
         {pestana === 'historial' && <Historial compilaciones={compilaciones} cargado={cargado} seleccion={seleccion} onSeleccion={setSeleccion} onIrA={irA} onNueva={() => setPestana('nueva')} onPedirAyuda={onPedirAyuda} />}
       </div>
     </main>

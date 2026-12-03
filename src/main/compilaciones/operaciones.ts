@@ -2,7 +2,7 @@ import {
   ID_ENTORNO,
   ID_VALIDO,
   type AjustesCompilaciones,
-  type CategoriaAlmacen,
+  type EstadoAlmacenamiento,
   type Comprobacion,
   type ConfigCompilacion,
   type DispositivoInstalable,
@@ -22,7 +22,7 @@ import type { ServicioCompilaciones } from './servicio'
 export interface DepsOperaciones {
   servicio: ServicioCompilaciones
   almacenamiento: {
-    categorias(): Promise<CategoriaAlmacen[]>
+    categorias(): Promise<EstadoAlmacenamiento>
     previa(categorias: IdCategoria[]): Promise<ElementoLimpieza[]>
     limpiar(categorias: IdCategoria[], modo: 'papelera' | 'borrar'): Promise<ResultadoLimpieza>
     gradleBloque(aplicar?: boolean): Promise<EstadoGradleBloque>

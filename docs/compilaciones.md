@@ -23,7 +23,7 @@ Rama `feat/compilaciones`, un commit por fase (`feat(compilaciones): …`). Cada
 - [x] **Fase 3 — pantalla.** Vista `compilaciones` (Sidebar/App): pestañas Nueva, En curso (cola + terminal con búsqueda, copiar y
   descargar log), Historial; entornos y editor de variables; presets, «Repetir la última», resumen del perfil resuelto con secretos
   enmascarados; indicador en la barra lateral.
-- [ ] **Fase 4 — memoria y almacenamiento.** Trabajo en disco (`EAS_LOCAL_BUILD_WORKINGDIR`, `TMPDIR`/`TMP`/`TEMP`,
+- [x] **Fase 4 — memoria y almacenamiento.** Trabajo en disco (`EAS_LOCAL_BUILD_WORKINGDIR`, `TMPDIR`/`TMP`/`TEMP`,
   `-Djava.io.tmpdir`; nunca tmpfs), chequeo previo de disco y RAM con limpieza sugerida, limpieza tras cada compilación (carpeta de
   trabajo, procesos huérfanos registrados por PID), limpieza al arrancar, retención (N por proyecto/plataforma/entorno y tope total),
   pestaña Almacenamiento con vista previa por categoría, memoria de Gradle por variables (`GRADLE_OPTS`) o bloque reversible en
