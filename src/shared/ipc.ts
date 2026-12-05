@@ -19,6 +19,7 @@ import type { DatosCompilacion, EventoCompilaciones, NombreOperacionCompilacione
 import type { EstadoVoz, ResultadoVoz } from './voz'
 import type { NombreOperacionCredenciales, OperacionesCredenciales } from './credenciales'
 import type { NombreOperacionEquipos, OperacionesEquipos } from './equipos'
+import type { NombreOperacionNotas, OperacionesNotas } from './notas'
 import type { EstadoChrome, NombreOperacionChrome, OperacionesChrome } from './chrome'
 import type { EventoChat, NombreOperacionChat, OperacionesChat } from './chat'
 import type { NombreOperacionGitHub, OperacionesGitHub } from './github'
@@ -117,6 +118,7 @@ export const Canales = {
   chromeOperar: 'chrome:operar',
   chromeEstado: 'chrome:estado',
   chatOperar: 'chat:operar',
+  notasOperar: 'notas:operar',
   /** Control desde el celular: panel de vinculación (QR), celulares vinculados y actividad. */
   remotoOperar: 'remoto:operar',
   /** main → interfaz: cambió el estado del control remoto. */
@@ -512,6 +514,10 @@ export interface ApiCentro {
   chrome: {
     operar<K extends NombreOperacionChrome>(op: K, entrada: OperacionesChrome[K]['entrada']): Promise<OperacionesChrome[K]['salida']>
     onEstado(cb: (e: EstadoChrome) => void): () => void
+  }
+  /** Notas personales de la cuenta (las mismas en todos los equipos y en la app móvil). Viven en el servidor. */
+  notas: {
+    operar<K extends NombreOperacionNotas>(op: K, entrada: OperacionesNotas[K]['entrada']): Promise<OperacionesNotas[K]['salida']>
   }
   /** Chat entre cuentas: contactos, mensajes, archivos, notas de voz y llamadas. El servidor lo guarda; el token nunca llega al renderer. */
   chat: {

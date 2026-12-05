@@ -166,3 +166,11 @@ Biblioteca de recursos (compartidos o individuales de un proyecto) con activaci�
 - **App móvil**: para la pantalla «Compilaciones» del celular hay que publicar una build nueva de `../terminal-desk-mobile` (commit
   `feat(compilaciones): seguir, lanzar y bajar compilaciones del PC desde el celular`). Bajar un APK al celular tiene un tope (100 MB por
   defecto, Compilaciones → Ajustes) porque el celular lo arma en memoria.
+
+## 18. Notas de la cuenta
+
+- **Servidor**: aplica la migración `0018_notas` en `../terminal-desk-api` (`pnpm migration:ejecutar`) y reinicia el API. Sin ella, el
+  modal de notas del escritorio avisa «Este servidor aún no tiene notas: actualiza el backend» y el celular no puede cargarlas.
+- **Escritorio**: reinicia `pnpm dev` por completo (hay un canal IPC nuevo, `notas:operar`).
+- **App móvil**: la pantalla «Notas» (botón de nota arriba en «Tus equipos») llega con una build o actualización nueva de
+  `../terminal-desk-mobile`. Habla directo con el API, no necesita el PC encendido.

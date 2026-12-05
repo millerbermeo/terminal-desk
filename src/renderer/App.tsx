@@ -19,6 +19,7 @@ import { Compilaciones } from './compilaciones/Compilaciones'
 import { iniciarAlmacenCompilaciones } from './compilaciones/almacen'
 import { Navegador } from './components/Navegador'
 import { NavegadorRapido, type ItemRapido } from './components/NavegadorRapido'
+import { Notas } from './components/Notas'
 import { useAtajosGlobales } from './atajos/useAtajosGlobales'
 import { VISTAS_RAPIDAS, formatearCombo } from '@shared/atajos'
 import { escucharSolicitudes, useSolicitudes } from './agente/solicitudes'
@@ -715,6 +716,8 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
 
   // ---- Atajos de teclado globales y navegador rápido (Ctrl+Mayús+P). Los atajos del chat viven en `ChatAgente`.
   const [paleta, setPaleta] = useState(false)
+  // Notas de la cuenta (modal). Con el modal abierto, el propio modal atiende Ctrl+Shift+O para cerrar guardando antes.
+  const [notasAbiertas, setNotasAbiertas] = useState(false)
   const recientes = useRef<string[]>([]) // `<ventana>|<terminal>`, la más reciente primero
   const activaDe = ventanas.find((v) => v.id === ventanaActiva)?.activa
   useEffect(() => {
@@ -747,6 +750,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
   const accionesAtajos: Record<string, () => void> = {
     ayuda: () => setVista('atajos'),
     'navegador-rapido': () => setPaleta((p) => !p),
+    notas: () => setNotasAbiertas(true),
     'pestana-siguiente': () => moverPestana(1),
     'pestana-anterior': () => moverPestana(-1),
     'terminal-siguiente': () => moverTerminal(1),
@@ -822,6 +826,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
         serviciosActivos={servicios.length}
         email={email}
         onCuenta={onCuenta}
+        onNotas={() => setNotasAbiertas(true)}
         pendientes={pendientes}
         avisosPorProyecto={avisosPorProyecto}
         onClonarPendientes={(inicial) => setClonarPend({ ...(inicial ? { inicial } : {}) })}
@@ -838,6 +843,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
         />
       )}
       {paleta && <NavegadorRapido items={itemsRapidos()} onCerrar={() => setPaleta(false)} />}
+      {notasAbiertas && <Notas onCerrar={() => setNotasAbiertas(false)} />}
       {modalMulti && <ModalMultiproyecto datos={datos} onCerrar={() => setModalMulti(false)} onAbrir={abrirMulti} />}
       {modalAgregar && (
         <ModalAgregar

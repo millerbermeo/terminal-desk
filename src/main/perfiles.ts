@@ -26,7 +26,8 @@ export const COMPARTIDOS = new Set([
   'caveman', // plugin Caveman descargado de GitHub (global para todas las cuentas)
   'modelos', // modelo Whisper del dictado por voz (descargado una vez, igual para todas las cuentas)
   'tareas.sock',
-  'tareas.token'
+  'tareas.token',
+  'latidos' // latido de cada instancia abierta (lo mira el servidor MCP)
 ])
 
 interface Marca {

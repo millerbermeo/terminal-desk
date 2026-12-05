@@ -143,6 +143,13 @@ const api: ApiCentro = {
     operar: (op, entrada) => ipcRenderer.invoke(Canales.chromeOperar, op, entrada),
     onEstado: (cb) => suscribir<EstadoChrome>(Canales.chromeEstado, cb)
   },
+  notas: {
+    operar: async (op, entrada) => {
+      const r = (await ipcRenderer.invoke(Canales.notasOperar, op, entrada)) as { ok: true; valor: never } | { ok: false; mensaje: string }
+      if (!r.ok) throw new Error(r.mensaje)
+      return r.valor
+    }
+  },
   chat: {
     // Los errores viajan como datos (por IPC un `throw` llega con un prefijo técnico): aquí se vuelven un Error con el mensaje limpio.
     operar: async (op, entrada) => {

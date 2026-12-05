@@ -8,7 +8,7 @@ export interface SocketChat {
   close(codigo?: number, motivo?: string): void
   onopen: (() => void) | null
   onmessage: ((e: { data: unknown }) => void) | null
-  onclose: ((e: { code: number }) => void) | null
+  onclose: ((e: { code: number; reason?: string }) => void) | null
   onerror: (() => void) | null
 }
 

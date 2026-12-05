@@ -6,7 +6,7 @@ import logo from '../assets/logo.png'
 import { useChat } from '../chat/almacen'
 import { resumenActivas, useCompilaciones } from '../compilaciones/almacen'
 import { IconoMartillo } from '../compilaciones/Iconos'
-import { IconoCarpeta, IconoAbrirTodas, IconoAgente, IconoChevron, IconoChispa, IconoEngranaje, IconoApi, IconoBuscar, IconoChat, IconoGitHub, IconoCelular, IconoGlobo, IconoInicio, IconoLibro, IconoMas, IconoNube, IconoPanelLateral, IconoRama, IconoRayo, IconoTareas, IconoTeclado, IconoUsuario } from './Iconos'
+import { IconoCarpeta, IconoAbrirTodas, IconoAgente, IconoChevron, IconoChispa, IconoEngranaje, IconoApi, IconoBuscar, IconoChat, IconoGitHub, IconoCelular, IconoGlobo, IconoInicio, IconoLibro, IconoMas, IconoNota, IconoNube, IconoPanelLateral, IconoRama, IconoRayo, IconoTareas, IconoTeclado, IconoUsuario } from './Iconos'
 
 interface Props {
   datos: DatosProyectos
@@ -39,6 +39,8 @@ interface Props {
   /** Cuenta con la que se entró al servidor; abre su panel (contraseña, cerrar sesión). */
   email?: string
   onCuenta: () => void
+  /** Abre el modal de notas de la cuenta. */
+  onNotas: () => void
   /** Proyectos de la cuenta con repositorio que aún no tienen carpeta en este equipo (y abrir el diálogo para clonarlos). */
   pendientes: PendienteClonar[]
   /** Otros equipos con trabajo sin subir, por id de proyecto: se marca el proyecto en la lista. */
@@ -121,7 +123,7 @@ interface MenuIA {
   left: number
 }
 
-export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorProyecto, caidos, onNueva, onMulti, onAbrirCarpeta, onAgregarRuta, proveedores, onAbrirConProveedor, vista, onVista, pendientesAsistente, onAbrirAsistente, onArranque, enMarcha, serviciosActivos, email, onCuenta, pendientes, avisosPorProyecto, onClonarPendientes }: Props) {
+export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorProyecto, caidos, onNueva, onMulti, onAbrirCarpeta, onAgregarRuta, proveedores, onAbrirConProveedor, vista, onVista, pendientesAsistente, onAbrirAsistente, onArranque, enMarcha, serviciosActivos, email, onCuenta, onNotas, pendientes, avisosPorProyecto, onClonarPendientes }: Props) {
   const chatNoLeidos = useChat().noLeidos
   const compilando = resumenActivas(useCompilaciones().compilaciones)
   const [cerrados, setCerrados] = useState<Set<string>>(new Set())
@@ -302,6 +304,10 @@ export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorP
       <button className={`item item-config item-inicio${vista === 'inicio' ? ' activo' : ''}`} onClick={() => onVista('inicio')} title="Resumen general: tareas, cambios, servicios y consumo de IA" aria-current={vista === 'inicio' ? 'page' : undefined}>
         <span className="item-icono"><IconoInicio /></span>
         <span className="txt">Inicio</span>
+      </button>
+      <button className="item item-config item-notas" onClick={onNotas} title="Notas de tu cuenta: las mismas en todos tus equipos y en el celular (Ctrl+Shift+O)">
+        <span className="item-icono"><IconoNota /></span>
+        <span className="txt">Notas</span>
       </button>
       <div className="proyectos-cab">
         <span className="nav-etiqueta">Proyectos</span>

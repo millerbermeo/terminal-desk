@@ -1,7 +1,9 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { createServer, type Socket } from 'node:net'
-import { archivoTokenTareas, rutaSocketTareas, type PeticionTareas, type RespuestaTareas } from './cliente'
+import { linkSync, renameSync, rmSync, statSync } from 'node:fs'
+import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { connect, createServer, type Server, type Socket } from 'node:net'
+import { join } from 'node:path'
+import { archivoTokenTareas, carpetaLatidos, LATIDO_MS, rutaSocketTareas, type PeticionTareas, type RespuestaTareas, type VidaApp } from './cliente'
 import type { EjecutorOdesk } from '../herramientas-odesk'
 import { HERRAMIENTA_HOOK_HISTORIAL, type PeticionHookHistorial } from '../../historial/hook'
 
@@ -9,7 +11,47 @@ const MAX_PETICION = 2_000_000
 
 export interface ServidorTareas {
   ruta: string
+  /** Comprueba ya (sin esperar al vigilante) que el socket sigue en su sitio y lo rehace si falta. */
+  revisar(): Promise<void>
   cerrar(): Promise<void>
+}
+
+export interface OpcionesServidorTareas {
+  /** Cada cuánto se renueva el latido y se revisa el socket (por defecto `LATIDO_MS`). */
+  vigilanciaMs?: number
+}
+
+const ES_WINDOWS = process.platform === 'win32'
+
+/** Servidor escuchando y el inodo de SU archivo de socket (en Windows, tubería con nombre: sin archivo). */
+interface Escucha {
+  servidor: Server
+  ino?: number
+}
+
+const inodo = async (ruta: string): Promise<number | undefined> => (await stat(ruta).catch(() => undefined))?.ino
+
+function inodoSync(ruta: string): number | undefined {
+  try {
+    return statSync(ruta).ino
+  } catch {
+    return undefined
+  }
+}
+
+/** Si otro proceso atiende ya en esa ruta (otra instancia de Odesk abierta a la vez). */
+function hayOtroEscuchando(ruta: string): Promise<boolean> {
+  return new Promise((resolver) => {
+    const s = connect(ruta)
+    const fin = (v: boolean): void => {
+      clearTimeout(t)
+      s.destroy()
+      resolver(v)
+    }
+    const t = setTimeout(() => fin(false), 1000)
+    s.once('connect', () => fin(true))
+    s.once('error', () => fin(false))
+  })
 }
 
 /** El token vive en un archivo 0600: lo lee el servidor MCP (mismo usuario) para identificarse; otro usuario no puede. */
@@ -27,6 +69,19 @@ async function leerOCrearToken(dir: string): Promise<string> {
   return token
 }
 
+/** Latidos de instancias que se cerraron de golpe (su proceso ya no existe): restos que no dicen nada. */
+async function limpiarLatidosMuertos(carpeta: string): Promise<void> {
+  for (const nombre of await readdir(carpeta).catch(() => [] as string[])) {
+    const pid = Number(nombre.split('-')[0])
+    if (!Number.isInteger(pid) || pid <= 0) continue
+    try {
+      process.kill(pid, 0)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ESRCH') await rm(join(carpeta, nombre), { force: true }).catch(() => undefined)
+    }
+  }
+}
+
 const igual = (a: string, b: string): boolean => {
   const x = Buffer.from(a)
   const y = Buffer.from(b)
@@ -41,11 +96,14 @@ export async function iniciarServidorTareas(
   dir: string,
   ejecutar: EjecutorOdesk,
   /** Escrituras de Claude Code en una terminal (gancho del plugin): las atiende el historial local. */
-  alHistorial?: (p: PeticionHookHistorial, proyectoId: string) => Promise<void>
+  alHistorial?: (p: PeticionHookHistorial, proyectoId: string) => Promise<void>,
+  opciones: OpcionesServidorTareas = {}
 ): Promise<ServidorTareas> {
   const token = await leerOCrearToken(dir)
   const ruta = rutaSocketTareas(dir)
-  if (process.platform !== 'win32') await rm(ruta, { force: true }) // restos de una ejecución anterior
+  const latidos = carpetaLatidos(dir)
+  const archivoVida = join(latidos, `${process.pid}-${randomBytes(4).toString('hex')}.json`)
+  let cerrado = false
 
   const conexiones = new Set<Socket>()
   const atender = (socket: Socket): void => {
@@ -87,22 +145,108 @@ export async function iniciarServidorTareas(
     }
   }
 
-  const servidor = createServer(atender)
-  await new Promise<void>((resolver, rechazar) => {
-    servidor.once('error', rechazar)
-    servidor.listen(ruta, () => {
-      servidor.off('error', rechazar)
-      resolver()
+  /** Escucha en `ruta`. Lo que hubiera en ella (restos de una ejecución anterior u otra instancia) se reemplaza: atiende la última en abrir. */
+  const escuchar = async (): Promise<Escucha> => {
+    if (!ES_WINDOWS) await rm(ruta, { force: true })
+    const servidor = createServer(atender)
+    await new Promise<void>((resolver, rechazar) => {
+      servidor.once('error', rechazar)
+      servidor.listen(ruta, () => {
+        servidor.off('error', rechazar)
+        resolver()
+      })
     })
-  })
-  if (process.platform !== 'win32') await chmod(ruta, 0o600).catch(() => undefined)
+    if (ES_WINDOWS) return { servidor }
+    await chmod(ruta, 0o600).catch(() => undefined)
+    return { servidor, ino: await inodo(ruta) }
+  }
+
+  /**
+   * Deja de escuchar sin llevarse el socket de otra instancia. Al cerrar, Node (libuv) borra el archivo de `ruta` aunque ya no sea
+   * el suyo: así una instancia que se cerraba dejaba sin socket a la que seguía abierta («Odesk no está abierto» con la app en
+   * marcha). Si el archivo es de otra, se le hace antes un enlace duro y se devuelve a su sitio justo después. Síncrono a propósito:
+   * `before-quit` no espera promesas y el proceso puede salir enseguida.
+   */
+  const soltar = (e: Escucha): Promise<void> => {
+    let copia: string | undefined
+    if (!ES_WINDOWS) {
+      const actualIno = inodoSync(ruta)
+      if (actualIno !== undefined && actualIno !== e.ino) {
+        copia = `${ruta}.${process.pid}.conservar`
+        try {
+          rmSync(copia, { force: true })
+          linkSync(ruta, copia)
+        } catch {
+          copia = undefined
+        }
+      }
+    }
+    const fin = new Promise<void>((resolver) => e.servidor.close(() => resolver())) // aquí libuv borra `ruta`
+    if (copia) {
+      try {
+        renameSync(copia, ruta)
+      } catch {
+        rmSync(copia, { force: true })
+      }
+    }
+    return fin
+  }
+
+  /** Latido de esta instancia: el cliente lo mira para no decir «Odesk no está abierto» si la app sigue en marcha. */
+  const latir = async (): Promise<void> => {
+    const vida: VidaApp = { pid: process.pid, latido: Date.now() }
+    const tmp = `${archivoVida}.tmp`
+    await mkdir(latidos, { recursive: true, mode: 0o700 }) // por si borraron la carpeta con la app abierta
+    await writeFile(tmp, JSON.stringify(vida) + '\n', { mode: 0o600 })
+    if (cerrado) return void (await rm(tmp, { force: true }))
+    await rename(tmp, archivoVida)
+  }
+
+  let actual = await escuchar()
+  await limpiarLatidosMuertos(latidos)
+  await latir().catch(() => undefined)
+
+  /**
+   * Vigilante: si el archivo del socket desapareció (lo borró otra instancia al cerrarse, una limpieza, a mano) o es un resto sin
+   * nadie detrás, se vuelve a escuchar. Si en la ruta atiende otra instancia viva, se respeta (no se pelean); cuando esa se cierre,
+   * su archivo desaparece y esta lo recupera en la siguiente vuelta.
+   */
+  const revisarSocket = async (): Promise<void> => {
+    if (ES_WINDOWS || cerrado) return
+    const ino = await inodo(ruta)
+    if (ino !== undefined && ino === actual.ino) return
+    if (ino !== undefined && (await hayOtroEscuchando(ruta))) return
+    if (cerrado) return
+    void soltar(actual) // el viejo deja de aceptar; las peticiones en curso terminan igual
+    actual = await escuchar()
+    if (cerrado) void soltar(actual)
+    else console.warn(`Socket de tareas rehecho en ${ruta} (había desaparecido).`)
+  }
+  let revisando: Promise<void> | undefined
+  const revisar = (): Promise<void> =>
+    (revisando ??= revisarSocket()
+      .catch((err: Error) => console.error('Socket de tareas:', err.message))
+      .finally(() => (revisando = undefined)))
+
+  const vigilancia = setInterval(() => {
+    void latir().catch(() => undefined)
+    void revisar()
+  }, opciones.vigilanciaMs ?? LATIDO_MS)
+  vigilancia.unref()
+
+  /** Quita el latido de esta instancia (síncrono, como `soltar`); el de otra abierta sigue valiendo. */
+  const borrarLatido = (): void => rmSync(archivoVida, { force: true })
 
   return {
     ruta,
-    cerrar: () =>
-      new Promise<void>((resolver) => {
-        servidor.close(() => resolver())
-        for (const c of conexiones) c.destroy()
-      })
+    revisar,
+    cerrar: () => {
+      cerrado = true
+      clearInterval(vigilancia)
+      borrarLatido()
+      const fin = soltar(actual)
+      for (const c of conexiones) c.destroy()
+      return fin
+    }
   }
 }

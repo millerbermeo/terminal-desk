@@ -12,6 +12,18 @@ Celular ──WS saliente──►  API /remoto/ws  ◄──WS saliente── P
 
 Los dos lados abren la conexión hacia el API: funciona detrás de cualquier NAT, sin abrir puertos ni estar en la misma red.
 
+## Conexión estable y reconexión automática
+
+Mientras haya un celular vinculado y el control esté activado, los dos lados se reconectan solos tras cualquier corte, sin límite de intentos:
+
+- **Latido con respuesta** (PC `main/remoto/conexion.ts`, celular `src/features/remoto/cliente.ts`): cada 15 s un `ping`; si en 10 s no llega ningún mensaje, el socket se da por muerto y se abre otro **sin esperar al `close`** (en un cambio de wifi a datos o tras una suspensión puede no llegar nunca). Un corte se nota en ≤ 25 s.
+- **Tope para conectar**: si en 15 s no llega `listo`, se descarta el intento y se reintenta (antes se quedaba en «conectando»).
+- **Pausas**: PC 1-2-5-10-15 s, celular 1-2-5-10 s, con algo de azar; tras conectar vuelven a la primera.
+- **Al momento**: el PC reconecta ya al volver de suspensión, al desbloquear la pantalla o al recuperar la red (`powerMonitor`, `net.isOnline()` cada 3 s → `ServicioRemoto.reconectarYa`); el celular, al volver la app al frente (`AppState` → `clienteRemoto.reconectarYa`).
+- **Cuándo deja de intentarlo**: 4001 de sesión no válida (pero 4001 «sin autenticar», que solo es un `auth` tardío por red lenta, se reintenta) y 4009 (otra instancia de Odesk de este equipo tomó el relevo). En el PC, el bucle de la cuenta (30 s, `ServicioRemoto.mantener`) reanuda lo parado por la sesión.
+- **Celular durante el corte**: una petición espera hasta 10 s a que vuelva la conexión antes de fallar. Al reconectar se releen las consultas de ese PC y las ejecuciones «en curso» cuyo `fin` se perdió se quitan (`sembrarEjecuciones(…, completa)`); las suscripciones a eventos se renuevan solas.
+- Pruebas: `tests/remoto-conexion.test.ts`.
+
 ## Seguridad
 
 | Amenaza | Defensa |

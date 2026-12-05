@@ -280,6 +280,22 @@ export class ServicioRemoto {
     this.qr = undefined
   }
 
+  /**
+   * El equipo volvió de suspensión, se desbloqueó o recuperó la red: comprueba ya que la conexión siga viva y, si no, reconecta sin
+   * esperar la pausa de reintento.
+   */
+  reconectarYa(): void {
+    if (this.cargar().activo) this.conexion.reconectarYa()
+  }
+
+  /**
+   * Para el bucle de la cuenta (cada 30 s): con el control activado, reanuda la conexión si se paró por la sesión. No la reanuda si
+   * se apagó a mano o si otra instancia de Odesk de este equipo tomó el relevo.
+   */
+  mantener(): void {
+    if (this.cargar().activo) this.conexion.reanudar()
+  }
+
   /** Cambió la cuenta o el servidor: se reconecta con el token nuevo. */
   reiniciar(): void {
     this.equipo = undefined

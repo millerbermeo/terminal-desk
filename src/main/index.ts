@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Notification, session, shell, webContents } from 'electron'
+import { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, net, Notification, powerMonitor, session, shell, webContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { homedir, hostname } from 'node:os'
 import { basename, join, resolve } from 'node:path'
@@ -29,6 +29,7 @@ import { instalarZoom } from './zoom'
 import { repararWorktrees } from './core/git/reparar'
 import { ejecutarOperacionGitHub } from './github/operaciones'
 import { ServicioEquipos, ejecutarOperacionEquipos, type DepsEquipos } from './servidor/equipos'
+import { ServicioNotas, ejecutarOperacionNotas } from './servidor/notas'
 import { ConexionChat } from './chat/conexion'
 import { ServicioChat, ejecutarOperacionChat } from './chat/servicio'
 import { CifradoChat } from './chat/e2e/cifrado'
@@ -101,6 +102,22 @@ app.setPath('userData', resolverPerfil(app.getPath('appData'), 'Odesk Agent'))
 app.setDesktopName('odesk-agent.desktop')
 
 let principal: BrowserWindow | null = null
+
+// Una sola instancia: abrir Odesk otra vez (dock, menú, `odesk`) muestra la ventana que ya está abierta. Con dos a la vez, la que se
+// cerraba se llevaba el socket de tareas de la otra y la IA decía «Odesk no está abierto» con la app en marcha. `pnpm dev` (servidor
+// de Vite) queda fuera a propósito: se usa a la vez que la instalada, y el socket aguanta ese caso (`core/tareas/servidor.ts`).
+const instanciaPrincipal = !!process.env.ELECTRON_RENDERER_URL || app.requestSingleInstanceLock()
+if (!instanciaPrincipal) {
+  console.log('Odesk Code ya está abierto: se muestra esa ventana y esta copia se cierra.')
+  app.exit(0) // sin `before-quit`: esta copia no debe cerrar ni marcar nada de la que sigue abierta
+}
+app.on('second-instance', () => {
+  const w = principal
+  if (!w || w.isDestroyed()) return
+  if (w.isMinimized()) w.restore()
+  w.show()
+  w.focus()
+})
 
 // Cliente API: los datos (colecciones, entornos con tokens, historial) viven en ~/.odesk-agent/api/ con permisos 0600.
 const servicioApi = new ServicioApi(new AlmacenJson(join(DIR, 'api'), 0o600), async (nombre, datos) => {
@@ -467,6 +484,8 @@ const depsEquipos: DepsEquipos = {
   alClonar: async (id) => void (await nucleo.hidratar(id))
 }
 const equipos = new ServicioEquipos(depsEquipos)
+/** Notas personales de la cuenta (viven en el servidor: las mismas en todos los equipos y en la app móvil). */
+const servicioNotas = new ServicioNotas(servidor)
 // Los proyectos locales son de la cuenta pero atados a este equipo: `proyectos.ts` necesita su id para pedirlos y crearlos.
 fijarEquipoActual(async () => (await equipos.equipo()).id)
 
@@ -842,8 +861,27 @@ function iniciarBucleCuenta(): void {
   conexionChat.iniciar()
   servicioRemoto.iniciar()
   void sincronizarCuenta()
-  bucleCuenta = setInterval(() => void sincronizarCuenta(), CADA_MS)
+  bucleCuenta = setInterval(() => {
+    void sincronizarCuenta()
+    // Control desde el celular: si la conexión se paró por la sesión, se reanuda (los cortes de red los reintenta ella sola).
+    servicioRemoto.mantener()
+  }, CADA_MS)
   bucleCuenta.unref()
+}
+
+/**
+ * Control desde el celular: al volver de suspensión, desbloquear la pantalla o recuperar la red, la conexión con el relevo se
+ * comprueba y, si murió, se reabre ya (sin esperar a que el latido lo descubra ni a la pausa de reintento).
+ */
+function vigilarRedYSuspension(): void {
+  powerMonitor.on('resume', () => servicioRemoto.reconectarYa())
+  powerMonitor.on('unlock-screen', () => servicioRemoto.reconectarYa())
+  let enLinea = net.isOnline()
+  setInterval(() => {
+    const ahora = net.isOnline()
+    if (ahora && !enLinea) servicioRemoto.reconectarYa()
+    enLinea = ahora
+  }, 3000).unref()
 }
 
 function detenerBucleCuenta(): void {
@@ -1060,6 +1098,7 @@ function registrarIpc(): void {
   })
   ipcMain.handle(Canales.credencialesOperar, (_e, op: 'listar' | 'guardar' | 'eliminar', entrada: unknown) => ejecutarOperacionCredenciales(op, entrada as never))
   ipcMain.handle(Canales.chatOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionChat(servicioChat, op, entrada))
+  ipcMain.handle(Canales.notasOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionNotas(servicioNotas, op, entrada))
   ipcMain.handle(Canales.remotoOperar, async (_e, op: NombreOperacionRemoto, entrada: { activo?: unknown; vinculoId?: unknown }) => {
     try {
       const e = entrada ?? {}
@@ -1222,6 +1261,7 @@ function registrarIpc(): void {
 let servidorTareas: ServidorTareas | undefined
 
 app.whenReady().then(() => {
+  if (!instanciaPrincipal) return
   void puenteChrome.iniciar().then(() => puenteChrome.error && registro.registrar({ level: 'warn', source: 'main', kind: 'chrome-puente', message: puenteChrome.error }))
   const anterior = cierreAnteriorInesperado(ARCHIVO_SESION)
   marcarInicio(ARCHIVO_SESION)
@@ -1248,6 +1288,7 @@ app.whenReady().then(() => {
     })
     .catch(() => undefined)
   configurarMcpTareas({ raizApp: app.getAppPath(), dirDatos: DIR })
+  vigilarRedYSuspension()
   // Se movieron los datos desde ~/.centro-proyectos: los worktrees de los agentes guardan rutas absolutas y hay que rehacerlas.
   if (MIGRACION_DATOS.migrado) void leerProyectos().then((d) => repararWorktrees(DIR, d.proyectos)).catch(() => undefined)
   // Socket local para que la IA (servidor MCP, en otro proceso) use las tareas; solo este proceso las escribe.

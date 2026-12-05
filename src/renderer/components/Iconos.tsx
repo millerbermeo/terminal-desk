@@ -181,6 +181,9 @@ export const IconoCampanaTachada = () => (
 export const IconoInicio = () => (
   <Icono><path d="M3 11.5 12 4l9 7.5" /><path d="M5 10v9a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1v-9" /></Icono>
 )
+export const IconoNota = () => (
+  <Icono><path d="M5 3h14a2 2 0 0 1 2 2v9l-7 7H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /><path d="M14 21v-5a2 2 0 0 1 2-2h5M7 8h10M7 12h6" /></Icono>
+)
 export const IconoCelular = () => (
   <Icono><rect x="7" y="2.5" width="10" height="19" rx="2.5" /><path d="M11 18.5h2" /></Icono>
 )

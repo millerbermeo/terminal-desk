@@ -44,5 +44,6 @@ export async function ejecutarHookHistorial(momento: 'antes' | 'despues', entrad
   }
   const p = peticionDeHook(momento, texto)
   if (!p || !proyectoId) return
-  await llamarTareas(dir, HERRAMIENTA_HOOK_HISTORIAL, p, proyectoId, 4000)
+  // Sin reintentos: el gancho corre en cada escritura de Claude y nunca debe frenarlo.
+  await llamarTareas(dir, HERRAMIENTA_HOOK_HISTORIAL, p, proyectoId, 4000, undefined, 0)
 }

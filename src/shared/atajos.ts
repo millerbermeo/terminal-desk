@@ -51,6 +51,7 @@ const terminalN: DefAtajo[] = Array.from({ length: 9 }, (_, i) => ({
 export const ATAJOS_DEF: readonly DefAtajo[] = [
   // ---- General
   { id: 'ayuda', combos: ['F1', 'Ctrl+Shift+K'], accion: 'Ver todos los atajos de teclado', categoria: 'General' },
+  { id: 'notas', combos: ['Ctrl+Shift+O'], accion: 'Abrir o cerrar las notas', categoria: 'General' },
   { id: 'zoom-mas', combos: ['Ctrl++'], accion: 'Acercar la interfaz', categoria: 'Pantalla', informativo: true, mostrar: 'Ctrl + +' },
   { id: 'zoom-menos', combos: ['Ctrl+-'], accion: 'Alejar la interfaz', categoria: 'Pantalla', informativo: true, mostrar: 'Ctrl + −' },
   { id: 'zoom-cero', combos: ['Ctrl+0'], accion: 'Restablecer el zoom', categoria: 'Pantalla', informativo: true },
