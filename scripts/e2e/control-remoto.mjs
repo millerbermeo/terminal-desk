@@ -146,7 +146,7 @@ const entorno = Object.fromEntries(Object.entries(process.env).filter(([k]) => k
 const proc = spawn(ELECTRON, ['.', `--remote-debugging-port=${CDP}`], {
   cwd: APP,
   stdio: process.env.DEPURAR ? 'inherit' : 'ignore',
-  env: { ...entorno, HOME, PATH: `${BIN}:${process.env.PATH}`, ODESK_API_URL: API, ODESK_PERMITIR_HTTP: '1', ODESK_SIN_CAVEMAN: '1', ODESK_SIN_PLAYWRIGHT: '1', ODESK_PROCESO_POR_TURNO: '1' }
+  env: { ...entorno, HOME, PATH: `${BIN}:${process.env.PATH}`, ODESK_API_URL: API, ODESK_PERMITIR_HTTP: '1', ODESK_SIN_CAVEMAN: '1', ODESK_SIN_PLAYWRIGHT: '1', ODESK_PROCESO_POR_TURNO: '1', ODESK_VOZ_PRUEBA: '1' }
 })
 const celulares = []
 async function limpiar() {
@@ -431,6 +431,42 @@ try {
   paso('archivos: el cambio está en disco', readFileSync(join(carpeta, 'README.md'), 'utf8').includes('Desde el celular') && existsSync(join(carpeta, 'src/main.js')))
   const borrarSin = await op('archivos', 'borrar', { proyectoId: idTienda, ruta: 'src/main.js' })
   paso('archivos: borrar pide la contraseña cada vez', !borrarSin.ok && borrarSin.codigo === 'confirmar')
+
+  // Videos: desde el celular no hay editor (el video, su clip y su guion se hacen en el PC); lista y estado libres, montar/cancelar/
+  // bajar desbloqueados (ya lo está, por «archivos»), quitar y borrar con la contraseña. Guion sin narración: no se genera voz.
+  const clipVideo = join(RAIZ, 'clip de prueba.mp4')
+  execFileSync(join(APP, 'node_modules', 'ffmpeg-static', 'ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=540x960:rate=30:duration=3', '-pix_fmt', 'yuv420p', clipVideo])
+  const idVideo = await ev(`(async () => {
+    const v = await window.api.videos.operar('crear', { proyectoId: ${JSON.stringify(idTienda)}, titulo: 'Video para el celular' })
+    const r = await window.api.videos.operar('importar', { id: v.id, ruta: ${JSON.stringify(clipVideo)} })
+    await window.api.videos.operar('guardarGuion', { id: v.id, guion: { ...v.guion, pasos: [{ id: 'p1', titulo: 'Único paso', tramos: [{ id: 't1', clip: r.clip.id, inicioMs: 0, finMs: 2000, velocidad: 1, narracion: '', toques: [] }] }] } })
+    return v.id
+  })()`)
+  const listaV = datos(await op('videos', 'listar')) ?? []
+  paso('videos: el celular ve el video del PC con su paso', listaV.some((x) => x.id === idVideo && x.pasos === 1), JSON.stringify(listaV).slice(0, 200))
+  paso('videos: sin editor desde el celular (crear y guardarGuion fuera de la lista)', (await op('videos', 'crear', { proyectoId: idTienda, titulo: 'x' })).codigo === 'metodo' && (await op('videos', 'guardarGuion', { id: idVideo, guion: {} })).codigo === 'metodo')
+  const enorme = await op('videos', 'montar', { id: idVideo, resolucion: { ancho: 99999, alto: 99999 } })
+  paso('videos: una resolución enorme se rechaza al pedirla (antes tumbaba el PC)', !enorme.ok && /resolución no es válida/.test(enorme.error ?? ''), JSON.stringify(enorme).slice(0, 200))
+  const montajeV = await op('videos', 'montar', { id: idVideo, formato: 'vertical', resolucion: { ancho: 1280, alto: 720 } })
+  paso('videos: montar (vertical) entra en la cola', montajeV.ok && ['cola', 'en-curso'].includes(montajeV.datos.estado), JSON.stringify(montajeV).slice(0, 200))
+  let trabajoV
+  for (let i = 0; i < 150 && !['terminado', 'error', 'cancelado'].includes(trabajoV?.estado); i++) {
+    await dormir(400)
+    trabajoV = (datos(await op('videos', 'estado')) ?? []).find((x) => x.id === montajeV.datos?.id)
+  }
+  paso('videos: el celular sigue el montaje hasta que termina', trabajoV?.estado === 'terminado' && trabajoV.exportacion?.ancho === 720 && trabajoV.exportacion?.alto === 1280, JSON.stringify(trabajoV).slice(0, 300))
+  paso('videos: cancelar un montaje que ya terminó responde ok: false', datos(await op('videos', 'cancelar', { trabajoId: montajeV.datos?.id }))?.ok === false)
+  const expsV = datos(await op('videos', 'exportaciones', { id: idVideo })) ?? []
+  paso('videos: exportaciones', expsV.length === 1 && existsSync(expsV[0].ruta), JSON.stringify(expsV).slice(0, 200))
+  const bajadaV = await op('videos', 'descargar', { exportacionId: expsV[0]?.id })
+  const trozoV = bajadaV.ok ? await A.pedir('descarga', { id: bajadaV.datos.descarga.id, n: 0 }) : undefined
+  paso('videos: bajar la exportación por trozos (empieza como un MP4)', bajadaV.ok && bajadaV.datos.tipo === 'video/mp4' && Buffer.from(trozoV?.datos?.datos ?? '', 'base64').subarray(4, 8).toString() === 'ftyp', JSON.stringify(bajadaV).slice(0, 240))
+  const quitarSinV = await op('videos', 'quitarExportacion', { id: idVideo, exportacionId: expsV[0]?.id })
+  paso('videos: quitar una exportación pide la contraseña', !quitarSinV.ok && quitarSinV.codigo === 'confirmar', JSON.stringify(quitarSinV).slice(0, 200))
+  paso('videos: con la contraseña se quita de la lista (el MP4 se queda)', (await conClave('videos', 'quitarExportacion', { id: idVideo, exportacionId: expsV[0]?.id })).ok && existsSync(expsV[0]?.ruta ?? ''))
+  const borrarSinV = await op('videos', 'eliminar', { id: idVideo })
+  paso('videos: borrar el video pide la contraseña', !borrarSinV.ok && borrarSinV.codigo === 'confirmar' && existsSync(join(HOME, '.odesk-agent', 'videos', 'videos', `${idVideo}.json`)), JSON.stringify(borrarSinV).slice(0, 200))
+  paso('videos: con la contraseña se borra', (await conClave('videos', 'eliminar', { id: idVideo })).ok && !(datos(await op('videos', 'listar')) ?? []).some((x) => x.id === idVideo))
 
   // Git
   paso('git: sin repositorio todavía', datos(await op('git', 'estado', { proyectoId: idTienda }))?.repo === false)

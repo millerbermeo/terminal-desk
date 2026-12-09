@@ -154,6 +154,32 @@ export function credencialEnTexto(texto: string, valores: readonly { nombre: str
   return hit ? `el valor de la credencial «${hit.nombre}»` : undefined
 }
 
+/**
+ * Grabación en varias partes (Android corta cada 180 s): pasa un instante del reloj (ms desde el inicio) a su sitio en el clip unido.
+ * Entre que una parte termina y la siguiente empieza a grabar pasan unos cientos de ms que NO están en el clip; sin descontarlos, los
+ * toques posteriores a cada unión salían tarde (medido en un teléfono real: el anillo +533 ms después de la reacción de la app).
+ * `inicios[k]`: cuándo empezó a grabar la parte k según el reloj (la primera, 0); `duraciones[k]`: lo que dura su archivo (0 si no
+ * se pudo traer). Lo que cae en el hueco entre dos partes se lleva a la unión.
+ */
+export function tiempoEnClip(ms: number, inicios: readonly number[], duraciones: readonly number[]): number {
+  if (inicios.length < 2) return ms
+  let k = 0
+  for (let i = 1; i < inicios.length; i++) if (ms >= inicios[i]!) k = i
+  let previo = 0
+  for (let i = 0; i < k; i++) previo += duraciones[i] ?? 0
+  const local = ms - inicios[k]!
+  // En la última parte no se acota por arriba: lo que pase del final lo descarta quien guarda el clip, como con una sola parte.
+  return Math.round(previo + (k < inicios.length - 1 ? Math.min(local, duraciones[k] ?? 0) : local))
+}
+
+/** Dónde quedan las uniones en el clip unido (ms): la suma de lo que duran las partes anteriores. */
+export function unionesEnClip(duraciones: readonly number[]): number[] {
+  const salida: number[] = []
+  let suma = 0
+  for (const d of duraciones.slice(0, -1)) salida.push(Math.round((suma += d)))
+  return salida
+}
+
 /** Ordena y une eventos de varias fuentes (herramienta y manual) quitando duplicados: un toque de la IA también lo ve getevent. */
 export function unirEventos(eventos: readonly EventoClip[]): EventoClip[] {
   const orden = [...eventos].sort((a, b) => a.ms - b.ms || (a.fuente === 'herramienta' ? -1 : 1))

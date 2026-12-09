@@ -45,12 +45,15 @@ export function Grabar({ video, onClip }: { video: Video; onClip(v: Video): void
 
   const grabandoEste = grabacion?.videoId === video.id
   const grabandoOtro = !!grabacion && !grabandoEste
+  // En Wayland no se listan fuentes (cada listado abre el selector del sistema): la persona elige en ese aviso al empezar. Antes el
+  // botón «Empezar a grabar» quedaba desactivado para siempre porque no había ninguna fuente que marcar.
+  const portal = origenes?.escritorio.sistema === 'wayland' && !origenes.escritorio.fuentes
 
   const iniciar = async (): Promise<void> => {
     let origen: ConfigOrigen
     if (tipo === 'android') origen = { tipo: 'android', ...(serie ? { serie } : {}) }
     else if (tipo === 'web') origen = { tipo: 'web', url: url.trim(), preset }
-    else if (tipo === 'escritorio') origen = { tipo: 'escritorio', fuenteId: fuente }
+    else if (tipo === 'escritorio') origen = { tipo: 'escritorio', fuenteId: portal ? 'portal' : fuente }
     else return void importar()
     setOcupado(true)
     setError(null)
@@ -130,6 +133,11 @@ export function Grabar({ video, onClip }: { video: Video; onClip(v: Video): void
             </div>
           )}
         </dl>
+        {grabacion.aviso && (
+          <p className="vd-mensaje aviso" role="alert">
+            {grabacion.aviso}
+          </p>
+        )}
         <p className="ayuda">
           Lo que escribas en un campo de contraseña o con el valor de una credencial de prueba se marca y se difumina al montar. Para separar
           momentos del guion pon un marcador (también con Ctrl+Alt+M en el escritorio).
@@ -158,7 +166,7 @@ export function Grabar({ video, onClip }: { video: Video; onClip(v: Video): void
     (tipo === 'archivo' ||
       (tipo === 'android' && !!a?.dispositivos.some((d) => d.estado === 'listo' && (!serie || d.serie === serie))) ||
       (tipo === 'web' && /^https?:\/\/\S+$/i.test(url.trim())) ||
-      (tipo === 'escritorio' && !!fuente))
+      (tipo === 'escritorio' && (portal || !!fuente)))
 
   return (
     <div className="vd-grabar">
@@ -244,6 +252,7 @@ export function Grabar({ video, onClip }: { video: Video; onClip(v: Video): void
             </div>
             {esc?.nota && <p className="vd-mensaje aviso">{esc.nota}</p>}
             {esc?.clics === 'solo-marcadores' && <p className="ayuda">En este sistema los clics no se pueden leer: pon marcadores con Ctrl+Alt+M donde quieras resaltar algo.</p>}
+            {portal && <p className="ayuda">En Wayland la pantalla o la ventana se eligen en el aviso del sistema que aparece al pulsar «Empezar a grabar».</p>}
             {esc?.fuentes && !esc.fuentes.length && <p className="vd-vacio">No hay pantallas ni ventanas para grabar.</p>}
             <div className="vd-fuentes" role="radiogroup" aria-label="Fuentes de escritorio">
               {esc?.fuentes?.map((f) => (

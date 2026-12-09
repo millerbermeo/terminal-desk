@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { analizarRangos, analizarRotacion, esValorCredencial, eventoDeGesto, LectorGetevent, rechazoCodificador, rotar, tamanosScreenrecord, unirEventos } from '../src/shared/videos-eventos'
+import { analizarRangos, analizarRotacion, esValorCredencial, eventoDeGesto, LectorGetevent, rechazoCodificador, rotar, tamanosScreenrecord, tiempoEnClip, unionesEnClip, unirEventos } from '../src/shared/videos-eventos'
 
 describe('screenrecord', () => {
   it('tamaños con la proporción de la pantalla, de mayor a menor, múltiplos de 8', () => {
@@ -77,5 +77,36 @@ describe('sensibles y unión de eventos', () => {
     ])
     expect(u).toHaveLength(2)
     expect(u[0]!.fuente).toBe('herramienta')
+  })
+})
+
+describe('grabación en varias partes (Android, 180 s por parte)', () => {
+  // Medido en un teléfono real: la 2.ª parte empezó a grabar a los 180 548 ms del reloj y la 1.ª duró ~179 950 ms.
+  const inicios = [0, 180_548]
+  const duraciones = [179_950, 15_200]
+
+  it('con una sola parte no cambia nada', () => {
+    expect(tiempoEnClip(10_558, [0], [195_000])).toBe(10_558)
+    expect(tiempoEnClip(-40, [0], [195_000])).toBe(-40)
+    expect(unionesEnClip([195_000])).toEqual([])
+  })
+
+  it('antes de la unión el tiempo es el del reloj; después se descuenta el hueco entre partes', () => {
+    expect(tiempoEnClip(10_558, inicios, duraciones)).toBe(10_558)
+    // 189 218 ms de reloj = 8670 ms dentro de la 2.ª parte → 179 950 + 8670 (598 ms antes que el reloj).
+    expect(tiempoEnClip(189_218, inicios, duraciones)).toBe(188_620)
+    expect(unionesEnClip(duraciones)).toEqual([179_950])
+  })
+
+  it('lo que cae en el hueco va a la unión, y el final no se acota', () => {
+    expect(tiempoEnClip(180_300, inicios, duraciones)).toBe(179_950)
+    expect(tiempoEnClip(180_548 + 20_000, inicios, duraciones)).toBe(179_950 + 20_000)
+  })
+
+  it('tres partes, y una que no se pudo traer (dura 0)', () => {
+    expect(tiempoEnClip(365_000, [0, 180_500, 361_000], [179_900, 179_800, 30_000])).toBe(179_900 + 179_800 + 4000)
+    expect(unionesEnClip([179_900, 179_800, 30_000])).toEqual([179_900, 359_700])
+    expect(tiempoEnClip(365_000, [0, 180_500, 361_000], [179_900, 0, 30_000])).toBe(179_900 + 4000)
+    expect(tiempoEnClip(200_000, [0, 180_500, 361_000], [179_900, 0, 30_000])).toBe(179_900)
   })
 })

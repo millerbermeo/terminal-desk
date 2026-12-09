@@ -76,13 +76,23 @@ Objetivo: mediana entre −150 y +20 ms. Si sale más negativa, baja `RETRASO_IN
 
 **Por qué no Edge TTS** (lo previsto al principio): el servicio de lectura de Edge exige ahora una firma anti-clientes-no-oficiales en cada petición. Imitarla sería saltarse un control del proveedor, así que se usa la API oficial de Azure (misma familia de voces neuronales, p. ej. `es-MX-JorgeNeural`).
 
+Varias partes en Android: entre que una parte termina y la siguiente empieza a grabar pasan unos cientos de ms que no están en el clip unido. Al detener se mide lo que dura cada parte y los eventos, los intervalos sensibles y las uniones se pasan del reloj al clip (`tiempoEnClip`, `unionesEnClip` en `shared/videos-eventos.ts`). Medido en un teléfono real con un toque a los 189 s: sin el ajuste el anillo salía +533 ms después de la reacción de la app; con él, −33 ms.
+
+Teléfono que deja de responder a mitad (cable): una parte que acaba en menos de 3 s no llegó al tope de 180 s. Se reintenta 3 veces con 1,5 s de pausa y, si sigue igual, la grabación se da por cortada: la pantalla lo avisa (`Grabacion.aviso`) y al volver a conectar y pulsar «Detener» se conserva lo grabado hasta ese momento. Antes se relanzaba `screenrecord` sin pausa ni límite (197 procesos adb en 4 s).
+
+Si Odesk se cierra grabando, al volver a abrirlo `DiarioAjustes.restaurarPendientes` restaura «Mostrar toques», para el `screenrecord` que seguía en el teléfono y borra sus partes de `/sdcard`.
+
 ## Seguridad
 
 - Las credenciales de prueba **nunca** se escriben en guiones, registros ni videos: `validarGuion` rechaza un guion con el valor de una credencial o con algo con forma de secreto, y lo escrito en campos sensibles se difumina sin guardarse.
+- El título del video, las etiquetas de los marcadores y el nombre de un clip pasan por el mismo detector que el guion (`ServicioVideos.sinCredenciales`): también se guardan en el JSON del video y los ven la IA y el celular.
+- **Límite del difuminado**: se difumina el intervalo en que se escribe (campo de contraseña o valor de una credencial de prueba), no una zona de la pantalla. Si la app deja el valor a la vista después de escribirlo (un campo de texto normal), sigue visible en el resto del clip y en los clips siguientes: usa campos de contraseña o recorta ese tramo. Los clips crudos de la caché no llevan difuminado (se aplica al montar).
+- Lo que llega de fuera se valida antes de usarse: la resolución pedida al generar (`validarResolucionSalida`: 640×360 a 3840×3840, lados pares; 99999×99999 tumbaba la app al pintar las capas), la voz de «Escuchar» (`validarVoz`) y los temas propios (`validarTema`). Los mensajes de validación salen en español (locale `es` de zod).
 - ffmpeg se ejecuta como proceso aparte con argumentos (sin shell). Licencia: `LICENCIAS-TERCEROS.md`, «Acerca de» y el instalador (`resources/licencia-instalador.txt`). La build de `ffmpeg-static` es GPL: al distribuir la app hay que ofrecer su código fuente (ver `LICENCIAS-TERCEROS.md`).
 
 ## Pruebas
 
 - `pnpm exec vitest run tests/videos-*.test.ts`: guion, tiempos, subtítulos, ffmpeg, caché, eventos y almacén de la interfaz.
+- `pnpm build && pnpm e2e:control-remoto`: incluye el módulo remoto `videos` como lo usa el celular (lista, sin editor, resolución enorme rechazada, montar y seguir el estado, cancelar, exportaciones, bajar por trozos, quitar y borrar con la contraseña). Lleva `ODESK_VOZ_PRUEBA=1`: no descarga ni ejecuta piper.
 - `pnpm build && pnpm e2e:videos`: la app real con HOME temporal y la voz de pruebas: importa un `.mov`, valida guiones, vista previa, exporta desde la interfaz, mide resolución, duración de audio y video, LUFS, posición y momento del anillo, caché, cancelar, descargar, Ajustes y «Acerca de».
 - `pnpm build && ODESK_VIDEO_REAL=<serie> pnpm e2e:videos-referencia`: el tutorial de referencia de 6 pasos en un teléfono real, manejado solo con `movil_*` y `video_*` del MCP. Voz: Azure con `AZURE_SPEECH_KEY`, piper con `VOZ=piper`, si no, la de pruebas. Último resultado (2026-12-08, voz de pruebas): 14 toques y 6 marcadores, toque − reacción mediana −100 ms, 108,5 s, audio 108 480 ms y video 108 460 ms, −16 LUFS, 2560×1440 a 30 fps, montaje en 119 s.

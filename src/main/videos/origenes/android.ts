@@ -5,9 +5,10 @@ import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { analizarDispositivos, analizarTamano, ayudaEstado } from '@shared/movil'
 import type { DispositivoVideo, EventoClip } from '@shared/videos'
-import { analizarRangos, analizarRotacion, esValorCredencial, eventoDeGesto, LectorGetevent, rechazoCodificador, tamanosScreenrecord, unirEventos } from '@shared/videos-eventos'
+import { analizarRangos, analizarRotacion, esValorCredencial, eventoDeGesto, LectorGetevent, rechazoCodificador, tamanosScreenrecord, tiempoEnClip, unionesEnClip, unirEventos } from '@shared/videos-eventos'
 import { localizarAdb, type AccionMovil } from '../../movil'
 import { cargarPathShell } from '../../core/suscripcion'
+import { infoMedio } from '../ffmpeg'
 import { RegistroSensible, type OrigenGrabacion, type ResultadoGrabacion } from './tipo'
 
 /** screenrecord tiene un tope de 180 s por archivo: se encadenan partes. */
@@ -25,6 +26,11 @@ const TOPE_PARTE_S = 180
 export const RETRASO_INICIO_MS = 330
 /** `input tap` termina unos ms después de inyectar el toque. */
 const RETRASO_INPUT_MS = 60
+/** Una parte que acaba antes de esto no llegó al tope de 180 s: el teléfono no responde o screenrecord no arranca. */
+const PARTE_MINIMA_MS = 3000
+/** Reintentos (con pausa) antes de dar la grabación por cortada. */
+const REINTENTOS_PARTE = 3
+const PAUSA_REINTENTO_MS = 1500
 
 export async function adbBinario(): Promise<string> {
   await cargarPathShell().catch(() => undefined)
@@ -85,6 +91,8 @@ export class DiarioAjustes {
       try {
         await adb(bin, ['-s', serie, 'shell', 'settings', 'put', 'system', 'show_touches', /^[01]$/.test(valor) ? valor : '0'], 8000)
         await this.quitar(serie)
+        // La app se cerró grabando: la grabación sigue en el teléfono (hasta 180 s) y sus partes se quedan en /sdcard.
+        await adb(bin, ['-s', serie, 'shell', 'pkill -2 -x screenrecord; sleep 1; rm -f /sdcard/odesk-video-*.mp4'], 8000).catch(() => undefined)
       } catch {
         // El teléfono no está: se intenta en el siguiente arranque.
       }
@@ -124,6 +132,11 @@ export class OrigenAndroid implements OrigenGrabacion {
   private readonly avisos: string[] = []
   private showTouchesPrevio = '0'
   private dir = '.'
+  private fallosSeguidos = 0
+  private cortada?: string
+  private huboCorte = false
+  private reintento?: ReturnType<typeof setTimeout>
+  alCambio?: () => void
 
   constructor(
     private readonly d: DepsAndroid,
@@ -148,6 +161,7 @@ export class OrigenAndroid implements OrigenGrabacion {
     const lista = await dispositivosAndroid()
     const listos = lista.filter((x) => x.estado === 'listo')
     const elegido = this.pedida ? lista.find((x) => x.serie === this.pedida) : listos.length === 1 ? listos[0] : undefined
+    if (!elegido && this.pedida) throw new Error(`No encuentro el teléfono «${this.pedida}» conectado por USB.`)
     if (!elegido) throw new Error(listos.length ? 'Hay varios teléfonos conectados: elige uno.' : lista.length ? `El teléfono no está listo: ${lista[0]!.ayuda ?? lista[0]!.estado}` : 'No hay ningún teléfono Android conectado por USB.')
     if (elegido.estado !== 'listo') throw new Error(elegido.ayuda ?? 'El teléfono no está listo.')
     this.serie = elegido.serie
@@ -196,11 +210,37 @@ export class OrigenAndroid implements OrigenGrabacion {
     this.terminoParte = new Promise((r) => {
       p.on('close', () => {
         r()
+        if (this.deteniendo || this.proceso !== p) return
         // Llegó al tope de 180 s: la siguiente parte, sin pausa.
-        if (!this.deteniendo && this.proceso === p) this.siguienteParte()
+        if (Date.now() - lanzado >= PARTE_MINIMA_MS) {
+          this.fallosSeguidos = 0
+          this.siguienteParte()
+          return this.alCambio?.()
+        }
+        // Acabó casi al instante: no es el tope, es que el teléfono no responde (cable desconectado) o screenrecord no arranca.
+        // Antes se relanzaba sin pausa ni límite (un proceso adb tras otro). Esa parte no existe: se descuenta.
+        this.partes.pop()
+        if (n > 0) this.uniones.pop()
+        this.parte = n
+        if (++this.fallosSeguidos > REINTENTOS_PARTE) {
+          this.cortada = 'La grabación se cortó: el teléfono dejó de responder (¿se desconectó el cable?). Vuelve a conectarlo y pulsa «Detener» para conservar lo grabado hasta ese momento.'
+          return this.alCambio?.()
+        }
+        this.huboCorte = true
+        this.reintento = setTimeout(() => {
+          if (!this.deteniendo) this.siguienteParte()
+        }, PAUSA_REINTENTO_MS)
       })
       p.on('error', () => r())
     })
+  }
+
+  numeroPartes(): number {
+    return Math.max(1, this.partes.length)
+  }
+
+  problema(): string | undefined {
+    return this.cortada
   }
 
   private accion(a: AccionMovil): void {
@@ -229,6 +269,7 @@ export class OrigenAndroid implements OrigenGrabacion {
 
   private async parar(): Promise<void> {
     this.deteniendo = true
+    clearTimeout(this.reintento)
     this.dejarDeObservar?.()
     // SIGINT: screenrecord cierra el MP4 bien (con SIGKILL quedaría sin índice).
     await this.sh(['shell', 'pkill -2 -x screenrecord']).catch(() => undefined)
@@ -247,26 +288,36 @@ export class OrigenAndroid implements OrigenGrabacion {
     const fin = Date.now() - this.inicio
     await this.parar()
     const archivos: string[] = []
+    /** Lo que dura el archivo de cada parte (0 si no se pudo traer): para situar los eventos en el clip unido. */
+    const duraciones: number[] = []
     for (const [i, remoto] of this.partes.entries()) {
       const local = join(this.dir, `parte-${i}.mp4`)
       try {
         await adb(this.bin, ['-s', this.serie, 'pull', remoto, local], 120_000)
         archivos.push(local)
+        duraciones.push(await infoMedio(local).then((m) => m.duracionMs, () => 0))
       } catch (e) {
+        duraciones.push(0)
         this.avisos.push(`No se pudo traer la parte ${i + 1}: ${(e as Error).message}`)
       }
       await this.sh(['shell', `rm -f ${remoto}`]).catch(() => undefined)
     }
     if (!archivos.length) throw new Error('No se pudo traer la grabación del teléfono.')
+    if (this.cortada) this.avisos.push('La grabación se cortó a mitad (el teléfono dejó de responder): el clip solo tiene lo grabado hasta entonces.')
+    else if (this.huboCorte) this.avisos.push('La grabación se interrumpió un momento (el teléfono dejó de responder) y siguió sola: en el clip falta ese trozo.')
     this.sensibles.cerrarTodo(fin, 'texto sensible')
+    // Del reloj al clip unido: entre parte y parte hay un hueco que no está en el clip (sin esto, los toques tras la unión salían tarde).
+    const inicios = [0, ...this.uniones]
+    const aClip = (ms: number): number => tiempoEnClip(ms, inicios, duraciones)
+    const uniones = unionesEnClip(duraciones).filter((u) => u > 0)
     return {
       archivos,
       nombre: `${this.modelo} · ${new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}`,
       marco: 'celular',
       dispositivo: { serie: this.serie, modelo: this.modelo, anchoPantalla: this.tamano.ancho, altoPantalla: this.tamano.alto },
-      eventos: unirEventos(this.lista),
-      sensibles: this.sensibles.lista,
-      ...(this.uniones.length ? { uniones: this.uniones } : {}),
+      eventos: unirEventos(this.lista.map((e) => ({ ...e, ms: aClip(e.ms) }))),
+      sensibles: this.sensibles.lista.map((x) => ({ ...x, desdeMs: aClip(x.desdeMs), hastaMs: aClip(x.hastaMs) })),
+      ...(uniones.length ? { uniones } : {}),
       avisos: this.avisos,
       revisarNegro: true
     }

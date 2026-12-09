@@ -12,12 +12,17 @@ type Seccion = 'guion' | 'grabar' | 'clips' | 'exportar'
 const NOMBRES: Record<Seccion, string> = { guion: 'Guion', grabar: 'Grabar', clips: 'Clips', exportar: 'Exportar' }
 
 /** Un video: su guion, la grabación de clips, los clips y la exportación. Se relee cuando main avisa de un cambio (IA, celular). */
-export function DetalleVideo({ id, proyectos }: { id: string; proyectos: Proyecto[] }) {
+export function DetalleVideo({ id, proyectos, onSucio }: { id: string; proyectos: Proyecto[]; onSucio?(sucio: boolean): void }) {
   const { videos } = useVideos()
   const actualizado = videos.find((v) => v.id === id)?.actualizado
   const [video, setVideo] = useState<Video | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [seccion, setSeccion] = useState<Seccion>('guion')
+  const [guionSucio, setGuionSucio] = useState(false)
+
+  useEffect(() => onSucio?.(guionSucio), [guionSucio, onSucio])
+  // Al cerrar este video ya no hay cambios pendientes que proteger.
+  useEffect(() => () => onSucio?.(false), [onSucio])
 
   const cargar = useCallback(async () => {
     try {
@@ -74,6 +79,12 @@ export function DetalleVideo({ id, proyectos }: { id: string; proyectos: Proyect
           {(Object.keys(NOMBRES) as Seccion[]).map((s) => (
             <button key={s} role="tab" aria-selected={seccion === s} className={seccion === s ? 'on' : ''} onClick={() => setSeccion(s)}>
               {NOMBRES[s]}
+              {s === 'guion' && guionSucio && (
+                <span className="vd-sucio" title="Cambios sin guardar" aria-label="cambios sin guardar">
+                  {' '}
+                  •
+                </span>
+              )}
               {s === 'clips' && video.clips.length > 0 && <span className="vc-cuenta">{video.clips.length}</span>}
             </button>
           ))}
@@ -88,10 +99,13 @@ export function DetalleVideo({ id, proyectos }: { id: string; proyectos: Proyect
         </p>
       )}
       <div className="vd-seccion">
-        {seccion === 'guion' && <EditorGuion video={video} onGuardado={setVideo} onIrAGrabar={() => setSeccion('grabar')} />}
+        {/* El editor sigue montado al cambiar de sección: antes se desmontaba y los cambios sin guardar se perdían sin aviso. */}
+        <div style={{ display: seccion === 'guion' ? 'contents' : 'none' }}>
+          <EditorGuion video={video} onGuardado={setVideo} onIrAGrabar={() => setSeccion('grabar')} onSucio={setGuionSucio} />
+        </div>
         {seccion === 'grabar' && <Grabar video={video} onClip={(v) => { setVideo(v); setSeccion('clips') }} />}
         {seccion === 'clips' && <Clips video={video} onCambio={setVideo} onIrAGrabar={() => setSeccion('grabar')} />}
-        {seccion === 'exportar' && <Exportar video={video} onCambio={setVideo} />}
+        {seccion === 'exportar' && <Exportar video={video} onCambio={setVideo} guionSinGuardar={guionSucio} />}
       </div>
     </div>
   )

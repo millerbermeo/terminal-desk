@@ -44,13 +44,41 @@ interface Props {
   video: Video
   onGuardado(v: Video): void
   onIrAGrabar(): void
+  /** Avisa de si hay cambios sin guardar (para no perderlos al salir del video). */
+  onSucio?(sucio: boolean): void
+}
+
+/**
+ * Campo de segundos (un decimal). Mientras tiene el foco muestra lo tecleado tal cual: antes el valor se reformateaba y se acotaba
+ * en cada tecla y no se podía escribir «4.5» ni «11» (quedaban 4.0 y 1.0). El valor se aplica al momento y se normaliza al salir.
+ */
+function CampoSegundos({ valorMs, onCambio }: { valorMs: number; onCambio(ms: number): void }) {
+  const [texto, setTexto] = useState<string | null>(null)
+  return (
+    <input
+      type="number"
+      min={0}
+      step={0.1}
+      value={texto ?? (valorMs / 1000).toFixed(1)}
+      onFocus={(e) => setTexto(e.target.value)}
+      onChange={(e) => {
+        setTexto(e.target.value)
+        const n = Number(e.target.value.replace(',', '.'))
+        if (e.target.value.trim() !== '' && Number.isFinite(n)) onCambio(Math.max(0, Math.round(n * 1000)))
+      }}
+      onBlur={() => setTexto(null)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+      }}
+    />
+  )
 }
 
 /**
  * Editor del guion: datos generales, portada y cierre, y los pasos con sus tramos (clip, recorte, velocidad, narración, subtítulo,
  * toques). Se valida en el momento con el mismo esquema que main (que vuelve a validar al guardar, también contra credenciales).
  */
-export function EditorGuion({ video, onGuardado, onIrAGrabar }: Props) {
+export function EditorGuion({ video, onGuardado, onIrAGrabar, onSucio }: Props) {
   const [g, setG] = useState<Guion>(video.guion)
   const [sucio, setSucio] = useState(false)
   const [guardando, setGuardando] = useState(false)
@@ -59,6 +87,7 @@ export function EditorGuion({ video, onGuardado, onIrAGrabar }: Props) {
   const [previa, setPrevia] = useState<{ tramoId: string; estado: 'cargando' | 'lista' | 'error'; datos?: VistaPrevia; error?: string } | null>(null)
   const sucioRef = useRef(sucio)
   sucioRef.current = sucio
+  useEffect(() => onSucio?.(sucio), [sucio, onSucio])
 
   // Lo que cambie fuera (la IA, el celular) entra si no hay cambios sin guardar aquí.
   useEffect(() => {
@@ -183,7 +212,7 @@ export function EditorGuion({ video, onGuardado, onIrAGrabar }: Props) {
         <div className="vd-rejilla">
           <label className="ancho">
             Título
-            <input value={g.titulo} maxLength={200} onChange={(e) => cambiar((x) => ({ ...x, titulo: e.target.value }))} />
+            <input value={g.titulo} maxLength={160} onChange={(e) => cambiar((x) => ({ ...x, titulo: e.target.value }))} />
           </label>
           <label>
             Resolución
@@ -401,7 +430,7 @@ function EditorTarjeta({ nombre, tarjeta, voz, onCambio }: { nombre: string; tar
         <>
           <label>
             Título
-            <input value={tarjeta.titulo} maxLength={200} onChange={(e) => onCambio({ ...tarjeta, titulo: e.target.value })} />
+            <input value={tarjeta.titulo} maxLength={160} onChange={(e) => onCambio({ ...tarjeta, titulo: e.target.value })} />
           </label>
           <label>
             Subtítulo
@@ -458,8 +487,6 @@ function EditorTramo({ tramo: t, n, video, voz, clip, primero, ultimo, onCambio,
   const habla = t.narracion.trim() ? msNarracion(t.narracion, voz.velocidad) : 0
   const toquesAuto = clip ? clip.eventos.filter((e) => (e.tipo === 'toque' || e.tipo === 'clic') && e.ms >= t.inicioMs && e.ms <= t.finMs).length : 0
   const modoSub = t.subtitulo === undefined ? 'igual' : t.subtitulo === '' ? 'ninguno' : 'otro'
-  const ms = (s: string): number => Math.max(0, Math.round(Number(s.replace(',', '.')) * 1000) || 0)
-
   return (
     <li className="vd-tramo">
       <div className="vd-tramo-cab">
@@ -498,11 +525,11 @@ function EditorTramo({ tramo: t, n, video, voz, clip, primero, ultimo, onCambio,
             <div className="vd-linea">
               <label className="vd-en-linea">
                 Desde
-                <input type="number" min={0} step={0.1} value={(t.inicioMs / 1000).toFixed(1)} onChange={(e) => onCambio({ ...t, inicioMs: Math.min(ms(e.target.value), t.finMs - 100) })} />s
+                <CampoSegundos valorMs={t.inicioMs} onCambio={(v) => onCambio({ ...t, inicioMs: Math.max(0, Math.min(v, t.finMs - 100)) })} />s
               </label>
               <label className="vd-en-linea">
                 Hasta
-                <input type="number" min={0} step={0.1} value={(t.finMs / 1000).toFixed(1)} onChange={(e) => onCambio({ ...t, finMs: Math.min(Math.max(ms(e.target.value), t.inicioMs + 100), clip.duracionMs) })} />s
+                <CampoSegundos valorMs={t.finMs} onCambio={(v) => onCambio({ ...t, finMs: Math.min(Math.max(v, t.inicioMs + 100), clip.duracionMs) })} />s
               </label>
               <label className="vd-en-linea">
                 Velocidad
@@ -539,7 +566,8 @@ function EditorTramo({ tramo: t, n, video, voz, clip, primero, ultimo, onCambio,
             value={modoSub}
             onChange={(e) => {
               const { subtitulo: _s, ...resto } = t
-              onCambio(e.target.value === 'igual' ? resto : { ...resto, subtitulo: e.target.value === 'ninguno' ? '' : t.narracion })
+              // Sin narración, «Otro texto» empieza con un espacio (vacío significa «Sin subtítulo» y el selector saltaba a esa opción).
+              onCambio(e.target.value === 'igual' ? resto : { ...resto, subtitulo: e.target.value === 'ninguno' ? '' : t.narracion.trim() ? t.narracion.slice(0, 400) : ' ' })
             }}
           >
             <option value="igual">Igual que la narración</option>

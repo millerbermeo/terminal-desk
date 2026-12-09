@@ -5,11 +5,13 @@ import {
   argsNormalizar,
   argsTramo,
   argsUnion,
+  esSilencio,
   fraccionNegra,
   leerInfo,
   leerIntegrado,
   leerSonoridad,
   listaConcat,
+  nombreExportacion,
   progresoFfmpeg
 } from '../src/shared/videos-ffmpeg'
 import { disposicion, type SegmentoLinea } from '../src/shared/videos-tiempos'
@@ -114,11 +116,25 @@ describe('lectura de la salida de ffmpeg', () => {
     expect(leerSonoridad(s)).toEqual({ input_i: '-36.53', input_tp: '-28.29', input_lra: '2.40', input_thresh: '-46.69', target_offset: '-0.19' })
     const sil = '{\n"input_i" : "-inf",\n"input_tp" : "-inf",\n"input_lra" : "0.00",\n"input_thresh" : "-inf",\n"target_offset" : "inf"\n}'
     expect(leerSonoridad(sil).input_i).toBe('-70')
+    // Silencio total: ningún «inf» puede llegar a la segunda pasada (loudnorm rechaza offset=inf y el montaje fallaba).
+    expect(leerSonoridad(sil)).toEqual({ input_i: '-70', input_tp: '-70', input_lra: '0.00', input_thresh: '-70', target_offset: '0' })
+    expect(argsFinal({ video: 'v.mp4', audio: 'a.wav', medidas: leerSonoridad(sil), salida: 's.mp4' }).join(' ')).not.toMatch(/inf/)
+    expect(esSilencio(leerSonoridad(sil))).toBe(true)
+    expect(esSilencio(leerSonoridad(s))).toBe(false)
     expect(() => leerSonoridad('nada')).toThrow(/sonoridad/)
   })
 
   it('sonoridad integrada de ebur128 (resumen final)', () => {
     expect(leerIntegrado('[Parsed_ebur128_0] t: 1 M: -20 S: -20 I: -30.0 LUFS\nSummary:\n\n  Integrated loudness:\n    I:         -15.8 LUFS\n')).toBe(-15.8)
+    expect(leerIntegrado('Summary:\n\n  Integrated loudness:\n    I:         -inf LUFS\n')).toBe(-70)
+  })
+
+  it('nombre del MP4 exportado: sin acentos ni signos y con la hora al segundo', () => {
+    const d = new Date(2026, 11, 8, 23, 5, 7)
+    expect(nombreExportacion('Cómo añadir un «cliente» nuevo: señor Ñuñez & Cía', 'horizontal', 2560, 1440, d)).toBe('Como-anadir-un-cliente-nuevo-senor-Nunez-Cia - horizontal 2560x1440 - 2026-12-08 23.05.07.mp4')
+    // Dos exportaciones en el mismo minuto ya no comparten nombre.
+    expect(nombreExportacion('a', 'vertical', 720, 1280, new Date(2026, 0, 1, 9, 0, 1))).not.toBe(nombreExportacion('a', 'vertical', 720, 1280, new Date(2026, 0, 1, 9, 0, 2)))
+    expect(nombreExportacion('¿¡!?', 'vertical', 720, 1280, d)).toMatch(/^video - vertical 720x1280 - /)
   })
 
   it('info de un medio', () => {

@@ -379,6 +379,7 @@ const videos = new ServicioVideos({
   // Solo los valores (para taparlos y rechazarlos en el guion); nunca se guardan.
   credenciales: async (proyectoId) =>
     (await credencialesDe(proyectoId)).flatMap((c) => c.campos.filter((f) => f.valor.trim().length >= 3).map((f) => ({ nombre: `${c.nombre}.${f.clave}`, valor: f.valor }))),
+  proyectoExiste: async (proyectoId) => (await leerProyectos()).proyectos.some((p) => p.id === proyectoId),
   ventanaPropia: (fuenteId) => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.getMediaSourceId() === fuenteId),
   dialogos: {
     elegirCarpeta: async (titulo) => {

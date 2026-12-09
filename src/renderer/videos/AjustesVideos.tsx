@@ -47,7 +47,7 @@ export function AjustesVideos() {
         <h4>Exportación</h4>
         <div className="vd-linea">
           <span className="vd-etiqueta">Carpeta</span>
-          <code>{ajustes.carpetaExportacion || '~/Vídeos/Odesk Code (por defecto)'}</code>
+          <code>{ajustes.carpetaExportacion || '«Odesk Code», dentro de la carpeta de videos del sistema (por defecto)'}</code>
           <span className="vd-espacio" />
           <button onClick={() => void hacer(() => window.api.videos.operar('elegirCarpetaExportacion', {}))} disabled={ocupado}>
             Cambiar…
@@ -85,7 +85,17 @@ export function AjustesVideos() {
           )}
           <label className="vd-en-linea">
             Tope
-            <input type="number" min={1} max={500} step={1} defaultValue={Math.round(ajustes.cacheMaxMb / 1024)} onBlur={(e) => void fijar({ cacheMaxMb: Math.max(1, Math.round(Number(e.target.value) || 20)) * 1024 }).then(() => window.api.videos.operar('cache', {}).then(setCache))} />
+            <input type="number" min={1} max={500} step={1} defaultValue={Math.round(ajustes.cacheMaxMb / 1024)}
+              onBlur={(e) => {
+                // Vacío o no numérico: se conserva el tope actual; fuera de rango se acota. El campo muestra siempre lo que quedó guardado
+                // (antes «0» guardaba 20 GB y el campo seguía en 0).
+                const campo = e.currentTarget
+                const n = Number(campo.value)
+                const gb = campo.value.trim() !== '' && Number.isFinite(n) ? Math.min(500, Math.max(1, Math.round(n))) : Math.round(ajustes.cacheMaxMb / 1024)
+                campo.value = String(gb)
+                void fijar({ cacheMaxMb: gb * 1024 }).then(() => window.api.videos.operar('cache', {}).then(setCache))
+              }}
+            />
             GB
           </label>
           <span className="vd-espacio" />

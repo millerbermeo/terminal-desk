@@ -20,7 +20,7 @@ import {
   type Video
 } from '@shared/videos'
 import { argsFotograma, argsNegro, argsNormalizar, fraccionNegra, listaConcat } from '@shared/videos-ffmpeg'
-import { validarGuion } from '@shared/videos-guion'
+import { validarGuion, validarResolucionSalida, validarTema, validarVoz } from '@shared/videos-guion'
 import { credencialEnTexto } from '@shared/videos-eventos'
 import { detectarSecretos } from '../core/guardrails/secretos'
 import type { Cifrador } from '../github/token'
@@ -54,6 +54,8 @@ export interface OpcionesModuloVideos {
   observarMovil?(cb: (a: AccionMovil) => void): () => void
   /** Credenciales de prueba del proyecto (nombre + valor): para difuminarlas y rechazarlas en el guion. Nunca se guardan. */
   credenciales(proyectoId: string): Promise<{ nombre: string; valor: string }[]>
+  /** ¿Existe ese proyecto en este equipo? Sin esto no se comprueba (pruebas). */
+  proyectoExiste?(proyectoId: string): Promise<boolean>
   ventanaPropia(fuenteId: string): BrowserWindow | undefined
   dialogos: {
     elegirCarpeta(titulo: string): Promise<string | null>
@@ -146,6 +148,15 @@ export class ServicioVideos {
     return (t) => credencialEnTexto(t, valores) ?? (detectarSecretos(t)[0] ? `una credencial (${detectarSecretos(t)[0]!.mensaje})` : undefined)
   }
 
+  /**
+   * Títulos, etiquetas de marcador y nombres de clip se guardan en el JSON del video y se enseñan en la interfaz, a la IA y al celular:
+   * pasan por el mismo detector que el guion. El mensaje nombra la credencial, nunca su valor.
+   */
+  private async sinCredenciales(proyectoId: string, texto: string, donde: string): Promise<void> {
+    const motivo = (await this.detectorSecretos(proyectoId))(texto)
+    if (motivo) throw new Error(`${donde} contiene ${motivo}. Las credenciales nunca se guardan en un video.`)
+  }
+
   // ── Grabación ──
 
   private fabricarOrigen(c: ConfigOrigen, proyectoId: string): OrigenGrabacion {
@@ -173,11 +184,16 @@ export class ServicioVideos {
     const v = await this.almacen.obtener(id)
     const clipId = nuevoId().replace(/-/g, '').slice(0, 16)
     const dir = join(this.almacen.dirClips(v.id), clipId)
-    await mkdir(dir, { recursive: true })
     const origen = this.fabricarOrigen(c, v.proyectoId)
+    await mkdir(dir, { recursive: true })
     try {
       const r = await origen.iniciar(dir)
-      this.grabacion = { info: { videoId: v.id, origen: c.tipo, inicio: Date.now(), descripcion: r.descripcion, eventos: 0, marcadores: 0, partes: 1 }, origen, clipId, dir, proyectoId: v.proyectoId }
+      const viva: GrabacionViva = { info: { videoId: v.id, origen: c.tipo, inicio: Date.now(), descripcion: r.descripcion, eventos: 0, marcadores: 0, partes: 1 }, origen, clipId, dir, proyectoId: v.proyectoId }
+      this.grabacion = viva
+      // Una parte nueva o un corte (teléfono desconectado) se ven en la interfaz sin esperar a «Detener».
+      origen.alCambio = () => {
+        if (this.grabacion === viva) this.emitir({ tipo: 'grabacion', grabacion: this.estadoGrabacion() })
+      }
     } catch (e) {
       await origen.descartar().catch(() => undefined)
       await rm(dir, { recursive: true, force: true })
@@ -191,7 +207,8 @@ export class ServicioVideos {
     const g = this.grabacion
     if (!g) return null
     const ev = g.origen.eventos()
-    return { ...g.info, eventos: ev.filter((e) => e.tipo !== 'marcador').length, marcadores: ev.filter((e) => e.tipo === 'marcador').length }
+    const aviso = g.origen.problema?.()
+    return { ...g.info, eventos: ev.filter((e) => e.tipo !== 'marcador').length, marcadores: ev.filter((e) => e.tipo === 'marcador').length, partes: g.origen.numeroPartes?.() ?? 1, ...(aviso ? { aviso } : {}) }
   }
 
   marcar(etiqueta?: string, x?: number, y?: number): Grabacion {
@@ -225,16 +242,19 @@ export class ServicioVideos {
   async importar(id: string, ruta?: string): Promise<{ clip?: Clip; video: Video }> {
     const elegido = ruta ?? (await this.o.dialogos.elegirArchivo('Importar video', [{ name: 'Video', extensions: EXTENSIONES_IMPORTAR }]))
     if (!elegido) return { video: await this.almacen.obtener(id) }
-    const clipId = nuevoId().replace(/-/g, '').slice(0, 16)
-    const dir = join(this.almacen.dirClips(id), clipId)
-    await mkdir(dir, { recursive: true })
+    const v = await this.almacen.obtener(id)
+    // Se comprueba el archivo ANTES de crear la carpeta del clip: un archivo que no vale no deja nada en el disco.
     const origen = new OrigenArchivo(elegido)
     await origen.iniciar()
-    return this.guardarClip(id, clipId, dir, 'archivo', await origen.detener(), true)
+    const r = await origen.detener()
+    const clipId = nuevoId().replace(/-/g, '').slice(0, 16)
+    const dir = join(this.almacen.dirClips(v.id), clipId)
+    await mkdir(dir, { recursive: true })
+    return this.guardarClip(v.id, clipId, dir, 'archivo', r)
   }
 
   /** Normaliza lo grabado (fotogramas constantes), comprueba si salió negro y lo añade al video. */
-  private async guardarClip(id: string, clipId: string, dir: string, origen: Clip['origen'], r: ResultadoGrabacion, externo = false): Promise<{ clip: Clip; video: Video }> {
+  private async guardarClip(id: string, clipId: string, dir: string, origen: Clip['origen'], r: ResultadoGrabacion): Promise<{ clip: Clip; video: Video }> {
     const v = await this.almacen.obtener(id)
     const salida = join(dir, 'clip.mp4')
     const fps = v.guion.resolucion.fps
@@ -246,7 +266,8 @@ export class ServicioVideos {
         await ffmpeg(argsNormalizar({ entrada: lista, salida, fps, concat: true, maxLado: 2560 }))
       } else await ffmpeg(argsNormalizar({ entrada: r.archivos[0]!, salida, fps, maxLado: 2560 }))
     } catch (e) {
-      if (!externo) await rm(dir, { recursive: true, force: true })
+      // `dir` es la carpeta propia del clip (el archivo importado de la persona está fuera y no se toca).
+      await rm(dir, { recursive: true, force: true })
       throw new Error(`No se pudo preparar el clip: ${(e as Error).message}`, { cause: e })
     }
     // Lo crudo ya no hace falta (el archivo importado es de la persona: no se toca).
@@ -291,7 +312,9 @@ export class ServicioVideos {
     this.emitir({ tipo: 'trabajo', trabajo: { ...v.t } })
   }
 
-  async montar(id: string, formato: 'horizontal' | 'vertical' = 'horizontal', resolucion?: { ancho: number; alto: number }): Promise<Trabajo> {
+  async montar(id: string, formato: 'horizontal' | 'vertical' = 'horizontal', pedida?: unknown): Promise<Trabajo> {
+    // Llega de la interfaz, de la IA y del celular: se valida antes de encolar (un tamaño enorme tumbaba la app al pintar las capas).
+    const resolucion = validarResolucionSalida(pedida)
     const v = await this.almacen.obtener(id)
     const r = validarGuion(v.guion, v.clips, await this.detectorSecretos(v.proyectoId))
     if (!r.ok) throw new Error(`El guion no es válido:\n- ${r.errores.join('\n- ')}`)
@@ -361,7 +384,8 @@ export class ServicioVideos {
       if (e instanceof Cancelado || vivo.control.signal.aborted) t.estado = 'cancelado'
       else {
         t.estado = 'error'
-        t.error = (e as Error).message
+        const m = (e as Error).message
+        t.error = /No space left on device|ENOSPC/.test(m) ? `No queda espacio en el disco (caché de videos o carpeta de exportación): libera espacio o vacía la caché en Videos → Ajustes. Detalle: ${m}` : m
         this.o.registrar?.('error', 'videos-montaje', t.error)
         this.o.notificar?.('No se pudo generar el video', `${t.titulo}: ${t.error.slice(0, 160)}`)
       }
@@ -387,6 +411,11 @@ export class ServicioVideos {
       this.trabajos.delete(trabajoId)
       this.recientes = [{ ...v.t }, ...this.recientes].slice(0, 30)
       this.publicar(v)
+      // El video deja de figurar como «generando» en la lista (antes se quedaba así hasta reabrir).
+      void this.almacen
+        .obtener(v.t.videoId)
+        .then((video) => this.emitirVideo(video))
+        .catch(() => undefined)
     }
     return true
   }
@@ -402,7 +431,8 @@ export class ServicioVideos {
     return r as OperacionesVideos[K]['salida']
   }
 
-  private async hacer(op: NombreOperacionVideos, e: Record<string, unknown>): Promise<unknown> {
+  private async hacer(op: NombreOperacionVideos, entrada: Record<string, unknown> | undefined): Promise<unknown> {
+    const e: Record<string, unknown> = entrada && typeof entrada === 'object' ? entrada : {}
     const id = typeof e.id === 'string' ? e.id : ''
     switch (op) {
       case 'listar': {
@@ -415,6 +445,8 @@ export class ServicioVideos {
         const titulo = String(e.titulo ?? '').trim().slice(0, 160)
         if (!titulo) throw new Error('Pon un título al video.')
         if (typeof e.proyectoId !== 'string' || !e.proyectoId) throw new Error('Falta el proyecto.')
+        if (this.o.proyectoExiste && !(await this.o.proyectoExiste(e.proyectoId))) throw new Error('Ese proyecto no existe en este equipo.')
+        await this.sinCredenciales(e.proyectoId, titulo, 'El título')
         const tema = typeof e.tema === 'string' && idValido(e.tema) ? e.tema : 'oscuro'
         const v: Video = { id: nuevoId(), proyectoId: e.proyectoId, titulo, creado: Date.now(), actualizado: Date.now(), guion: guionVacio(titulo, tema), clips: [], exportaciones: [] }
         await this.almacen.guardar(v)
@@ -450,6 +482,7 @@ export class ServicioVideos {
       case 'renombrarClip': {
         const nombre = String(e.nombre ?? '').trim().slice(0, 80)
         if (!nombre) throw new Error('Pon un nombre.')
+        await this.sinCredenciales((await this.almacen.obtener(id)).proyectoId, nombre, 'El nombre')
         return this.almacen.modificar(id, (x) => ({ ...x, clips: x.clips.map((c) => (c.id === e.clipId ? { ...c, nombre } : c)) }))
       }
       case 'origenes': {
@@ -468,6 +501,7 @@ export class ServicioVideos {
       case 'grabarDetener':
         return this.grabarDetener(id, e.descartar === true)
       case 'marcar':
+        if (typeof e.etiqueta === 'string' && e.etiqueta && this.grabacion) await this.sinCredenciales(this.grabacion.proyectoId, e.etiqueta, 'La etiqueta')
         return this.marcar(typeof e.etiqueta === 'string' ? e.etiqueta : undefined, typeof e.x === 'number' ? e.x : undefined, typeof e.y === 'number' ? e.y : undefined)
       case 'grabacion':
         return this.estadoGrabacion()
@@ -478,7 +512,7 @@ export class ServicioVideos {
       case 'vozProbar': {
         const texto = String(e.texto ?? '').trim().slice(0, 600)
         if (!texto) throw new Error('Escribe algo para escuchar.')
-        const voz = (e.voz as Video['guion']['voz'] | undefined) ?? { proveedor: 'azure', voz: 'es-MX-JorgeNeural', velocidad: 1 }
+        const voz = e.voz === undefined ? { proveedor: 'azure' as const, voz: 'es-MX-JorgeNeural', velocidad: 1 } : validarVoz(e.voz)
         const r = await this.voz.generar(texto, voz)
         return { datos: new Uint8Array(await readFile(r.ruta)), duracionMs: r.ms, proveedor: r.proveedor, ...(r.aviso ? { aviso: r.aviso } : {}) }
       }
@@ -512,7 +546,7 @@ export class ServicioVideos {
         return { datos: new Uint8Array(await readFile(salida)) }
       }
       case 'montar':
-        return this.montar(id, e.formato === 'vertical' ? 'vertical' : 'horizontal', e.resolucion as { ancho: number; alto: number } | undefined)
+        return this.montar(id, e.formato === 'vertical' ? 'vertical' : 'horizontal', e.resolucion)
       case 'cancelar':
         return { ok: this.cancelar(String(e.trabajoId ?? '')) }
       case 'estado':
@@ -556,7 +590,7 @@ export class ServicioVideos {
       case 'temas':
         return this.almacen.temas()
       case 'guardarTema':
-        return this.almacen.guardarTema(e.tema as never)
+        return this.almacen.guardarTema(validarTema(e.tema))
       case 'eliminarTema':
         return this.almacen.eliminarTema(id)
       case 'elegirLogo':

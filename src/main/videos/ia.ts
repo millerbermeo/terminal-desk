@@ -103,6 +103,7 @@ export class ControlVideosIA {
                 ? { tipo: 'escritorio', fuenteId: String(e.fuente_id ?? '') }
                 : { tipo: 'archivo', ruta: String(e.ruta ?? '') }
         if (origen.tipo === 'archivo') {
+          if (!origen.ruta.trim()) throw new Error('Indica la ruta del archivo de video (ruta).')
           const r = await this.v.operar('importar', { id: String(e.video_id ?? ''), ruta: origen.ruta })
           return json({ clip: r.clip && { id: r.clip.id, duracionMs: r.clip.duracionMs, tamano: `${r.clip.ancho}×${r.clip.alto}`, avisos: r.clip.avisos } })
         }

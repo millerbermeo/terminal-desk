@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { duracionTexto, esTrabajoActivo } from '@shared/videos'
 import type { DatosProyectos } from '@shared/modelos'
+import { confirmar } from '../confirmar'
 import { mensajeError, recargarVideos, useVideos } from './almacen'
 import { AjustesVideos } from './AjustesVideos'
 import { DetalleVideo } from './DetalleVideo'
@@ -31,15 +32,40 @@ export function Videos({ datos, visible }: Props) {
   const [filtro, setFiltro] = useState<string>('')
   const [creando, setCreando] = useState(false)
   const activos = trabajos.filter(esTrabajoActivo).length
+  const guionSucio = useRef(false)
+  const alSucio = useCallback((s: boolean) => {
+    guionSucio.current = s
+  }, [])
+
+  /** El guion abierto tiene cambios sin guardar: antes de salir de él se pregunta (antes se perdían sin aviso). */
+  const puedeSalir = async (): Promise<boolean> => {
+    if (!guionSucio.current) return true
+    const ok = await confirmar({
+      titulo: 'Cambios sin guardar',
+      texto: 'El guion de este video tiene cambios sin guardar. Si sales ahora, se pierden.',
+      etiqueta: 'Salir sin guardar',
+      tono: 'peligro'
+    })
+    if (ok) guionSucio.current = false
+    return ok
+  }
+  const elegir = async (id: string): Promise<void> => {
+    if (id !== seleccion && !(await puedeSalir())) return
+    setSeleccion(id)
+    setPestana('videos')
+  }
+  const irAPestana = async (p: PestanaVideos): Promise<void> => {
+    if (p !== 'videos' && pestana === 'videos' && !(await puedeSalir())) return
+    setPestana(p)
+  }
+  const navegar = useRef({ elegir, irAPestana })
+  navegar.current = { elegir, irAPestana }
 
   useEffect(() => {
     const ir = (e: Event): void => {
       const d = (e as CustomEvent<{ pestana?: PestanaVideos; id?: string }>).detail
-      if (d?.pestana) setPestana(d.pestana)
-      if (d?.id) {
-        setSeleccion(d.id)
-        setPestana('videos')
-      }
+      if (d?.id) void navegar.current.elegir(d.id)
+      else if (d?.pestana) void navegar.current.irAPestana(d.pestana)
     }
     window.addEventListener(EVENTO_IR_VIDEOS, ir)
     return () => window.removeEventListener(EVENTO_IR_VIDEOS, ir)
@@ -67,7 +93,7 @@ export function Videos({ datos, visible }: Props) {
       <nav className="vc-tabs" aria-label="Secciones de Videos">
         <div className="segmentado" role="tablist">
           {PESTANAS.map((p) => (
-            <button key={p} role="tab" aria-selected={pestana === p} className={pestana === p ? 'on' : ''} onClick={() => setPestana(p)}>
+            <button key={p} role="tab" aria-selected={pestana === p} className={pestana === p ? 'on' : ''} onClick={() => void irAPestana(p)}>
               {NOMBRES[p]}
               {p === 'montajes' && activos > 0 && <span className="vc-cuenta">{activos}</span>}
             </button>
@@ -107,7 +133,7 @@ export function Videos({ datos, visible }: Props) {
               <ul className="vd-items">
                 {lista.map((v) => (
                   <li key={v.id}>
-                    <button className={`vd-item${seleccion === v.id ? ' on' : ''}`} onClick={() => setSeleccion(v.id)} aria-current={seleccion === v.id ? 'true' : undefined}>
+                    <button className={`vd-item${seleccion === v.id ? ' on' : ''}`} onClick={() => void elegir(v.id)} aria-current={seleccion === v.id ? 'true' : undefined}>
                       <span className="vd-item-titulo">{v.titulo}</span>
                       <span className="vd-item-meta">
                         {nombreProyecto.get(v.proyectoId) ?? 'Proyecto no disponible aquí'} · {v.pasos} paso{v.pasos === 1 ? '' : 's'} · {v.clips} clip{v.clips === 1 ? '' : 's'}
@@ -124,7 +150,7 @@ export function Videos({ datos, visible }: Props) {
             </aside>
             <section className="vd-detalle">
               {seleccion ? (
-                <DetalleVideo key={seleccion} id={seleccion} proyectos={datos.proyectos} />
+                <DetalleVideo key={seleccion} id={seleccion} proyectos={datos.proyectos} onSucio={alSucio} />
               ) : (
                 <div className="vd-vacio grande">
                   <p>Elige un video de la lista o crea uno nuevo.</p>
@@ -139,7 +165,7 @@ export function Videos({ datos, visible }: Props) {
             </section>
           </div>
         )}
-        {pestana === 'montajes' && <Montajes onAbrir={(id) => { setSeleccion(id); setPestana('videos') }} />}
+        {pestana === 'montajes' && <Montajes onAbrir={(id) => void elegir(id)} />}
         {pestana === 'temas' && <Temas />}
         {pestana === 'ajustes' && <AjustesVideos />}
       </div>
@@ -150,7 +176,7 @@ export function Videos({ datos, visible }: Props) {
           onCerrar={() => setCreando(false)}
           onCreado={(id) => {
             setCreando(false)
-            setSeleccion(id)
+            void elegir(id)
           }}
         />
       )}

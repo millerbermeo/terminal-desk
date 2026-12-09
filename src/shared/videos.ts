@@ -323,6 +323,8 @@ export interface Grabacion {
   eventos: number
   marcadores: number
   partes: number
+  /** La grabación tiene un problema (p. ej. el teléfono se desconectó): se muestra mientras dura. */
+  aviso?: string
 }
 
 export interface DispositivoVideo {

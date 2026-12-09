@@ -1,11 +1,15 @@
 import { z } from 'zod'
-import { FPS_VALIDOS, type Clip, type Guion } from './videos'
+import { es } from 'zod/locales'
+import { FPS_VALIDOS, type Clip, type ConfigVoz, type Guion, type Tema } from './videos'
 
 /**
  * Validación del guion: el guion es la única fuente de verdad del video (el mismo guion produce siempre el mismo video), así que todo
  * lo que entra (interfaz, herramientas de la IA, celular) pasa por aquí. Forma con zod y, después, coherencia con los clips (recortes
  * dentro del clip, ids únicos) y sin credenciales en los textos.
  */
+
+/** Los mensajes de zod salen en español (la interfaz, la IA y el celular los muestran tal cual). */
+const errorEs = { error: es().localeError }
 
 const texto = (max: number) => z.string().max(max)
 const id = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/, 'solo letras, números, - y _')
@@ -29,6 +33,11 @@ const tarjeta = z
   .object({ titulo: texto(160).min(1), subtitulo: texto(300).optional(), narracion: texto(2000).optional(), duracionMs: z.number().int().min(500).max(20_000) })
   .strict()
 
+const PARES = 'el ancho y el alto tienen que ser pares'
+const esPar = (r: { ancho: number; alto: number }): boolean => r.ancho % 2 === 0 && r.alto % 2 === 0
+
+export const esquemaVoz = z.object({ proveedor: z.enum(['azure', 'piper']), voz: z.string().min(1).max(80).regex(/^[A-Za-z0-9_-]+$/), velocidad: z.number().min(0.5).max(2) }).strict()
+
 export const esquemaGuion = z
   .object({
     version: z.literal(1),
@@ -40,8 +49,8 @@ export const esquemaGuion = z
         fps: z.number().int().refine((f) => FPS_VALIDOS.includes(f), `fps: ${FPS_VALIDOS.join(', ')}`)
       })
       .strict()
-      .refine((r) => r.ancho % 2 === 0 && r.alto % 2 === 0, 'el ancho y el alto tienen que ser pares'),
-    voz: z.object({ proveedor: z.enum(['azure', 'piper']), voz: z.string().min(1).max(80).regex(/^[A-Za-z0-9_-]+$/), velocidad: z.number().min(0.5).max(2) }).strict(),
+      .refine(esPar, PARES),
+    voz: esquemaVoz,
     tema: id,
     marco: z.enum(['auto', 'celular', 'navegador', 'ventana', 'ninguno']),
     portada: tarjeta.optional(),
@@ -63,13 +72,56 @@ export interface ResultadoValidacion {
 
 const ruta = (p: readonly PropertyKey[]): string => p.map((x) => (typeof x === 'number' ? `[${x}]` : `.${String(x)}`)).join('').replace(/^\./, '')
 
+const problemas = (e: z.ZodError, raiz: string): string[] => e.issues.slice(0, 20).map((i) => `${ruta(i.path) || raiz}: ${i.message}`)
+
+const esquemaResolucionSalida = z
+  .object({ ancho: z.number().int().min(360).max(3840), alto: z.number().int().min(360).max(3840) })
+  .strict()
+  .refine(esPar, PARES)
+  .refine((r) => Math.max(r.ancho, r.alto) >= 640, 'el lado largo tiene que medir al menos 640')
+
+/**
+ * Resolución pedida al generar (distinta de la del guion). Mismos límites que el guion: sin esto, un tamaño impar fallaba a mitad
+ * del montaje y uno enorme (99999×99999) tumbaba la app al pintar las capas. Lanza con un mensaje claro.
+ */
+export function validarResolucionSalida(entrada: unknown): { ancho: number; alto: number } | undefined {
+  if (entrada === undefined || entrada === null) return undefined
+  const r = esquemaResolucionSalida.safeParse(entrada, errorEs)
+  if (!r.success) throw new Error(`La resolución no es válida (de 640×360 a 3840×3840, lados pares): ${problemas(r.error, 'resolucion').join('; ')}`)
+  return r.data
+}
+
+/** Voz para «Escuchar»: los mismos límites que en el guion (velocidad 0,5–2). */
+export function validarVoz(entrada: unknown): ConfigVoz {
+  const r = esquemaVoz.safeParse(entrada, errorEs)
+  if (!r.success) throw new Error(`La voz no es válida: ${problemas(r.error, 'voz').join('; ')}`)
+  return r.data
+}
+
+const color = z.string().min(1).max(64)
+const esquemaTema = z.object({
+  id,
+  nombre: texto(200),
+  colores: z.object({ fondo1: color, fondo2: color, acento: color, texto: color, textoSuave: color, subtituloFondo: color, marco: color }),
+  tipografia: z.object({ familia: texto(200), pesoTitulo: z.number().min(100).max(1000) }),
+  logo: z.string().max(2000).optional(),
+  incluido: z.boolean().optional()
+})
+
+/** Forma de un tema propio antes de guardarlo (los colores se sanean además al pintar: `colorSeguro`). */
+export function validarTema(entrada: unknown): Tema {
+  const r = esquemaTema.safeParse(entrada, errorEs)
+  if (!r.success) throw new Error(`El tema no es válido: ${problemas(r.error, 'tema').join('; ')}`)
+  return r.data
+}
+
 /**
  * Valida un guion contra los clips del video. `secreto(texto)` devuelve el motivo si el texto contiene una credencial (patrones de
  * secretos o el valor de una credencial de prueba): esos textos acabarían en la narración, el subtítulo y el video.
  */
 export function validarGuion(entrada: unknown, clips: readonly Pick<Clip, 'id' | 'duracionMs'>[], secreto?: (texto: string) => string | undefined): ResultadoValidacion {
-  const r = esquemaGuion.safeParse(entrada)
-  if (!r.success) return { ok: false, errores: r.error.issues.slice(0, 20).map((i) => `${ruta(i.path) || 'guion'}: ${i.message}`), avisos: [] }
+  const r = esquemaGuion.safeParse(entrada, errorEs)
+  if (!r.success) return { ok: false, errores: problemas(r.error, 'guion'), avisos: [] }
   const g = r.data as Guion
   const errores: string[] = []
   const avisos: string[] = []

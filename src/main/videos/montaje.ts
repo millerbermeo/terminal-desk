@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { dimensionesSalida, nuevoId, type EtapaTrabajo, type Exportacion, type Formato, type Guion, type Tema, type Video } from '@shared/videos'
 import { capaAnillo, capaArriba, capaFondo, capaMascara, capaTarjeta, maxCaracteresSubtitulo, type RecursosCapa } from '@shared/videos-capas'
@@ -12,9 +12,11 @@ import {
   argsTarjeta,
   argsTramo,
   argsUnion,
+  esSilencio,
   fotogramasAnillo,
   leerIntegrado,
-  leerSonoridad
+  leerSonoridad,
+  nombreExportacion
 } from '@shared/videos-ffmpeg'
 import { recorteEfectivo } from '@shared/videos-guion'
 import { calcularLinea, disposicion, frasesSubtitulo, ladoAnillo, marcoDe, muestrasDe, type LineaTiempo, type SegmentoLinea } from '@shared/videos-tiempos'
@@ -42,14 +44,23 @@ export function progresoTotal(etapa: EtapaTrabajo, p: number): number {
   return t
 }
 
-const nombreArchivo = (t: string): string =>
-  t
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^\w\s-]/g, '')
-    .trim()
-    .replace(/\s+/g, '-')
-    .slice(0, 60) || 'video'
+/** Primera ruta libre: `nombre.mp4`, `nombre (2).mp4`… Nunca se pisa una exportación anterior. */
+function rutaLibre(carpeta: string, nombre: string): string {
+  const base = nombre.replace(/\.mp4$/, '')
+  for (let n = 1; ; n++) {
+    const r = join(carpeta, n === 1 ? `${base}.mp4` : `${base} (${n}).mp4`)
+    if (!existsSync(r)) return r
+  }
+}
+
+const MOTIVOS_DISCO: Record<string, string> = {
+  EACCES: 'no hay permiso de escritura',
+  EPERM: 'no hay permiso de escritura',
+  EROFS: 'la carpeta es de solo lectura',
+  ENOSPC: 'no queda espacio en el disco',
+  ENOENT: 'la carpeta no existe',
+  ENOTDIR: 'esa ruta no es una carpeta'
+}
 
 interface Narracion {
   id: string
@@ -84,6 +95,22 @@ export class Montador {
     return r
   }
 
+  /**
+   * Genera un archivo de la caché en un parcial y lo renombra al terminar: un fallo o una cancelación no dejan ni el parcial ni un
+   * archivo a medias que después pase por bueno.
+   */
+  private async generar(ruta: string, f: (parcial: string) => Promise<unknown>): Promise<void> {
+    await this.cache.preparar(ruta)
+    const parcial = `${ruta}.parcial.mp4`
+    try {
+      await f(parcial)
+      await rename(parcial, ruta)
+    } catch (e) {
+      await rm(parcial, { force: true }).catch(() => undefined)
+      throw e
+    }
+  }
+
   private async png(clave: unknown, html: () => string, ancho: number, alto: number): Promise<string> {
     const ruta = this.cache.ruta('capas', huella(clave), '.png')
     if (await this.cache.tomar(ruta)) return ruta
@@ -95,11 +122,18 @@ export class Montador {
   private async sprites(tema: Tema, lado: number, fps: number): Promise<string> {
     const n = fotogramasAnillo(fps)
     const dir = this.cache.ruta('capas', huella({ k: 'anillo', a: tema.colores.acento, lado, fps, v: 1 }), '')
-    const ultimo = join(dir, `anillo_${String(n - 1).padStart(3, '0')}.png`)
-    if (await this.cache.tomar(ultimo)) return join(dir, 'anillo_%03d.png')
+    const rutas = Array.from({ length: n }, (_, i) => join(dir, `anillo_${String(i).padStart(3, '0')}.png`))
+    // Tienen que estar TODOS (la limpieza por antigüedad borraba los primeros y dejaba el último, el único que se «tocaba»: ffmpeg
+    // fallaba hasta vaciar la caché). Se tocan y se protegen todos mientras dure el trabajo.
+    for (const r of rutas) this.cache.enUso.add(r)
+    if (rutas.every((r) => existsSync(r))) {
+      const ahora = new Date()
+      await Promise.all(rutas.map((r) => utimes(r, ahora, ahora).catch(() => undefined)))
+      return join(dir, 'anillo_%03d.png')
+    }
     await mkdir(dir, { recursive: true })
     const imgs = await this.pintor.secuencia(capaAnillo(tema, lado), lado, n, fps)
-    await Promise.all(imgs.map((b, i) => writeFile(join(dir, `anillo_${String(i).padStart(3, '0')}.png`), b)))
+    await Promise.all(imgs.map((b, i) => writeFile(rutas[i]!, b)))
     return join(dir, 'anillo_%03d.png')
   }
 
@@ -129,10 +163,9 @@ export class Montador {
       const datos = { tipo: seg.tipo, titulo: t.titulo, subtitulo: t.subtitulo, pasos: seg.tipo === 'portada' ? g.pasos.map((p) => p.titulo) : undefined }
       const img = await this.png({ k: 'tarjeta', v: 1, ...datos, tema, ancho, alto, r: ctx.claveRecursos }, () => capaTarjeta({ ancho, alto, tema, ...datos, recursos }), ancho, alto)
       const ruta = this.cache.ruta('tramos', huella({ k: 'tarjeta', img, d: seg.duracionF, fps, v: 1 }), '.mp4')
+      this.cache.enUso.add(img)
       if (await this.cache.tomar(ruta)) return ruta
-      await this.cache.preparar(ruta)
-      await ffmpeg(argsTarjeta({ imagen: img, duracionF: seg.duracionF, fps, ancho, alto, salida: `${ruta}.parcial.mp4` }), { signal })
-      await rename(`${ruta}.parcial.mp4`, ruta)
+      await this.generar(ruta, (parcial) => ffmpeg(argsTarjeta({ imagen: img, duracionF: seg.duracionF, fps, ancho, alto, salida: parcial }), { signal }))
       return ruta
     }
     const paso = g.pasos[seg.pasoIndice!]!
@@ -157,9 +190,8 @@ export class Montador {
     )
     for (const r of [fondo, mascara, ...arriba.map((a) => a.imagen)]) this.cache.enUso.add(r)
     if (await this.cache.tomar(ruta)) return ruta
-    await this.cache.preparar(ruta)
-    await ffmpeg(argsTramo({ clip: this.rutaClip(v, clip.id), inicioMs, finMs, velocidad: tramo.velocidad, seg, d, capas: { fondo, mascara, arriba, anillo, ladoAnillo: lado }, fps, salida: `${ruta}.parcial.mp4` }), { signal })
-    await rename(`${ruta}.parcial.mp4`, ruta)
+    const origen = this.rutaClip(v, clip.id)
+    await this.generar(ruta, (parcial) => ffmpeg(argsTramo({ clip: origen, inicioMs, finMs, velocidad: tramo.velocidad, seg, d, capas: { fondo, mascara, arriba, anillo, ladoAnillo: lado }, fps, salida: parcial }), { signal }))
     return ruta
   }
 
@@ -198,12 +230,12 @@ export class Montador {
       const claveUnion = huella({ k: 'union', v: 1, a: archivos, t: linea.transicionF, n: linea.totalF })
       const union = this.cache.ruta('tramos', claveUnion, '.mp4')
       if (!(await this.cache.tomar(union))) {
-        await this.cache.preparar(union)
-        await ffmpeg(
-          argsUnion({ segmentos: linea.segmentos.map((s, i) => ({ archivo: archivos[i]!, inicioF: s.inicioF, duracionF: s.duracionF })), transicionF: linea.transicionF, fps: ctx.fps, totalF: linea.totalF, salida: `${union}.parcial.mp4` }),
-          { signal: a.signal, totalF: linea.totalF, alProgreso: (p) => a.alEtapa('union', p) }
+        await this.generar(union, (parcial) =>
+          ffmpeg(
+            argsUnion({ segmentos: linea.segmentos.map((s, i) => ({ archivo: archivos[i]!, inicioF: s.inicioF, duracionF: s.duracionF })), transicionF: linea.transicionF, fps: ctx.fps, totalF: linea.totalF, salida: parcial }),
+            { signal: a.signal, totalF: linea.totalF, alProgreso: (p) => a.alEtapa('union', p) }
+          )
         )
-        await rename(`${union}.parcial.mp4`, union)
       }
       this.cache.enUso.add(union)
       a.alEtapa('union', 1)
@@ -222,12 +254,6 @@ export class Montador {
       a.alEtapa('final', 0, 'Midiendo sonoridad')
       const medida = leerSonoridad((await ffmpeg(argsMedirSonoridad(audio), { signal: a.signal })).stderr)
       const carpeta = await this.almacen.carpetaExportacion()
-      await mkdir(carpeta, { recursive: true })
-      // Hora local (la que ve la persona en la lista), no UTC.
-      const d = new Date()
-      const dos = (n: number): string => String(n).padStart(2, '0')
-      const fecha = `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())} ${dos(d.getHours())}.${dos(d.getMinutes())}`
-      const destino = join(carpeta, `${nombreArchivo(g.titulo)} - ${formato === 'vertical' ? 'vertical' : 'horizontal'} ${ctx.ancho}x${ctx.alto} - ${fecha}.mp4`)
       const parcial = join(trabajo, 'final.mp4')
       a.alEtapa('final', 0.5, 'Codificando audio (AAC)')
       await ffmpeg(argsFinal({ video: union, audio, medidas: medida, salida: parcial, titulo: g.titulo }), { signal: a.signal })
@@ -239,12 +265,29 @@ export class Montador {
       // Tolerancia: un fotograma de video y un bloque AAC (1024 muestras = 21 ms): el AAC siempre redondea hacia arriba su último bloque.
       if (Math.abs(dv.ms - esperadoMs) > 1000 / ctx.fps + 1 || Math.abs(da.ms - dv.ms) > 1000 / ctx.fps + 22)
         a.alAviso(`Comprobación de duración: video ${dv.ms} ms, audio ${da.ms} ms, esperado ${Math.round(esperadoMs)} ms.`)
-      if (Math.abs(lufs + 16) > 1) a.alAviso(`Sonoridad integrada ${lufs} LUFS (objetivo −16).`)
-      await rename(parcial, destino).catch(async () => {
-        // Otra unidad (carpeta de exportación en otro disco): copiar y borrar.
-        await writeFile(destino, await readFile(parcial))
-        await rm(parcial, { force: true })
-      })
+      // Sin narración ni música el video va en silencio a propósito: no se avisa de la sonoridad.
+      if (!esSilencio(medida) && Math.abs(lufs + 16) > 1) a.alAviso(`Sonoridad integrada ${lufs} LUFS (objetivo −16).`)
+      // Dos exportaciones en el mismo minuto compartían nombre y la segunda pisaba a la primera (2 entradas, 1 archivo).
+      let destino = ''
+      try {
+        await mkdir(carpeta, { recursive: true })
+        destino = rutaLibre(carpeta, nombreExportacion(g.titulo, formato, ctx.ancho, ctx.alto, new Date()))
+        await rename(parcial, destino).catch(async (e: NodeJS.ErrnoException) => {
+          if (e.code !== 'EXDEV') throw e
+          // Otra unidad (carpeta de exportación en otro disco): copiar a un parcial y renombrar, para no dejar un MP4 a medias.
+          const temporal = `${destino}.parcial`
+          try {
+            await copyFile(parcial, temporal)
+            await rename(temporal, destino)
+          } catch (err) {
+            await rm(temporal, { force: true }).catch(() => undefined)
+            throw err
+          }
+        })
+      } catch (e) {
+        const codigo = (e as NodeJS.ErrnoException).code ?? ''
+        throw new Error(`No se pudo guardar el video en «${carpeta}»: ${MOTIVOS_DISCO[codigo] ?? (e as Error).message}. Revisa la carpeta de exportación en Videos → Ajustes.`, { cause: e })
+      }
       a.alEtapa('comprobar', 1)
       return {
         id: nuevoId(),
@@ -278,10 +321,8 @@ export class Montador {
     const ctx = await this.contexto(v, formato)
     const video = await this.segmento(v, seg, ctx, signal)
     const ruta = this.cache.ruta('previas', huella({ video, voz: voz?.ruta, i: seg.vozInicioF }), '.mp4')
-    if (!(await this.cache.tomar(ruta))) {
-      await this.cache.preparar(ruta)
-      await ffmpeg(argsPrevia({ video, ...(voz ? { voz: voz.ruta } : {}), vozInicioF: seg.vozInicioF, fps: ctx.fps, duracionF: seg.duracionF, salida: ruta }), { signal })
-    }
+    if (!(await this.cache.tomar(ruta)))
+      await this.generar(ruta, (parcial) => ffmpeg(argsPrevia({ video, ...(voz ? { voz: voz.ruta } : {}), vozInicioF: seg.vozInicioF, fps: ctx.fps, duracionF: seg.duracionF, salida: parcial }), { signal }))
     return { ruta, duracionMs: Math.round((seg.duracionF * 1000) / ctx.fps), avisos }
   }
 }

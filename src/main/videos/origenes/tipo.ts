@@ -31,6 +31,12 @@ export interface OrigenGrabacion {
   eventos(): EventoClip[]
   detener(): Promise<ResultadoGrabacion>
   descartar(): Promise<void>
+  /** Partes grabadas hasta ahora (Android corta cada 180 s). */
+  numeroPartes?(): number
+  /** Si la grabación se cortó sola, por qué (para avisar sin esperar a «Detener»). */
+  problema?(): string | undefined
+  /** Lo fija el servicio: el origen lo llama cuando cambian las partes o aparece un problema. */
+  alCambio?: () => void
 }
 
 /** Intervalos sensibles a partir de pares inicio/fin (texto escrito en un campo de contraseña o con el valor de una credencial). */

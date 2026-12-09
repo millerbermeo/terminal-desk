@@ -7,7 +7,7 @@ import { TarjetaTrabajo } from './Montajes'
 import { asegurarConsentimientoVoz, fechaCorta } from './util'
 
 /** Exportar el video (formato y resolución) y sus exportaciones anteriores con las comprobaciones de duración y sonoridad. */
-export function Exportar({ video, onCambio }: { video: Video; onCambio(v: Video): void }) {
+export function Exportar({ video, onCambio, guionSinGuardar }: { video: Video; onCambio(v: Video): void; guionSinGuardar?: boolean }) {
   const { trabajos } = useVideos()
   const [formato, setFormato] = useState<Formato>('horizontal')
   const [res, setRes] = useState(`${video.guion.resolucion.ancho}x${video.guion.resolucion.alto}`)
@@ -50,6 +50,11 @@ export function Exportar({ video, onCambio }: { video: Video; onCambio(v: Video)
 
   return (
     <div className="vd-exportar">
+      {guionSinGuardar && (
+        <p className="vd-mensaje aviso" role="status">
+          El guion tiene cambios sin guardar: se genera lo guardado. Vuelve a «Guion» y guarda para incluirlos.
+        </p>
+      )}
       <section className="vd-bloque">
         <h4>Exportar a MP4</h4>
         <div className="vd-rejilla">

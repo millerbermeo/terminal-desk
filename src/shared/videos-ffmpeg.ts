@@ -202,9 +202,13 @@ export function leerSonoridad(stderr: string): MedidasSonoridad {
   const j = JSON.parse(m[0]) as Record<string, string>
   const campos = ['input_i', 'input_tp', 'input_lra', 'input_thresh', 'target_offset'] as const
   for (const c of campos) if (!/^-?(\d+(\.\d+)?|inf)$/.test(j[c] ?? '')) throw new Error(`Medida de sonoridad no válida: ${c}=${j[c]}`)
-  // Silencio total: loudnorm devuelve -inf; no hay nada que normalizar.
-  return Object.fromEntries(campos.map((c) => [c, j[c]!.replace('-inf', '-70')])) as unknown as MedidasSonoridad
+  // Silencio total (guion sin narración ni música): loudnorm devuelve -inf y, en `target_offset`, +inf, que la segunda pasada
+  // rechaza («Value inf for parameter 'offset' out of range»). No hay nada que normalizar: -70 y sin desplazamiento.
+  return Object.fromEntries(campos.map((c) => [c, j[c] === '-inf' ? '-70' : j[c] === 'inf' ? '0' : j[c]!])) as unknown as MedidasSonoridad
 }
+
+/** ¿La medida es de silencio total? (entonces la sonoridad final no se compara con el objetivo). */
+export const esSilencio = (m: MedidasSonoridad): boolean => Number(m.input_i) <= -70
 
 /** Pasada final: video copiado tal cual + audio normalizado y codificado a AAC una sola vez. */
 export function argsFinal(o: { video: string; audio: string; medidas: MedidasSonoridad; salida: string; titulo?: string }): string[] {
@@ -245,9 +249,9 @@ export const argsEbur128 = (entrada: string): string[] => ['-hide_banner', '-nos
 
 export function leerIntegrado(stderr: string): number {
   const resumen = stderr.slice(stderr.lastIndexOf('Summary:'))
-  const m = resumen.match(/I:\s+(-?[\d.]+)\s+LUFS/)
+  const m = resumen.match(/I:\s+(-?[\d.]+|-?inf)\s+LUFS/)
   if (!m) throw new Error('No se pudo leer la sonoridad integrada (ebur128).')
-  return Number(m[1])
+  return m[1]!.endsWith('inf') ? -70 : Number(m[1])
 }
 
 /** Última marca `time=` de la salida de progreso de ffmpeg, en ms. */
@@ -326,4 +330,21 @@ export function progresoFfmpeg(salida: string, totalF: number): number | undefin
   const m = [...salida.matchAll(/^frame=(\d+)$/gm)].at(-1)
   if (!m || totalF <= 0) return undefined
   return Math.min(1, Number(m[1]) / totalF)
+}
+
+/** Título → trozo de nombre de archivo (sin acentos ni signos; los espacios pasan a guiones). */
+export const nombreArchivo = (t: string): string =>
+  t
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\w\s-]/g, '')
+    .trim()
+    .replace(/\s+/g, '-')
+    .slice(0, 60) || 'video'
+
+/** Nombre del MP4 exportado, con la hora local al segundo (la que ve la persona en la lista), no UTC. */
+export function nombreExportacion(titulo: string, formato: 'horizontal' | 'vertical', ancho: number, alto: number, d: Date): string {
+  const dos = (n: number): string => String(n).padStart(2, '0')
+  const fecha = `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())} ${dos(d.getHours())}.${dos(d.getMinutes())}.${dos(d.getSeconds())}`
+  return `${nombreArchivo(titulo)} - ${formato} ${ancho}x${alto} - ${fecha}.mp4`
 }
