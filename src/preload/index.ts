@@ -4,6 +4,7 @@ import type { AvisoEnVivo } from '@shared/core/en-vivo'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { EstadoArranque, TerminalArranque } from '@shared/arranque'
 import type { DatosCompilacion, EventoCompilaciones } from '@shared/compilaciones'
+import type { EventoVideos } from '@shared/videos'
 import type { EstadoChrome } from '@shared/chrome'
 import type { EventoChat } from '@shared/chat'
 import type { CambioArchivo } from '@shared/archivos'
@@ -127,6 +128,10 @@ const api: ApiCentro = {
     operar: (op, entrada) => ipcRenderer.invoke(Canales.compilacionesOperar, op, entrada),
     onEvento: (cb) => suscribir<EventoCompilaciones>(Canales.compilacionesEvento, cb),
     onDatos: (cb) => suscribir<DatosCompilacion>(Canales.compilacionesDatos, cb)
+  },
+  videos: {
+    operar: (op, entrada) => ipcRenderer.invoke(Canales.videosOperar, op, entrada),
+    onEvento: (cb) => suscribir<EventoVideos>(Canales.videosEvento, cb)
   },
   arranque: {
     operar: (op, entrada) => ipcRenderer.invoke(Canales.arranqueOperar, op, entrada),

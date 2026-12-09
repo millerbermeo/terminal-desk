@@ -11,6 +11,13 @@ files:
 extraResources:
   - from: extension
     to: extension-chrome
+  # Módulo Videos: licencia completa de FFmpeg (GPL v3) y avisos de terceros junto al programa instalado («Acerca de» los cita).
+  - from: node_modules/ffmpeg-static/ffmpeg.LICENSE
+    to: licencias/ffmpeg.LICENSE
+  - from: node_modules/ffmpeg-static/ffmpeg.README
+    to: licencias/ffmpeg.README
+  - from: LICENCIAS-TERCEROS.md
+    to: licencias/LICENCIAS-TERCEROS.md
 asarUnpack:
   - node_modules/node-pty/**
   # Dictado por voz (Whisper local): binarios nativos de onnxruntime y sharp.
@@ -18,6 +25,8 @@ asarUnpack:
   - node_modules/sharp/**
   - node_modules/@img/**
   - out/main/**
+  # Módulo Videos: ffmpeg se lanza como proceso aparte y un ejecutable dentro de app.asar no se puede lanzar.
+  - node_modules/ffmpeg-static/**
 # node-pty (N-API) trae binarios para Windows y macOS y en Linux lo compila el postinstall; onnxruntime y sharp también son N-API.
 # Recompilar aquí obligaría a tener Visual Studio Build Tools/Xcode y rompería el empaquetado para la otra arquitectura de macOS.
 npmRebuild: false
@@ -61,3 +70,5 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Odesk Code
+  # Página de licencia del instalador: incluye el aviso de FFmpeg (GPL v3), que se distribuye con la app.
+  license: resources/licencia-instalador.txt

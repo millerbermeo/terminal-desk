@@ -172,6 +172,8 @@ export interface ElementoMovil {
   y: number
   limites: NodoUi['limites']
   desc: string
+  /** Campo de contraseña: lo que se escriba en él es sensible (Videos lo difumina). */
+  contrasena?: boolean
 }
 
 export interface InstantaneaMovil {
@@ -208,7 +210,7 @@ export function instantaneaMovil(raiz: NodoUi[], cabecera: string[] = []): Insta
       if (tocable) {
         const ref = `e${++n}`
         const desc = `${rol}${nombre ? ` «${nombre}»` : ''}`
-        elementos.set(ref, { ref, x: Math.round((x1 + x2) / 2), y: Math.round((y1 + y2) / 2), limites: nodo.limites, desc })
+        elementos.set(ref, { ref, x: Math.round((x1 + x2) / 2), y: Math.round((y1 + y2) / 2), limites: nodo.limites, desc, ...(nodo.contrasena ? { contrasena: true } : {}) })
         linea += ` [ref=${ref}]`
       }
       if (rol === 'textbox') {

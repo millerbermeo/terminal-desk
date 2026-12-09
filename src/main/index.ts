@@ -72,10 +72,12 @@ import type { ClienteMcpExterno } from '@shared/control-app'
 import { ServicioArranque } from './arranque/servicio'
 import { crearModuloCompilaciones } from './compilaciones/modulo'
 import { ControlCompilacionesIA } from './compilaciones/ia'
+import { ServicioVideos } from './videos/servicio'
+import { ControlVideosIA } from './videos/ia'
 import { HistorialComandos } from './historial-comandos'
 import { Registro } from './registro'
 import { cierreAnteriorInesperado, LimitadorRecargas, marcarCierreLimpio, marcarInicio, motivoRecuperable } from './estabilidad'
-import { ejecutarOperacionCredenciales } from './credenciales'
+import { credencialesDe, ejecutarOperacionCredenciales } from './credenciales'
 import { fijarAjustes, leerAjustes } from './ajustes'
 import { toDataURL as qrADataUrl } from 'qrcode'
 import { ServicioRemoto } from './remoto/servicio'
@@ -355,7 +357,48 @@ nucleo.alFallo = (f) => registro.registrar({ level: 'error', source: 'asistente'
 // La IA (herramientas navegador_* del servidor MCP «odesk») maneja las mismas ventanas del navegador integrado, a la vista del usuario.
 nucleo.conectarNavegador(new NavegadorIA(navegador))
 // Igual con los teléfonos Android conectados por USB (herramientas movil_*, con adb); capturas y registros quedan como evidencia.
-nucleo.conectarMovil(new MovilIA(join(DIR, 'evidencias', 'movil')))
+const movilIA = new MovilIA(join(DIR, 'evidencias', 'movil'))
+nucleo.conectarMovil(movilIA)
+
+/**
+ * Videos tutoriales (`main/videos/`): grabación (Android, navegador integrado, escritorio, archivo), voz, montaje con ffmpeg y exportación.
+ * Clips y caché en ~/.cache/odesk-videos, exportaciones en ~/Vídeos/Odesk Code, guiones y ajustes en ~/.odesk-agent/videos.
+ */
+const videos = new ServicioVideos({
+  dirDatos: DIR,
+  videosSistema: app.getPath('videos'),
+  alEvento: (e) => avisarPrincipal(Canales.videosEvento, e),
+  notificar: (titulo, cuerpo) => {
+    mostrarNotificacion(titulo, cuerpo)
+    servicioRemoto.avisarCelulares(`${titulo}: ${cuerpo}`)
+  },
+  registrar: (nivel, tipo, mensaje) => registro.registrar({ level: nivel, source: 'videos', kind: tipo, message: mensaje }),
+  cifrador: cifradorDelSistema(),
+  navegador: () => navegador,
+  observarMovil: (cb) => movilIA.observar(cb),
+  // Solo los valores (para taparlos y rechazarlos en el guion); nunca se guardan.
+  credenciales: async (proyectoId) =>
+    (await credencialesDe(proyectoId)).flatMap((c) => c.campos.filter((f) => f.valor.trim().length >= 3).map((f) => ({ nombre: `${c.nombre}.${f.clave}`, valor: f.valor }))),
+  ventanaPropia: (fuenteId) => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.getMediaSourceId() === fuenteId),
+  dialogos: {
+    elegirCarpeta: async (titulo) => {
+      const opciones: Electron.OpenDialogOptions = { title: titulo, properties: ['openDirectory', 'createDirectory'] }
+      const r = principal ? await dialog.showOpenDialog(principal, opciones) : await dialog.showOpenDialog(opciones)
+      return r.canceled || !r.filePaths[0] ? null : r.filePaths[0]
+    },
+    elegirArchivo: async (titulo, filtros) => {
+      const opciones: Electron.OpenDialogOptions = { title: titulo, properties: ['openFile'], filters: filtros }
+      const r = principal ? await dialog.showOpenDialog(principal, opciones) : await dialog.showOpenDialog(opciones)
+      return r.canceled || !r.filePaths[0] ? null : r.filePaths[0]
+    },
+    mostrar: (ruta) => shell.showItemInFolder(ruta),
+    abrir: async (ruta) => {
+      const error = await shell.openPath(ruta)
+      if (error) throw new Error(error)
+    },
+    papelera: (ruta) => shell.trashItem(ruta)
+  }
+})
 
 /**
  * El Chrome real del usuario (herramientas chrome_*): la extensión «Odesk Code · Chrome» se conecta al puente local. Cada sitio nuevo se
@@ -669,6 +712,7 @@ const controlApp = new ControlApp({
 nucleo.conectarApp(controlApp, confirmarEnOdesk)
 // Compilaciones de apps móviles desde cualquier asistente (EAS nube, limpiar y borrar se confirman aquí con los tamaños reales).
 nucleo.conectarCompilaciones(new ControlCompilacionesIA(compilaciones, (pregunta, cliente) => confirmarEnOdesk(pregunta, cliente)))
+nucleo.conectarVideos(new ControlVideosIA(videos, (pregunta, cliente) => confirmarEnOdesk(pregunta, cliente)))
 
 /**
  * Control de este equipo desde el celular (app móvil vinculada por QR). Apagado por defecto; todo lo que viaja va cifrado de
@@ -752,6 +796,7 @@ const modulosRemotos = crearModulosRemotos({
     if (size > tope) throw new Error(`El artefacto ocupa ${Math.round(size / 1048576)} MB y el tope de descarga al celular es ${Math.round(tope / 1048576)} MB (Compilaciones → Ajustes).`)
     return { datos: new Uint8Array(await readFile(ruta)), nombre: basename(ruta), tipo: ruta.endsWith('.apk') ? 'application/vnd.android.package-archive' : 'application/octet-stream', bytes: size, limite: tope }
   },
+  videos: (op, e) => videos.operar(op as never, e as never),
   credenciales: (op, e) => ejecutarOperacionCredenciales(op as 'listar' | 'guardar' | 'eliminar', e as never),
   chrome: (op, e) => ejecutarOperacionChrome(puenteChrome, { carpeta: carpetaChrome, abrirCarpeta: async () => '' }, op as NombreOperacionChrome, e),
   cuenta: (op, e) => operarCuenta(op as NombreOperacionCuenta, e),
@@ -1070,6 +1115,7 @@ function registrarIpc(): void {
   })
   ipcMain.handle(Canales.arranqueOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionArranque(arranque, op as never, entrada as never))
   ipcMain.handle(Canales.compilacionesOperar, (_e, op: string, entrada: unknown) => compilaciones.operar(op as never, entrada as never))
+  ipcMain.handle(Canales.videosOperar, (_e, op: string, entrada: unknown) => videos.operar(op as never, entrada as never))
   // Notificación del sistema pedida por la interfaz (el Asistente terminó). Al pulsarla, la ventana que la pidió vuelve al frente y se le
   // dice de qué chat era. Se guarda la referencia: sin ella el recolector de basura se la lleva y el clic no llega.
   ipcMain.handle(Canales.notificacionMostrar, (e, n: { titulo?: unknown; cuerpo?: unknown; clave?: unknown }) => {
@@ -1267,6 +1313,7 @@ app.whenReady().then(() => {
   marcarInicio(ARCHIVO_SESION)
   // Compilaciones interrumpidas por un cierre de golpe: restaurar eas.json, matar sus procesos y limpiar su carpeta de trabajo.
   void compilaciones.arrancar().catch((err: Error) => registro.registrar({ level: 'error', source: 'main', kind: 'compilaciones-arranque', message: err.message }))
+  void videos.arrancar().catch((err: Error) => registro.registrar({ level: 'error', source: 'main', kind: 'videos-arranque', message: err.message }))
   void registro.iniciar().then(() => {
     if (anterior) registro.registrar({ level: 'warn', source: 'main', kind: 'cierre-inesperado', message: 'La sesión anterior no terminó bien (se cerró de golpe, se colgó o hubo que matarla)', context: { minutosDesdeEseInicio: Math.round((Date.now() - anterior.inicio) / 60000) } })
     registro.registrar({ level: 'info', source: 'main', kind: 'app-inicio', message: `Odesk Code ${app.getVersion()} iniciado` })
@@ -1339,7 +1386,7 @@ app.on('before-quit', (e) => {
     sincronizadoAlSalir = true
     detenerBucleCuenta()
     // Las compilaciones en marcha se cancelan y se espera a que restauren eas.json y limpien (máx. 15 s).
-    void Promise.all([Promise.race([Promise.all([nucleo.sync.vaciar(), sincronizarCuenta()]), new Promise((r) => setTimeout(r, 3000))]), compilaciones.cerrar(15_000)])
+    void Promise.all([Promise.race([Promise.all([nucleo.sync.vaciar(), sincronizarCuenta()]), new Promise((r) => setTimeout(r, 3000))]), compilaciones.cerrar(15_000), videos.cerrar()])
       .catch(() => undefined)
       .finally(() => app.quit())
     return

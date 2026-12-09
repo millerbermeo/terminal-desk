@@ -66,6 +66,23 @@ interface SalidaAdb {
   stderr: string
 }
 
+/** Una acción hecha en el teléfono (coordenadas en píxeles reales de la pantalla; `t` = hora del equipo al terminar el comando). */
+export interface AccionMovil {
+  serie: string
+  tipo: 'toque' | 'deslizar' | 'tecla' | 'texto-inicio' | 'texto-fin'
+  x?: number
+  y?: number
+  x2?: number
+  y2?: number
+  tecla?: string
+  /** Solo en memoria y solo para decidir si es sensible: nunca se escribe. */
+  texto?: string
+  contrasena?: boolean
+  ancho: number
+  alto: number
+  t: number
+}
+
 /**
  * La IA prueba apps en teléfonos Android conectados por USB, con el adb del SDK (sin shell del equipo: `execFile` con argumentos).
  * Solo lo que permite la depuración USB que el usuario autorizó en el teléfono: sin root ni cambios de seguridad.
@@ -80,7 +97,28 @@ export class MovilIA implements ControlNavegador {
   /** Una acción a la vez por dispositivo (dos conversaciones no se pisan los toques). */
   private readonly colas = new Map<string, Promise<unknown>>()
 
+  /** Quien quiere saber de cada acción en el teléfono (Videos: toques de la IA con sus coordenadas exactas mientras se graba). */
+  private readonly observadores = new Set<(a: AccionMovil) => void>()
+
   constructor(private readonly dirEvidencias: string) {}
+
+  observar(cb: (a: AccionMovil) => void): () => void {
+    this.observadores.add(cb)
+    return () => this.observadores.delete(cb)
+  }
+
+  private async avisar(serie: string, a: Omit<AccionMovil, 'serie' | 't' | 'ancho' | 'alto'>): Promise<void> {
+    if (!this.observadores.size) return
+    const t = Date.now()
+    const { ancho, alto } = await this.tamano(serie).catch(() => ({ ancho: 0, alto: 0 }))
+    for (const cb of this.observadores) {
+      try {
+        cb({ ...a, serie, t, ancho, alto })
+      } catch {
+        // Un observador que falla no estropea la acción.
+      }
+    }
+  }
 
   async ejecutar(nombre: string, e: E): Promise<ResultadoHerramienta> {
     if (nombre === 'movil_dispositivos') return { texto: await this.listar() }
@@ -273,21 +311,28 @@ export class MovilIA implements ControlNavegador {
         const antes = await this.primerPlano(s)
         const o = await this.objetivo(d, e)
         await this.shell(s, e.largo === true ? `input swipe ${o.x} ${o.y} ${o.x} ${o.y} 800` : `input tap ${o.x} ${o.y}`)
+        await this.avisar(s, { tipo: 'toque', x: o.x, y: o.y })
         return { texto: `${e.largo === true ? 'Pulsación larga' : 'Toque'} en ${o.desc}.\n${await this.pie(s, antes)}` }
       }
       case 'movil_escribir': {
         const texto = String(e.texto ?? '')
         const entrada = textoParaInput(texto) // valida antes de tocar nada
+        let contrasena = false
         if (typeof e.ref === 'string' && e.ref) {
           const el = this.elemento(s, e.ref)
+          contrasena = el.contrasena === true
           await this.shell(s, `input tap ${el.x} ${el.y}`)
+          await this.avisar(s, { tipo: 'toque', x: el.x, y: el.y })
           await espera(300)
         }
         if (e.limpiar === true) {
           // Al final del campo y borrar hacia atrás: funciona en todas las versiones (Ctrl+A no siempre llega a los campos).
           await this.shell(s, `input keyevent 123; input keyevent ${Array(80).fill(67).join(' ')}`)
         }
+        // El texto solo viaja en memoria al observador (para saber si es una credencial); nunca se guarda.
+        if (texto) await this.avisar(s, { tipo: 'texto-inicio', texto, contrasena })
         if (texto) await this.shell(s, `input text ${entrada}`)
+        if (texto) await this.avisar(s, { tipo: 'texto-fin', contrasena })
         if (e.enviar === true) await this.shell(s, 'input keyevent 66')
         return { texto: `Escrito${e.enviar === true ? ' y pulsado Intro' : ''}.\n${await this.pie(s)}` }
       }
@@ -295,6 +340,7 @@ export class MovilIA implements ControlNavegador {
         const antes = await this.primerPlano(s)
         const codigo = codigoTecla(String(e.tecla))
         await this.shell(s, `input keyevent ${codigo}`)
+        await this.avisar(s, { tipo: 'tecla', tecla: String(e.tecla) })
         return { texto: `Tecla ${String(e.tecla)} (${codigo}).\n${await this.pie(s, antes)}` }
       }
       case 'movil_deslizar': {
@@ -314,6 +360,7 @@ export class MovilIA implements ControlNavegador {
             dir === 'arriba' ? [cx, cy + dy, cx, cy - dy] : dir === 'abajo' ? [cx, cy - dy, cx, cy + dy] : dir === 'izquierda' ? [cx + dx, cy, cx - dx, cy] : [cx - dx, cy, cx + dx, cy]
         }
         await this.shell(s, `input swipe ${x1} ${y1} ${x2} ${y2} ${ms}`)
+        await this.avisar(s, { tipo: 'deslizar', x: x1, y: y1, x2, y2 })
         return { texto: `Deslizado de (${x1}, ${y1}) a (${x2}, ${y2}).\n${await this.pie(s)}` }
       }
       case 'movil_esperar': {

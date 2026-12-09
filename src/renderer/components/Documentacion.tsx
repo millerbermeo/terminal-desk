@@ -47,7 +47,13 @@ const ICONOS: Record<string, () => ReactNode> = {
   tareas: IconoTareas,
   chat: IconoChat,
   terminal: IconoTerminal,
-  ventana: IconoVentana
+  ventana: IconoVentana,
+  video: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2.5" y="5" width="14" height="14" rx="2.5" />
+      <path d="m16.5 10 5-3v10l-5-3z" />
+    </svg>
+  )
 }
 
 const Icono = ({ clave }: { clave: string }) => {

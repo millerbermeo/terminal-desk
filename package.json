@@ -21,7 +21,9 @@
     "e2e:arranque": "node scripts/e2e/arranque.mjs",
     "e2e:control-ia": "node scripts/e2e/control-ia.mjs",
     "e2e:control-remoto": "node scripts/e2e/control-remoto.mjs",
-    "e2e:compilaciones": "node scripts/e2e/compilaciones.mjs"
+    "e2e:compilaciones": "node scripts/e2e/compilaciones.mjs",
+    "e2e:videos": "node scripts/e2e/videos.mjs",
+    "e2e:videos-referencia": "node scripts/e2e/videos-referencia.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.134.0",
@@ -50,6 +52,7 @@
     "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
     "codemirror": "^6.0.2",
+    "ffmpeg-static": "^5.3.0",
     "mermaid": "^12.3.0",
     "node-pty": "^1.1.0",
     "qrcode": "^1.5.4",

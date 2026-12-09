@@ -16,6 +16,7 @@ import type { EstadoZoom } from './zoom'
 import type { NombreOperacionApi, OperacionesApi } from './api'
 import type { EstadoArranque, NombreOperacionArranque, OperacionesArranque, TerminalArranque } from './arranque'
 import type { DatosCompilacion, EventoCompilaciones, NombreOperacionCompilaciones, OperacionesCompilaciones } from './compilaciones'
+import type { EventoVideos, NombreOperacionVideos, OperacionesVideos } from './videos'
 import type { EstadoVoz, ResultadoVoz } from './voz'
 import type { NombreOperacionCredenciales, OperacionesCredenciales } from './credenciales'
 import type { NombreOperacionEquipos, OperacionesEquipos } from './equipos'
@@ -137,6 +138,8 @@ export const Canales = {
   compilacionesOperar: 'compilaciones:operar',
   compilacionesEvento: 'compilaciones:evento',
   compilacionesDatos: 'compilaciones:datos',
+  videosOperar: 'videos:operar',
+  videosEvento: 'videos:evento',
   arranqueTerminal: 'arranque:terminal',
   /** main → interfaz: un asistente maneja Odesk por MCP (abrir proyecto, mostrar terminal, mandar mensaje al Asistente…). */
   iaAccion: 'ia:accion',
@@ -501,6 +504,12 @@ export interface ApiCentro {
     onEvento(cb: (e: EventoCompilaciones) => void): () => void
     /** Salida de la terminal de una compilación (con `fin` acumulado, como `terminal:datos`). */
     onDatos(cb: (d: DatosCompilacion) => void): () => void
+  }
+  /** Videos tutoriales: guiones, grabación (Android, web, escritorio, archivo), voz, montaje en cola y exportación. */
+  videos: {
+    operar<K extends NombreOperacionVideos>(op: K, entrada: OperacionesVideos[K]['entrada']): Promise<OperacionesVideos[K]['salida']>
+    /** Cambió un video, un trabajo de generación, la grabación en curso o los ajustes. */
+    onEvento(cb: (e: EventoVideos) => void): () => void
   }
   /** Credenciales de prueba de este equipo (por proyecto o grupo): no se sincronizan. */
   credenciales: {

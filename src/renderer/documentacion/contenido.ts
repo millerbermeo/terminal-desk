@@ -824,6 +824,59 @@ export const SECCIONES: Seccion[] = [
   },
 
   {
+    id: 'videos',
+    titulo: 'Videos tutoriales',
+    icono: 'video',
+    categoria: 'Herramientas',
+    gancho: 'Grabar una app (Android, web, escritorio o un archivo) y sacar un tutorial en MP4 con voz, subtítulos y toques resaltados',
+    resumen:
+      'Grabas la app mientras la usas (tú o el Asistente), marcas cada paso y Odesk monta el video: el clip dentro del marco del dispositivo, el título del paso, la narración con voz, subtítulos, un anillo en cada toque y lo sensible difuminado. Todo sale de un guion que puedes editar; al cambiar algo solo se rehace lo que cambió.',
+    donde: 'Pantalla «Videos» (barra lateral)',
+    paraQue: [
+      'Explicar a un cliente o a tu equipo cómo se usa una función, con un video listo para compartir.',
+      'Que el Asistente grabe solo el recorrido por tu app Android con las herramientas del teléfono y prepare el guion.',
+      'Rehacer el video cuando cambia la app sin volver a editar nada a mano.'
+    ],
+    pasos: [
+      { titulo: '1. Crea el video', texto: '«Nuevo video» en un proyecto. Empieza con portada, cierre, 2560×1440 a 30 fps y voz masculina en español.' },
+      { titulo: '2. Graba', texto: 'Elige el origen: teléfono Android por USB, una pestaña del navegador integrado, la pantalla o una ventana, o importa un archivo. Pon un marcador al empezar cada paso (Ctrl+Alt+M en el escritorio).' },
+      { titulo: '3. Ajusta el guion', texto: 'Cada paso tiene tramos: el recorte del clip (con miniaturas), la velocidad, la narración y el subtítulo. «Vista previa» monta solo ese tramo con su voz.' },
+      { titulo: '4. Exporta', texto: 'Horizontal (16:9) o vertical (9:16). Ves el avance por etapas y puedes cancelar; el MP4 queda en ~/Vídeos/Odesk Code.' }
+    ],
+    bloques: [
+      {
+        titulo: 'Voz',
+        items: [
+          'En línea: Azure Speech con tu propia clave (gratis hasta 500 000 caracteres al mes). Antes del primer uso te pide aceptar que el texto de la narración sale a Azure.',
+          'Sin conexión: piper. Se descarga la primera vez y funciona sin enviar nada. Si Azure falla, se usa piper y te avisa.'
+        ]
+      },
+      {
+        titulo: 'Privacidad',
+        items: [
+          'Las credenciales de prueba nunca llegan al guion, a los registros ni al video: un guion con una se rechaza y lo que se escribe en un campo de contraseña se difumina.',
+          'Clips y caché quedan en ~/.cache/odesk-videos, con un tope (20 GB por defecto) y «Vaciar caché» en Ajustes.'
+        ]
+      },
+      {
+        titulo: 'Calidad',
+        items: [
+          'El audio se ajusta a −16 LUFS (el nivel habitual de las plataformas de video) y se comprueba que audio y video duran lo mismo.',
+          'Si la narración dura más que el recorte, el último fotograma se congela y te avisa: alarga el recorte o acorta el texto.',
+          'Desde el celular (Más → Videos) puedes generar, seguir el avance y bajar el MP4 para abrirlo con otra app.'
+        ]
+      }
+    ],
+    limites: [
+      'En Wayland y macOS los clics del escritorio no se registran solos: márcalos con Ctrl+Alt+M (⌘⌥M).',
+      'En Linux X11 hace falta xinput para registrar los clics.',
+      'iPhone todavía no es un origen.',
+      'En Xiaomi/Redmi/POCO activa «Depuración USB (ajustes de seguridad)» para que se vean los toques.'
+    ],
+    relacionadas: ['navegador', 'asistente']
+  },
+
+  {
     id: 'api',
     titulo: 'Cliente API',
     icono: 'api',

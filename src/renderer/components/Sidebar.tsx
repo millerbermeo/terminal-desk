@@ -5,6 +5,7 @@ import { sinRaiz } from '../raizGrupo'
 import logo from '../assets/logo.png'
 import { useChat } from '../chat/almacen'
 import { resumenActivas, useCompilaciones } from '../compilaciones/almacen'
+import { resumenVideosActivos, useVideos } from '../videos/almacen'
 import { IconoMartillo } from '../compilaciones/Iconos'
 import { IconoCarpeta, IconoAbrirTodas, IconoAgente, IconoChevron, IconoChispa, IconoEngranaje, IconoApi, IconoBuscar, IconoChat, IconoGitHub, IconoCelular, IconoGlobo, IconoInicio, IconoLibro, IconoMas, IconoNota, IconoNube, IconoPanelLateral, IconoRama, IconoRayo, IconoTareas, IconoTeclado, IconoUsuario } from './Iconos'
 
@@ -55,6 +56,19 @@ interface ItemNav {
   titulo?: string
 }
 
+const IconoVideo = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2.5" y="5" width="14" height="14" rx="2.5" />
+    <path d="m16.5 10 5-3v10l-5-3z" />
+  </svg>
+)
+const IconoInfoChico = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 16v-4M12 8h.01" />
+  </svg>
+)
+
 const NAV: { grupo: string; items: ItemNav[] }[] = [
   {
     grupo: 'Herramientas',
@@ -65,6 +79,7 @@ const NAV: { grupo: string; items: ItemNav[] }[] = [
       { vista: 'chat', icono: <IconoChat />, texto: 'Chat', titulo: 'Chat con otras cuentas: mensajes, archivos, notas de voz y llamadas' },
       { vista: 'versiones', icono: <IconoRama />, texto: 'Versiones' },
       { vista: 'compilaciones', icono: <IconoMartillo />, texto: 'Compilaciones', titulo: 'Compilar apps móviles (Expo y React Native) para Android e iOS, instalarlas y gestionar el espacio' },
+      { vista: 'videos', icono: <IconoVideo />, texto: 'Videos', titulo: 'Tutoriales en video de cualquier app: grabar, narrar y exportar a MP4' },
       { vista: 'api', icono: <IconoApi />, texto: 'Cliente API' },
       { vista: 'navegador', icono: <IconoGlobo />, texto: 'Navegador' }
     ]
@@ -78,7 +93,8 @@ const NAV: { grupo: string; items: ItemNav[] }[] = [
       { vista: 'proveedores', icono: <IconoChispa />, texto: 'Proveedores de IA' },
       { vista: 'config', icono: <IconoEngranaje />, texto: 'Configurar proyectos' },
       { vista: 'guia', icono: <IconoLibro />, texto: 'Guía de la app', titulo: 'Qué trae la app, para qué sirve cada herramienta y cómo se usa' },
-      { vista: 'atajos', icono: <IconoTeclado />, texto: 'Atajos de teclado', titulo: 'Todos los atajos de teclado (F1)' }
+      { vista: 'atajos', icono: <IconoTeclado />, texto: 'Atajos de teclado', titulo: 'Todos los atajos de teclado (F1)' },
+      { vista: 'acerca', icono: <IconoInfoChico />, texto: 'Acerca de', titulo: 'Acerca de Odesk Code y licencias de terceros (FFmpeg)' }
     ]
   }
 ]
@@ -115,7 +131,7 @@ function useBarraCompacta(): [boolean, boolean, () => void] {
   return [manual || estrecho, estrecho, alternar]
 }
 
-export type Vista = 'inicio' | 'chat' | 'terminales' | 'servicios' | 'config' | 'github' | 'remoto' | 'proveedores' | 'agentes' | 'asistente' | 'tareas' | 'versiones' | 'compilaciones' | 'api' | 'navegador' | 'guia' | 'atajos'
+export type Vista = 'inicio' | 'chat' | 'terminales' | 'servicios' | 'config' | 'github' | 'remoto' | 'proveedores' | 'agentes' | 'asistente' | 'tareas' | 'versiones' | 'compilaciones' | 'videos' | 'acerca' | 'api' | 'navegador' | 'guia' | 'atajos'
 
 interface MenuIA {
   proyecto: Proyecto
@@ -126,6 +142,7 @@ interface MenuIA {
 export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorProyecto, caidos, onNueva, onMulti, onAbrirCarpeta, onAgregarRuta, proveedores, onAbrirConProveedor, vista, onVista, pendientesAsistente, onAbrirAsistente, onArranque, enMarcha, serviciosActivos, email, onCuenta, onNotas, pendientes, avisosPorProyecto, onClonarPendientes }: Props) {
   const chatNoLeidos = useChat().noLeidos
   const compilando = resumenActivas(useCompilaciones().compilaciones)
+  const videosActivos = resumenVideosActivos(useVideos())
   const [cerrados, setCerrados] = useState<Set<string>>(new Set())
   const [menu, setMenu] = useState<MenuIA | null>(null)
   const [compacta, forzada, alternarCompacta] = useBarraCompacta()
@@ -376,6 +393,16 @@ export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorP
                       <circle cx="10" cy="10" r="8" className="avance" style={{ strokeDashoffset: 50.27 * (1 - (compilando.progreso ?? 0)) }} />
                     </svg>
                     {compilando.activas > 1 && <span>{compilando.activas}</span>}
+                  </span>
+                )}
+                {i.vista === 'videos' && videosActivos.grabando && <span className="vd-punto-rec" title="Grabando" role="status" aria-label="Grabando" />}
+                {i.vista === 'videos' && !videosActivos.grabando && videosActivos.activos > 0 && (
+                  <span className="cmp-indicador" title={`${videosActivos.titulo ?? 'En cola'}${videosActivos.progreso !== undefined ? ` · ${Math.round(videosActivos.progreso * 100)} %` : ''}`} role="status" aria-label={`Montando: ${Math.round((videosActivos.progreso ?? 0) * 100)} %`}>
+                    <svg viewBox="0 0 20 20" aria-hidden="true">
+                      <circle cx="10" cy="10" r="8" className="pista" />
+                      <circle cx="10" cy="10" r="8" className="avance" style={{ strokeDashoffset: 50.27 * (1 - (videosActivos.progreso ?? 0)) }} />
+                    </svg>
+                    {videosActivos.activos > 1 && <span>{videosActivos.activos}</span>}
                   </span>
                 )}
                 {i.vista === 'chat' && chatNoLeidos > 0 && <span className="insignia" title="Mensajes sin leer">{chatNoLeidos > 99 ? '99+' : chatNoLeidos}</span>}

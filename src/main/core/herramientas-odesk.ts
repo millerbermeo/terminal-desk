@@ -12,6 +12,7 @@ import { HERRAMIENTAS_GITHUB } from '@shared/github-herramientas'
 import { HERRAMIENTAS_ODESK } from '@shared/herramientas-odesk'
 import { HERRAMIENTAS_MOVIL } from '@shared/movil-herramientas'
 import { HERRAMIENTAS_COMPILACIONES } from '@shared/compilaciones-herramientas'
+import { HERRAMIENTAS_VIDEOS } from '@shared/videos-herramientas'
 import { HERRAMIENTAS_NAVEGADOR } from '@shared/navegador-herramientas'
 import { HERRAMIENTAS_CHROME } from '@shared/chrome-herramientas'
 import { HERRAMIENTAS_TAREAS } from '@shared/tareas-herramientas'
@@ -52,6 +53,8 @@ export interface ServiciosOdesk {
   chrome?: () => ControlNavegador | undefined
   /** Compilaciones de apps móviles (herramientas `compilaciones_*`): solo con la app abierta. */
   compilaciones?: () => ControlNavegador | undefined
+  /** Videos tutoriales (herramientas `video_*`): solo con la app abierta. */
+  videos?: () => ControlNavegador | undefined
   /** La propia aplicación (proyectos, terminales, servicios, Asistente, ajustes, historial): solo con la app abierta. */
   app?: () => ControlAppOdesk | undefined
   /** Pregunta a la persona en Odesk antes de lo que cierra, para, quita o restaura. Sin ella, eso se deniega. */
@@ -328,6 +331,8 @@ export function crearEjecutorOdesk(s: ServiciosOdesk): EjecutorOdesk {
       return ejecutarControlado(HERRAMIENTAS_MOVIL, s.movil?.(), 'Los dispositivos móviles solo están disponibles con Odesk Code abierto.', nombre, entrada, conRutaApk(s, ctx))
     if (HERRAMIENTAS_COMPILACIONES.some((h) => h.nombre === nombre))
       return ejecutarControlado(HERRAMIENTAS_COMPILACIONES, s.compilaciones?.(), 'Las compilaciones solo están disponibles con Odesk Code abierto.', nombre, entrada, undefined, ctx)
+    if (HERRAMIENTAS_VIDEOS.some((h) => h.nombre === nombre))
+      return ejecutarControlado(HERRAMIENTAS_VIDEOS, s.videos?.(), 'Los videos solo están disponibles con Odesk Code abierto.', nombre, entrada, undefined, ctx)
     if (HERRAMIENTAS_CHROME.some((h) => h.nombre === nombre))
       return ejecutarControlado(HERRAMIENTAS_CHROME, s.chrome?.(), 'El control de Chrome solo está disponible con Odesk Code abierto.', nombre, entrada, undefined, ctx)
     if (HERRAMIENTAS_APP.some((h) => h.nombre === nombre)) return ejecutarApp(s, nombre, entrada, ctx)

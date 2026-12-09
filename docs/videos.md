@@ -1,0 +1,88 @@
+# Videos: tutoriales de cualquier app
+
+El módulo **Videos** hace videos tutoriales (paso a paso, con voz, subtítulos y toques resaltados) de una app Android, una web, el escritorio o un archivo de video ya grabado. Todo es gratis y local salvo la voz en línea (opcional). No usa Remotion: las capas se pintan con HTML/CSS en una ventana oculta de Electron y se montan con **ffmpeg** (`ffmpeg-static`, siempre como proceso aparte).
+
+La **fuente única de verdad es el guion** (JSON validado, `shared/videos-guion.ts`): pasos → tramos (recorte de un clip, velocidad, narración, subtítulo, toques). La interfaz, la IA y el celular solo editan el guion; el montaje sale entero de él.
+
+## Dónde está cada cosa
+
+| Qué | Dónde |
+| --- | --- |
+| Tipos, operaciones, voces, ajustes | `src/shared/videos.ts` (copia en `terminal-desk-mobile/src/escritorio/videos.ts`) |
+| Validación del guion (sin credenciales, rangos) | `src/shared/videos-guion.ts` |
+| Línea de tiempo, disposición, toques, subtítulos por frases | `src/shared/videos-tiempos.ts` (puro) |
+| Capas HTML (fondo, subtítulo, máscara, anillo, tarjetas) | `src/shared/videos-capas.ts` (puro) |
+| Argumentos de ffmpeg | `src/shared/videos-ffmpeg.ts` (puro) |
+| Herramientas MCP `video_*` | `src/shared/videos-herramientas.ts` → `src/main/videos/ia.ts` |
+| Servicio (CRUD, cola, grabación, ajustes) | `src/main/videos/servicio.ts` → `ServicioVideos` |
+| Montaje | `src/main/videos/montaje.ts` |
+| Caché por huella con LRU | `src/main/videos/cache.ts` |
+| Orígenes | `src/main/videos/origenes/{android,web,escritorio,archivo}.ts` |
+| Voz | `src/main/videos/voz/{azure,piper,prueba,servicio}.ts` |
+| Interfaz | `src/renderer/videos/*`, `diseno/videos.css`, «Acerca de» en `components/AcercaDe.tsx` |
+| Celular | `terminal-desk-mobile/src/features/remoto/pantallas/videos-screen.tsx` (sin editor: lista, estado, generar, descargar con «Abrir con…») |
+
+Canales: `videos:operar` (todas las operaciones, `OperacionesVideos`) y `videos:evento` (progreso, grabación). Módulo remoto `videos` en `shared/remoto-modulos.ts`: leer libre; montar/cancelar/descargar con desbloqueo; borrar con contraseña.
+
+## Almacenamiento
+
+- **Metadatos** (videos, guiones, temas, ajustes): `~/.odesk-agent/videos/` (personales de la cuenta).
+- **Clips y caché**: `~/.cache/odesk-videos` (`%LOCALAPPDATA%\odesk-videos`, `~/Library/Caches/odesk-videos`). Fuera de `~/.odesk-agent` a propósito: `cambiarPerfil` movería gigas al cambiar de cuenta. Tope por defecto 20 GB con limpieza LRU (lo que usa el montaje en curso nunca se borra) y botón «Vaciar caché».
+- **Exportaciones**: `~/Vídeos/Odesk Code` (o la carpeta de Ajustes). «Quitar» manda el archivo a la papelera. `abrirCarpeta` solo abre exportaciones conocidas o la carpeta de exportación.
+
+## Montaje
+
+Etapas: `preparar → voz → capas → tramos → union → audio → final → comprobar`, en una cola (un montaje a la vez, cancelable).
+
+1. **Voz**: una narración por tramo, con caché por huella (texto + proveedor + voz + velocidad).
+2. **Línea de tiempo** (`calcularLinea`): cada segmento dura lo que pida su recorte o su voz; si la voz es más larga, se congela el último fotograma (y se avisa).
+3. **Tramos** (`argsTramo`): fondo con el paso y el marco del dispositivo, clip recortado a su velocidad con esquinas redondeadas, difuminado de lo sensible, **subtítulo por frases** y un anillo por toque en su fotograma exacto. Cada tramo se guarda en la caché por huella: volver a montar sin cambios reutiliza todo (24 s → 2 s medido).
+4. **Unión** con fundido cruzado (`xfade`; necesita tasa constante: `setpts` va antes de `fps`).
+5. **Audio**: voces en su muestra exacta, música opcional que baja cuando hay voz (`sidechaincompress`), sonoridad a **−16 LUFS** (dos pasadas de `loudnorm`).
+6. **Final** H.264 + AAC 48 kHz y **comprobación**: duración de audio y video (≤ 1 bloque AAC de diferencia) y LUFS integrados.
+
+**Subtítulos**: `trocearSubtitulo` parte la narración por frases, luego por comas y, si hace falta, entre palabras, en trozos de hasta `maxCaracteresSubtitulo(d)` caracteres (≈ 2 líneas según el ancho del recuadro). `frasesSubtitulo` los reparte sobre la voz en proporción a su longitud. Cada frase es una imagen que solo genera fotogramas en su intervalo (`-t` + desfase de `setpts`): con `overlay=enable` se decodificaban todas en cada fotograma y el montaje tardaba casi el doble.
+
+## Orígenes
+
+- **Android** (`OrigenAndroid`): `adb shell screenrecord` en partes de 180 s encadenadas, a un tamaño que acepte el codificador del teléfono (`elegirTamano`). Activa «Mostrar toques» y lo restaura al terminar; el valor previo va a un diario para restaurarlo aunque la app se cierre a mitad. Registra los toques de la IA (`movil_*`, coordenadas exactas) y los de la persona (`getevent -lt`). Detiene con `pkill -2 -x screenrecord`. Si el texto escrito es una credencial de prueba o va a un campo de contraseña, ese intervalo se difumina y el texto nunca se guarda.
+- **Web** (navegador integrado): clics y foco en campos de contraseña desde la página, con el reloj del sistema.
+- **Escritorio** (`desktopCapturer`): Windows registra clics con `GetAsyncKeyState`; X11 con `xinput test-xi2` (si está instalado); Wayland y macOS solo marcadores con `Ctrl+Alt+M` / `⌘⌥M`. En Wayland cada grabación pide permiso al portal del sistema.
+- **Archivo**: importa un video (p. ej. `.mov`) y lo pasa a 30 fps constantes sin tocar el original.
+
+## Calibración de los toques en Android
+
+El anillo de cada toque se coloca con el reloj del PC: `ms = t_toque − (lanzamiento de screenrecord + RETRASO_INICIO_MS) − RETRASO_INPUT_MS` (`origenes/android.ts`). `RETRASO_INICIO_MS` junta lo que tarda `screenrecord` en dar su primer fotograma y lo que tarda la app en pintar la reacción.
+
+Medido el 2026-12-08 en un Redmi 25062RN2DL (Android 16, USB):
+
+- **A mano** (adb directo, `input tap` sobre una cifra de la Calculadora 3 s después de lanzar la grabación): la cifra aparece en el clip normalizado 367–417 ms antes de lo que da el reloj del PC (mediana 384 ms, 5 tomas). El reloj del teléfono (`/proc/uptime`) confirma que la parte PC↔teléfono es estable (±15 ms).
+- **Trampa**: el cursor de la pantalla de la Calculadora parpadea cada 0,5 s y cambia 12–22 de 3840 píxeles de la franja medida; una cifra nueva cambia ~135. Con un umbral bajo la medición caza el parpadeo (una primera medición dio 477 ms por eso). El umbral es 60.
+- **En la grabación real** («Mostrar toques» activo, `getevent` en marcha, toques por `movil_tocar`) hace falta menos. Con `SOLO_TOQUES=1` (toque − reacción): 470 → −167 ms; 370 → −133; 300 → −33/0; **330 → −33/−67/−100** (4 tomas). Queda 330: el anillo sale 1–3 fotogramas antes de que la app reaccione, como un dedo real.
+
+Repetir en otro teléfono (≈ 1 min por toma; cambia `PAQUETE` y las coordenadas `TECLA` si no es la Calculadora de MIUI):
+
+```bash
+pnpm build && env -u ELECTRON_RUN_AS_NODE SOLO_TOQUES=1 ODESK_VIDEO_REAL=<serie adb> pnpm e2e:videos-referencia
+```
+
+Objetivo: mediana entre −150 y +20 ms. Si sale más negativa, baja `RETRASO_INICIO_MS`; si sale positiva, súbelo.
+
+## Voz
+
+- **Azure Speech** (en línea, gratis hasta 500 000 caracteres al mes en el plan F0, con la clave de la persona): API REST documentada. La clave va cifrada con `safeStorage` (o `AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION`). **Antes del primer uso** se pide aceptar que el texto de la narración salga a Azure (`envioExternoAceptado`); sin eso, `SinConsentimiento`.
+- **piper** (sin conexión, MIT): binario y voces se descargan la primera vez a la caché, comprobando su SHA-256. Es el respaldo si Azure falla (`respaldoSinConexion`), con aviso.
+- **Voz de pruebas** (`ODESK_VOZ_PRUEBA=1`, `voz/prueba.ts`): ruido con forma de voz de duración proporcional al texto. **Solo** para comprobar tiempos y sonoridad en los e2e; no es una voz.
+
+**Por qué no Edge TTS** (lo previsto al principio): el servicio de lectura de Edge exige ahora una firma anti-clientes-no-oficiales en cada petición. Imitarla sería saltarse un control del proveedor, así que se usa la API oficial de Azure (misma familia de voces neuronales, p. ej. `es-MX-JorgeNeural`).
+
+## Seguridad
+
+- Las credenciales de prueba **nunca** se escriben en guiones, registros ni videos: `validarGuion` rechaza un guion con el valor de una credencial o con algo con forma de secreto, y lo escrito en campos sensibles se difumina sin guardarse.
+- ffmpeg se ejecuta como proceso aparte con argumentos (sin shell). Licencia: `LICENCIAS-TERCEROS.md`, «Acerca de» y el instalador (`resources/licencia-instalador.txt`). La build de `ffmpeg-static` es GPL: al distribuir la app hay que ofrecer su código fuente (ver `LICENCIAS-TERCEROS.md`).
+
+## Pruebas
+
+- `pnpm exec vitest run tests/videos-*.test.ts`: guion, tiempos, subtítulos, ffmpeg, caché, eventos y almacén de la interfaz.
+- `pnpm build && pnpm e2e:videos`: la app real con HOME temporal y la voz de pruebas: importa un `.mov`, valida guiones, vista previa, exporta desde la interfaz, mide resolución, duración de audio y video, LUFS, posición y momento del anillo, caché, cancelar, descargar, Ajustes y «Acerca de».
+- `pnpm build && ODESK_VIDEO_REAL=<serie> pnpm e2e:videos-referencia`: el tutorial de referencia de 6 pasos en un teléfono real, manejado solo con `movil_*` y `video_*` del MCP. Voz: Azure con `AZURE_SPEECH_KEY`, piper con `VOZ=piper`, si no, la de pruebas. Último resultado (2026-12-08, voz de pruebas): 14 toques y 6 marcadores, toque − reacción mediana −100 ms, 108,5 s, audio 108 480 ms y video 108 460 ms, −16 LUFS, 2560×1440 a 30 fps, montaje en 119 s.

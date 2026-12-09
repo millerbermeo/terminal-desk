@@ -222,6 +222,7 @@ export class Nucleo {
   private movilIA?: ControlNavegador
   private chromeIA?: ControlNavegador
   private compilacionesIA?: ControlNavegador
+  private videosIA?: ControlNavegador
   private appIA?: ControlAppOdesk
   private confirmarIA?: (pregunta: string, cliente?: string) => Promise<boolean>
   readonly cuentas = new Cuentas(join(DIR, 'cuentas.json'), join(DIR, 'cuentas'))
@@ -284,6 +285,7 @@ export class Nucleo {
       movil: () => this.movilIA,
       chrome: () => this.chromeIA,
       compilaciones: () => this.compilacionesIA,
+      videos: () => this.videosIA,
       app: () => this.appIA,
       confirmar: (pregunta, cliente) => (this.confirmarIA ? this.confirmarIA(pregunta, cliente) : Promise.resolve(false))
     })
@@ -308,6 +310,11 @@ export class Nucleo {
   /** Compilaciones de apps móviles (herramientas `compilaciones_*`). */
   conectarCompilaciones(control: ControlNavegador): void {
     this.compilacionesIA = control
+  }
+
+  /** Videos tutoriales (herramientas `video_*`). */
+  conectarVideos(control: ControlNavegador): void {
+    this.videosIA = control
   }
 
   /** La propia aplicación (proyectos, terminales, servicios…) y cómo preguntar a la persona antes de lo destructivo. */

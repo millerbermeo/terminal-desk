@@ -107,6 +107,13 @@ export const MODULOS_REMOTOS: Readonly<Record<string, Readonly<Record<string, Re
     borrar: C((e) => `Borrar ${Array.isArray(e.ids) ? e.ids.length : 1} artefacto(s) compilado(s) del PC.`),
     quitarDelHistorial: C('Quitar esas compilaciones del historial.')
   },
+  /** Videos tutoriales: desde el celular se ve la lista y el estado, se monta o cancela y se baja la exportación («Abrir con…»). Sin editor. */
+  videos: {
+    listar: L, obtener: L, estado: L, exportaciones: L, ajustes: L, temas: L,
+    montar: D, cancelar: D, descargar: D,
+    quitarExportacion: C((e) => `Quitar esa exportación del video${e.borrarArchivo ? ' y borrar el archivo MP4 del PC' : ''}.`),
+    eliminar: C('Borrar ese video: su guion y los clips grabados (los MP4 exportados se quedan en su carpeta).')
+  },
   /** Credenciales de prueba (usuarios y contraseñas de las apps en desarrollo). */
   credenciales: { listar: D, guardar: D, eliminar: C('Borrar esa credencial de prueba.') },
   /** Biblioteca de agentes y skills de Claude Code y su activación por grupo o proyecto. */

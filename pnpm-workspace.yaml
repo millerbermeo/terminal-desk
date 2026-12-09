@@ -1,6 +1,7 @@
 allowBuilds:
   electron: true
   electron-winstaller: false
+  ffmpeg-static: true # ffmpeg empaquetado para el módulo Videos (se ejecuta como proceso aparte)
   node-pty: true
   onnxruntime-node: false # solo descarga binarios CUDA; los de CPU ya vienen en el paquete
   protobufjs: false

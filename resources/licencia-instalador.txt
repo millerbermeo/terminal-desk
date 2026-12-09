@@ -1,0 +1,14 @@
+Odesk Code
+
+Al instalar Odesk Code se instala también software de terceros con sus propias licencias.
+
+FFmpeg 7.0.2 (módulo Videos)
+Se distribuye una compilación estática de FFmpeg (https://ffmpeg.org) bajo la Licencia Pública General de GNU, versión 3 o posterior
+(GPL v3). Odesk Code la ejecuta siempre como programa aparte: no la enlaza ni la modifica. FFmpeg se distribuye SIN NINGUNA GARANTÍA.
+El texto completo de la licencia queda en la carpeta de la aplicación (resources/licencias/ffmpeg.LICENSE) y en
+https://www.gnu.org/licenses/gpl-3.0.html. Código fuente: https://ffmpeg.org/download.html (versión 7.0.2).
+
+Inter (tipografía): SIL Open Font License 1.1.
+
+El resto de bibliotecas incluidas tienen licencias permisivas (MIT, Apache-2.0, BSD). Lista completa:
+resources/licencias/LICENCIAS-TERCEROS.md.

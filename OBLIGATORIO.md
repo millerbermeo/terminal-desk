@@ -174,3 +174,22 @@ Biblioteca de recursos (compartidos o individuales de un proyecto) con activaci�
 - **Escritorio**: reinicia `pnpm dev` por completo (hay un canal IPC nuevo, `notas:operar`).
 - **App móvil**: la pantalla «Notas» (botón de nota arriba en «Tus equipos») llega con una build o actualización nueva de
   `../terminal-desk-mobile`. Habla directo con el API, no necesita el PC encendido.
+
+## 19. Videos (tutoriales)
+
+- **Escritorio**: reinicia `pnpm dev` por completo (canales IPC nuevos `videos:operar` y `videos:evento`) y ejecuta `pnpm install`
+  si aún no tienes `ffmpeg-static` (descarga el binario de ffmpeg en su script de instalación).
+- **Voz masculina real** (elige una; sin ninguna, el montaje falla con un aviso):
+  - *Azure Speech* (en línea, gratis hasta 500 000 caracteres al mes): crea un recurso «Speech» con el plan **F0** en el portal de
+    Azure, copia la clave y la región y pégalas en Videos → Ajustes → Voz (o `AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION`). La primera
+    vez hay que aceptar que el texto de la narración se envía a Azure.
+  - *piper* (sin conexión): elige una voz «sin conexión» en el guion; el programa y la voz se bajan solos al primer uso de GitHub y
+    Hugging Face (con huella SHA-256) a `~/.cache/odesk-videos`. Para la referencia: `VOZ=piper pnpm e2e:videos-referencia`.
+- **Android**: lo mismo que «Qué necesita la persona» de `docs/movil.md`. En Xiaomi/Redmi/POCO activa también **«Depuración USB (ajustes
+  de seguridad)»**: sin eso no se pueden simular toques ni activar «Mostrar toques». Otro teléfono: calibra el momento de los toques
+  con `SOLO_TOQUES=1 ODESK_VIDEO_REAL=<serie> pnpm e2e:videos-referencia` (ver `docs/videos.md`).
+- **Escritorio en Linux X11**: instala `xinput` (`x11-xserver-utils` en Debian/Ubuntu, `xorg-xinput` en Arch) para que los clics se
+  registren solos. En Wayland y macOS solo hay marcadores (`Ctrl+Alt+M` / `⌘⌥M`).
+- **Distribuir la app**: ffmpeg va con licencia GPL v3. El instalador muestra el aviso y lleva los textos en `licencias/`; mantén
+  `LICENCIAS-TERCEROS.md` al día si cambias la versión de `ffmpeg-static`.
+- **App móvil**: la pantalla «Videos» (menú «Más» del equipo) llega con una build nueva de `../terminal-desk-mobile`.

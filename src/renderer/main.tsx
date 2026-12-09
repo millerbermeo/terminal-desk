@@ -33,6 +33,7 @@ import './diseno/asistente-pro.css'
 import './diseno/trabajo.css'
 import './diseno/trabajo-futurista.css'
 import './diseno/compilaciones.css'
+import './diseno/videos.css'
 import './diseno/conversaciones.css'
 import { Cargando } from './components/Cargando'
 
