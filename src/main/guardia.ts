@@ -227,7 +227,7 @@ export const INSTRUCCIONES_COMPACTAR = `LÍMITE OBLIGATORIO DEL RESUMEN: 12.000 
 - Conserva siempre: objetivo, restricciones y permisos dados por el usuario, decisiones, archivos tocados, errores abiertos (texto exacto), identificadores, estado actual, pendientes y siguiente paso.
 `
 
-const comando = (script: string): string =>
+export const comando = (script: string): string =>
   `command -v node >/dev/null 2>&1 || exit 0; HOOK_ROOT=$(printf %s "\${CLAUDE_PLUGIN_ROOT}" | sed 's|^/\\([a-zA-Z]\\)/|\\1:/|'); node "$HOOK_ROOT/hooks/${script}"`
 const COMANDO = comando('imagenes.cjs')
 // Sin `node`: solo escribe el texto. Si algo falla, la compactación sigue como siempre.
@@ -250,31 +250,38 @@ export function archivosGuardia(): Record<string, string> {
   }
 }
 
+/**
+ * Escribe un plugin en `<base>/<prefijo>-<hash>/` (inmutable por contenido: si ya existe, se reutiliza; se crea en un temporal y se
+ * renombra, así dos procesos a la vez no se pisan). Lanza si no puede.
+ */
+export async function materializarPlugin(prefijo: string, archivos: Record<string, string>, base: string): Promise<string> {
+  const hash = createHash('sha1').update(JSON.stringify(archivos)).digest('hex').slice(0, 10)
+  const dir = join(base, `${prefijo}-${hash}`)
+  try {
+    await stat(join(dir, '.claude-plugin', 'plugin.json'))
+    return dir
+  } catch {
+    /* hay que generarlo */
+  }
+  const tmp = `${dir}.tmp-${process.pid}-${randomUUID().slice(0, 6)}`
+  for (const [ruta, texto] of Object.entries(archivos)) {
+    const destino = join(tmp, ruta)
+    await mkdir(join(destino, '..'), { recursive: true })
+    await writeFile(destino, texto, 'utf8')
+  }
+  try {
+    await rename(tmp, dir)
+  } catch {
+    await rm(tmp, { recursive: true, force: true }) // otro proceso lo creó a la vez: vale el suyo
+  }
+  return dir
+}
+
 /** Carpeta del plugin (la crea si hace falta, inmutable por contenido). `ODESK_SIN_GUARDIA=1` lo apaga. Nunca lanza. */
 export async function pluginGuardia(base: string = join(DIR, 'sesiones')): Promise<string | undefined> {
   if (process.env.ODESK_SIN_GUARDIA === '1') return undefined
   try {
-    const archivos = archivosGuardia()
-    const hash = createHash('sha1').update(JSON.stringify(archivos)).digest('hex').slice(0, 10)
-    const dir = join(base, `guardia-${hash}`)
-    try {
-      await stat(join(dir, '.claude-plugin', 'plugin.json'))
-      return dir
-    } catch {
-      /* hay que generarlo */
-    }
-    const tmp = `${dir}.tmp-${process.pid}-${randomUUID().slice(0, 6)}`
-    for (const [ruta, texto] of Object.entries(archivos)) {
-      const destino = join(tmp, ruta)
-      await mkdir(join(destino, '..'), { recursive: true })
-      await writeFile(destino, texto, 'utf8')
-    }
-    try {
-      await rename(tmp, dir)
-    } catch {
-      await rm(tmp, { recursive: true, force: true }) // otro proceso lo creó a la vez: vale el suyo
-    }
-    return dir
+    return await materializarPlugin('guardia', archivosGuardia(), base)
   } catch (err) {
     console.error('No se pudo preparar la guardia de consumo:', err)
     return undefined

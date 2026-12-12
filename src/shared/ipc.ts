@@ -1,5 +1,6 @@
 import type { AccionIa, ClienteMcpExterno, EstadoMcpExterno } from './control-app'
 import type { AvisoExterno, EstadoRemoto, NombreOperacionRemoto, OperacionesRemoto } from './remoto'
+import type { NombreOperacionAcceso, OperacionesAcceso } from './acceso-equipo'
 import type { AvisoEnVivo, InstantaneaEnVivo } from './core/en-vivo'
 import type { DecisionHumana, EjecucionIniciada, EventoAgente, InfoServidorMcp, InfoWorktree, ResultadoPublicar, SolicitudAgente } from './core/agente'
 import type { InfoSuite, InformeEval, ResultadoEvals } from './core/evals'
@@ -125,6 +126,8 @@ export const Canales = {
   notasOperar: 'notas:operar',
   /** Control desde el celular: panel de vinculación (QR), celulares vinculados y actividad. */
   remotoOperar: 'remoto:operar',
+  /** «Acceso al equipo» del Asistente: carpetas permitidas, aislamiento de comandos y respaldos. */
+  accesoOperar: 'acceso:operar',
   /** main → interfaz: cambió el estado del control remoto. */
   remotoEstado: 'remoto:estado',
   /** main → interfaz: lo que el servidor del chat empuja (mensajes, acuses, presencia, llamadas) y el estado de la conexión. */
@@ -584,6 +587,10 @@ export interface ApiCentro {
   remoto: {
     operar<K extends NombreOperacionRemoto>(op: K, entrada: OperacionesRemoto[K]['entrada']): Promise<OperacionesRemoto[K]['salida']>
     onEstado(cb: (e: EstadoRemoto) => void): () => void
+  }
+  /** Hasta dónde llega el Asistente fuera del proyecto (carpetas con escritura, Bash aislado, copias de respaldo). */
+  acceso: {
+    operar<K extends NombreOperacionAcceso>(op: K, entrada: OperacionesAcceso[K]['entrada']): Promise<OperacionesAcceso[K]['salida']>
   }
   /** GitHub: cuenta (token cifrado), repositorios, clonar, publicar, pull requests, incidencias y CI. El token nunca llega al renderer. */
   github: {

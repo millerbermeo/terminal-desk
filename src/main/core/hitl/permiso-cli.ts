@@ -16,6 +16,7 @@ import { decidir, reglaDe } from '../permisos/reglas'
 import type { PeticionPermiso, RespuestaPermiso } from '../suscripcion'
 import { armarSudo, olvidarSolicitudSudo, registrarSolicitudSudo, reescribirSudo, sinSudo, tomarPasswordSudo, usaSudo } from './sudo'
 import { PREFIJO_MCP } from '@shared/herramientas-odesk'
+import type { AccesoEjecucion } from '@shared/acceso-equipo'
 
 export interface DepsPermisoCli {
   puerta: PuertaHumana
@@ -33,6 +34,11 @@ export interface DepsPermisoCli {
    * conversación no la vuelven a pedir. Vive solo en memoria (cerrar la app lo olvida). Sin esto, se pide cada vez.
    */
   credenciales?: { autorizadas: () => boolean; autorizar: () => void }
+  /**
+   * «Acceso al equipo» (`main/acceso-equipo.ts`): dónde puede escribir el Asistente fuera del proyecto (con copia de respaldo previa) y
+   * cómo se aísla cada comando. Sin esto, todo sigue como antes.
+   */
+  acceso?: AccesoEjecucion
 }
 
 const MAX_DETALLE = 1500
@@ -116,9 +122,11 @@ async function secretosDeArchivo(ruta: string): Promise<Hallazgo[]> {
 export async function pedirContrasena(
   d: DepsPermisoCli,
   alSolicitar: (id: string, s: SolicitudHumana) => void,
-  o: { herramienta: string; contenido: string; motivo: string }
+  o: { herramienta: string; contenido: string; motivo: string; escritura?: boolean }
 ): Promise<RespuestaPermiso> {
   const evento = (m: string): void => d.alEvento({ ejecucionId: d.ejecucionId, agente: 'asistente', profundidad: 0, tipo: 'guardrail', herramienta: o.herramienta, motivo: m } as EventoAgente)
+  // Escribir en una carpeta protegida se autoriza cada vez (no vale la autorización de credenciales de la conversación).
+  if (o.escritura) return pedirContrasenaEscritura(d, o, evento)
   if (d.credenciales?.autorizadas()) {
     evento(`acceso a credenciales permitido (ya autorizado en esta conversación): ${o.motivo}`)
     return { permitir: true }
@@ -156,6 +164,87 @@ export async function pedirContrasena(
   }
 }
 
+async function pedirContrasenaEscritura(d: DepsPermisoCli, o: { herramienta: string; contenido: string; motivo: string }, evento: (m: string) => void): Promise<RespuestaPermiso> {
+  const alSolicitar = (solicitudId: string, s: SolicitudHumana): void =>
+    d.alEvento({ ejecucionId: d.ejecucionId, agente: 'asistente', profundidad: 0, tipo: 'solicitud_humana', solicitudId, ...s } as EventoAgente)
+  let sid = ''
+  try {
+    const dec = await d.puerta.solicitar(
+      { clase: 'accion', contenido: o.contenido, detalle: o.motivo, herramienta: o.herramienta, sudo: true, credenciales: true, escritura: true },
+      (id, sol) => {
+        sid = id
+        registrarSolicitudSudo(id)
+        alSolicitar(id, sol)
+      },
+      d.senal
+    )
+    const verificada = sid ? tomarPasswordSudo(sid) !== undefined : false
+    if (!dec.aprobado || !verificada) {
+      evento(`escritura denegada: ${o.motivo}`)
+      return { permitir: false, mensaje: `El usuario no autorizó escribir ahí (${o.motivo}). No lo intentes por otra vía; explícale qué cambio hace falta y que lo haga él.` }
+    }
+    evento(`escritura autorizada con la contraseña del equipo: ${o.motivo}`)
+    return { permitir: true }
+  } finally {
+    if (sid) olvidarSolicitudSudo(sid)
+  }
+}
+
+const EDICIONES = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+
+/**
+ * `Edit`/`Write` con «Acceso al equipo»: el gancho `acceso.cjs` manda aquí toda escritura fuera de la carpeta de trabajo.
+ *  - proyecto (y su grupo, adjuntos) o temporales: como dentro del proyecto (en «Preguntar», la confirmación de siempre);
+ *  - carpetas permitidas: respaldo y adelante (en «Preguntar», tras confirmar);
+ *  - fuera: en «autónomo» se deniega; si no, se pregunta cada vez (sin «recordar» ni reglas) y se respalda;
+ *  - sistema o credenciales: contraseña del equipo cada vez (en «autónomo», denegado).
+ * Devuelve `null` si hay que seguir con el flujo normal.
+ */
+async function decidirEdicion(p: PeticionPermiso, d: DepsPermisoCli & { acceso: AccesoEjecucion }, alSolicitar: (id: string, s: SolicitudHumana) => void): Promise<RespuestaPermiso | null> {
+  const ruta = texto(p.entrada.file_path) || texto(p.entrada.notebook_path)
+  if (!ruta) return { permitir: false, mensaje: 'Falta la ruta del archivo.' }
+  if (!isAbsolute(ruta)) return null // relativa a la carpeta de trabajo: la decide el CLI como siempre
+  const { clase, ruta: real, motivo } = await d.acceso.clasificar(ruta)
+  const evento = (m: string): void => d.alEvento({ ejecucionId: d.ejecucionId, agente: 'asistente', profundidad: 0, tipo: 'guardrail', herramienta: p.herramienta, motivo: m } as EventoAgente)
+  const respaldarYSeguir = async (): Promise<RespuestaPermiso> => {
+    try {
+      await d.acceso.respaldar(real, p.herramienta)
+    } catch (err) {
+      return { permitir: false, mensaje: `No se pudo guardar la copia de respaldo de «${real}» antes de cambiarlo (${(err as Error).message}); no se cambia.` }
+    }
+    return { permitir: true }
+  }
+  if (clase === 'proyecto' || clase === 'temporal') return d.autonomia === 'preguntar' || !d.autonomia ? null : { permitir: true }
+  if (clase === 'protegida') {
+    if (d.autonomia === 'autonomo') {
+      evento(`escritura bloqueada en modo autónomo: «${real}» es ${motivo}`)
+      return { permitir: false, mensaje: `Bloqueado en modo autónomo: «${real}» es ${motivo}. No lo intentes de otra forma; explícale al usuario qué cambio hace falta.` }
+    }
+    const r = await pedirContrasena(d, alSolicitar, { herramienta: p.herramienta, contenido: `${p.herramienta} «${real}»`, motivo: `«${real}» es ${motivo}`, escritura: true })
+    return r.permitir ? respaldarYSeguir() : r
+  }
+  if (clase === 'permitida' && d.autonomia && d.autonomia !== 'preguntar') return respaldarYSeguir()
+  if (clase === 'fuera' && d.autonomia === 'autonomo') {
+    evento(`escritura fuera de las carpetas permitidas: «${real}»`)
+    return {
+      permitir: false,
+      mensaje: `«${real}» está fuera del proyecto y de las carpetas permitidas: en modo autónomo no se escribe ahí. Si hace falta, pídele al usuario que añada la carpeta en «Acceso al equipo» (Ajustes).`
+    }
+  }
+  const dec = await d.puerta.solicitar(
+    {
+      clase: 'accion',
+      contenido: `${p.herramienta} «${real}»`,
+      detalle: clase === 'permitida' ? `El asistente quiere cambiar un archivo de una carpeta permitida (se guarda una copia antes).` : `El asistente quiere cambiar un archivo FUERA del proyecto y de las carpetas permitidas (se guarda una copia antes).`,
+      herramienta: p.herramienta
+    },
+    alSolicitar,
+    d.senal
+  )
+  if (!dec.aprobado) return { permitir: false, mensaje: dec.comentario ? `El usuario lo rechazó: ${dec.comentario}` : 'El usuario rechazó este cambio.' }
+  return respaldarYSeguir()
+}
+
 /**
  * Lectura de un archivo sensible por su nombre (`.env`, claves…) o con posibles credenciales dentro: su contenido iría al modelo.
  * Pide la contraseña del equipo. Si no es sensible por nombre y al revisarlo aquí ya no tiene credenciales, se deja leer.
@@ -178,6 +267,22 @@ async function leerConSecretos(p: PeticionPermiso, d: DepsPermisoCli, alSolicita
  * las reglas de denegación van primero, lo destructivo siempre se pregunta y nunca se recuerda.
  */
 export function crearPermisoCli(d: DepsPermisoCli): (p: PeticionPermiso) => Promise<RespuestaPermiso> {
+  const decision = crearDecision(d)
+  if (!d.acceso) return decision
+  const acceso = d.acceso
+  // Un comando aprobado se ejecuta aislado (si esta ejecución aísla). Los de `sudo` no: ya los confirmó la persona con su contraseña
+  // y el ayudante de `sudo -A` vive en una carpeta que el aislamiento no deja ver.
+  return async (p) => {
+    const r = await decision(p)
+    if (!r.permitir || p.herramienta !== 'Bash' || usaSudo(texto(p.entrada.command))) return r
+    const entrada = r.entrada ?? p.entrada
+    const cmd = texto(entrada.command)
+    const aislado = cmd ? acceso.aislar(cmd) : null
+    return aislado ? { permitir: true, entrada: { ...entrada, command: aislado } } : r
+  }
+}
+
+function crearDecision(d: DepsPermisoCli): (p: PeticionPermiso) => Promise<RespuestaPermiso> {
   const recordadas = new Set<string>()
   const alSolicitar = (solicitudId: string, s: SolicitudHumana): void =>
     d.alEvento({ ejecucionId: d.ejecucionId, agente: 'asistente', profundidad: 0, tipo: 'solicitud_humana', solicitudId, ...s } as EventoAgente)
@@ -201,6 +306,11 @@ export function crearPermisoCli(d: DepsPermisoCli): (p: PeticionPermiso) => Prom
       if (p.herramienta === `${PREFIJO_MCP}credenciales_obtener`) {
         const nombre = texto(p.entrada.nombre) || 'credencial'
         return await pedirContrasena(d, alSolicitar, { herramienta: p.herramienta, contenido: `Obtener los valores de la credencial «${nombre}»`, motivo: `obtener los valores de «${nombre}»` })
+      }
+
+      if (d.acceso && EDICIONES.has(p.herramienta)) {
+        const r = await decidirEdicion(p, { ...d, acceso: d.acceso }, alSolicitar)
+        if (r) return r
       }
 
       const { llamada, descripcion, simple } = traducir(p)

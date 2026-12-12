@@ -34,6 +34,8 @@ export interface DepsModulosRemotos {
   chrome: Operador
   /** Operaciones de cuenta (`sesion:cuenta`) que tienen sentido desde el celular. */
   cuenta: Operador
+  /** «Acceso al equipo» del Asistente (sin elegir carpeta: el diálogo es del PC). */
+  acceso: Operador
   archivos(): GestorArchivos | undefined
   programadas(): { operar(o: OperacionProgramadas): Promise<unknown> } | undefined
   remoto: { estado(): EstadoRemoto; revocar(vinculoId: string): Promise<EstadoRemoto>; nuevoQr(): Promise<EstadoRemoto> }
@@ -326,6 +328,7 @@ export function crearModulosRemotos(d: DepsModulosRemotos): (modulo: string, op:
     credenciales: d.credenciales,
     chrome: d.chrome,
     cuenta: d.cuenta,
+    acceso: d.acceso,
     ia,
     archivos,
     proyectos,

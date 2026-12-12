@@ -178,6 +178,13 @@ const api: ApiCentro = {
     },
     onEstado: (cb) => suscribir<EstadoRemoto>(Canales.remotoEstado, cb)
   },
+  acceso: {
+    operar: async (op, entrada) => {
+      const r = (await ipcRenderer.invoke(Canales.accesoOperar, op, entrada)) as { ok: true; valor: never } | { ok: false; mensaje: string }
+      if (!r.ok) throw new Error(r.mensaje)
+      return r.valor
+    }
+  },
   github: {
     operar: (op, entrada) => ipcRenderer.invoke(Canales.githubOperar, op, entrada)
   },

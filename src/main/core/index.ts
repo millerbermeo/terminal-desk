@@ -22,6 +22,7 @@ import { Canales } from '@shared/ipc'
 import { carpetasHermanas, pluginAgentesAsistente } from '../agentes'
 import { pluginCavemanLigero } from '../caveman'
 import { pluginGuardia } from '../guardia'
+import type { ServicioAcceso } from '../acceso-equipo'
 import { bloqueAjustes, clasificarLateral, MAX_AJUSTES_POR_TURNO } from './ajuste-tarea'
 import { AVISO_CONTEXTO, AVISO_COSTO_TURNO, bloqueContextoPrevio, bloqueLaterales, conLateral, decidirRotacion, digestDeConversacion, maxContinuarAutomatico, MetaSesionesCli, type MotivoRotacion, presupuestoTurnoUsd, umbralesDeEntorno } from './consumo'
 import { prepararRotacion } from './rotacion'
@@ -229,6 +230,7 @@ export class Nucleo {
   readonly ejecutarHerramienta: EjecutorOdesk
   private navegadorIA?: ControlNavegador
   private movilIA?: ControlNavegador
+  private acceso?: Pick<ServicioAcceso, 'paraEjecucion'>
   private chromeIA?: ControlNavegador
   private compilacionesIA?: ControlNavegador
   private videosIA?: ControlNavegador
@@ -316,6 +318,11 @@ export class Nucleo {
 
   conectarMovil(control: ControlNavegador): void {
     this.movilIA = control
+  }
+
+  /** «Acceso al equipo» (suscripción): escrituras fuera del proyecto con respaldo y comandos aislados. Sin esto, como antes. */
+  conectarAcceso(acceso: Pick<ServicioAcceso, 'paraEjecucion'>): void {
+    this.acceso = acceso
   }
 
   /** Compilaciones de apps móviles (herramientas `compilaciones_*`). */
@@ -726,6 +733,12 @@ export class Nucleo {
         // Sin proyecto, el CLI trabaja en su carpeta propia (no en HOME: cargaba los ajustes y la memoria personales del usuario).
         const cwd = proyecto?.ruta ?? (await prepararCarpetaGeneral())
         const extras = hermanas.map((h) => h.ruta)
+        // Hasta dónde llega fuera del proyecto: gancho de escrituras, respaldos y Bash aislado (`main/acceso-equipo.ts`).
+        const acceso = await this.acceso?.paraEjecucion({ cwd, extras: [...extras, ...(carpeta ? [carpeta] : [])], autonomia }).catch((err) => {
+          console.error('Acceso al equipo no disponible en esta ejecución:', err)
+          return undefined
+        })
+        if (acceso?.plugin) pluginDirs.push(acceso.plugin)
         const extraGrupo = hermanas.length
           ? `Este proyecto pertenece a un grupo. Tienes acceso completo (leer, crear y modificar archivos) a las carpetas de los demás proyectos del grupo:\n${hermanas.map((h) => `- ${h.nombre}: ${h.ruta}`).join('\n')}`
           : ''
@@ -733,7 +746,7 @@ export class Nucleo {
         const claudeMd = await planClaudeMd(cwd, process.env, { sinMemoriaUsuario: true })
         // Texto fijo por equipo (no cambia entre mensajes): no rompe la caché del proceso persistente.
         const extraGeneral = proyecto ? '' : `Esta conversación no es de ningún proyecto: tu carpeta de trabajo (${cwd}) está vacía a propósito. Para trabajar con archivos del usuario usa rutas absolutas (su carpeta personal es ${homedir()}).`
-        const sistema = [sistemaExtra, claudeMd.guia, guiaRecursos(recursos), guiaNavegador(mcpTareas ? Object.keys(externos) : [], externos.playwright?.cwd), extraGrupo, extraGeneral].filter(Boolean).join('\n\n')
+        const sistema = [sistemaExtra, claudeMd.guia, guiaRecursos(recursos), guiaNavegador(mcpTareas ? Object.keys(externos) : [], externos.playwright?.cwd), extraGrupo, extraGeneral, acceso?.guia].filter(Boolean).join('\n\n')
         // Permisos y preguntas del CLI: salen como confirmaciones del modal (antes, en `-p`, lo no permitido se denegaba sin avisar).
         const alPermiso = crearPermisoCli({
           puerta: this.puerta,
@@ -745,7 +758,8 @@ export class Nucleo {
           guardarRegla: async (r) => void (await this.permisos.agregar(r, sol.proyectoId ?? 'global')),
           autonomia,
           // La contraseña se pide una vez por conversación (en memoria; reiniciar la app la vuelve a pedir).
-          credenciales: { autorizadas: () => this.credencialesAutorizadas.has(sesionId), autorizar: () => void this.credencialesAutorizadas.add(sesionId) }
+          credenciales: { autorizadas: () => this.credencialesAutorizadas.has(sesionId), autorizar: () => void this.credencialesAutorizadas.add(sesionId) },
+          ...(acceso ? { acceso: acceso.acceso } : {})
         })
         const probadas = new Set<string>()
         let costoPendiente = 0 // USD que informó el CLI en este turno (se suma a la conversación al terminar)

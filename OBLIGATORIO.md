@@ -208,3 +208,17 @@ La app móvil compilada para web la sirve el API en `https://<tu-servidor>/contr
 - **PC compartido**: «Cerrar sesión» en la web borra la sesión, la clave y los PCs vinculados de ese navegador. Si lo dejaste
   abierto en un equipo ajeno, desvincúlalo desde el panel del PC.
 - Las acciones peligrosas piden la contraseña del PC igual que desde el celular. Sin avisos push en el navegador.
+
+## 21. Acceso del Asistente al equipo (bubblewrap)
+
+- **Linux**: los comandos aislados necesitan bubblewrap. Instálalo con `sudo apt install bubblewrap` (o con el paquete
+  equivalente de tu distribución).
+  - El panel «Acceso del Asistente» dice si funciona. Lo prueba de verdad: con AppArmor puede estar instalado y aun así no
+    poder crear espacios de nombres.
+  - Sin bubblewrap todo sigue funcionando, pero sin aislar.
+- **Copias de seguridad del sistema**: las copias de respaldo de Odesk cubren solo lo que el Asistente cambia con `Edit`/`Write`
+  fuera del proyecto. Para deshacer lo que haga un comando, activa también Timeshift, Time Machine o la herramienta de tu
+  sistema.
+- **Carpetas permitidas**: elígelas a mano en el panel. No se puede permitir tu carpeta personal entera, la raíz, ni las
+  carpetas del sistema o de credenciales.
+

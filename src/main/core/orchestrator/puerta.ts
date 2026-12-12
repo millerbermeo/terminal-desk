@@ -14,6 +14,8 @@ export interface SolicitudHumana {
   sudo?: boolean
   /** Con `sudo`: la contraseña del equipo autoriza un acceso a credenciales o variables de entorno (no ejecuta nada con sudo). */
   credenciales?: boolean
+  /** Con `credenciales`: la contraseña autoriza escribir en una carpeta protegida (sistema o credenciales), no leer. */
+  escritura?: boolean
   /** Lo que se va a enviar al modelo trae posibles credenciales: «Permitir» lo envía tal cual, «Rechazar» lo envía tapado. */
   secretos?: boolean
 }

@@ -174,6 +174,12 @@ export const MODULOS_REMOTOS: Readonly<Record<string, Readonly<Record<string, Re
     bovedaCambiarFrase: C('Cambiar la frase de la bóveda de secretos.'),
     bovedaReiniciar: C('Reiniciar la bóveda: se borran los secretos sincronizados.')
   },
+  /** «Acceso al equipo» del Asistente: ver es libre; cambiar dónde escribe o restaurar un archivo, con contraseña. */
+  acceso: {
+    estado: L, respaldos: L,
+    guardar: C('Cambiar hasta dónde llega el Asistente en este equipo (carpetas con escritura, aislamiento y respaldos).'),
+    restaurar: C('Devolver un archivo a su copia de respaldo (lo actual también se respalda).')
+  },
   /** «Controlar Odesk desde otros asistentes» (Claude Code, Claude Desktop, Cursor, VS Code). */
   mcpExterno: { estado: L, instalar: L, quitar: L },
   /** Chrome real del usuario (extensión emparejada). */

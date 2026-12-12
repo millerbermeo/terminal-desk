@@ -133,3 +133,19 @@
 .cr .cr-lista, .cr .cr-actividad { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .cr .cr-lista li { display: flex; align-items: center; gap: 10px; }
 .cr .cr-lista-datos { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+
+/* Acceso del Asistente (components/AccesoEquipo.tsx) */
+.ae .ae-icono { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--fondo-elevado, rgba(255,255,255,.06)); }
+.ae .ae-icono svg { width: 26px; height: 26px; }
+.ae .vc-nota.ok { color: #34c759; }
+.ae .vc-nota.aviso { color: #ff9f0a; }
+.ae .ae-lista { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ae .ae-lista li { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ae .ae-respaldo { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.ae .ae-ruta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.ae .ae-modos { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.ae .ae-modo { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--borde, rgba(255,255,255,.08)); cursor: pointer; }
+.ae .ae-modo.activo { border-color: var(--acento, #0a84ff); background: rgba(10, 132, 255, 0.08); }
+.ae .ae-modo span { display: flex; flex-direction: column; gap: 2px; }
+.ae .ae-modo small { color: var(--texto-suave); }
+.ae .ae-ancha { grid-column: 1 / -1; }

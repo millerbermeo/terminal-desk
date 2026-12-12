@@ -82,6 +82,7 @@ import { credencialesDe, ejecutarOperacionCredenciales } from './credenciales'
 import { fijarAjustes, leerAjustes } from './ajustes'
 import { toDataURL as qrADataUrl } from 'qrcode'
 import { ServicioRemoto } from './remoto/servicio'
+import { ServicioAcceso, ejecutarOperacionAcceso } from './acceso-equipo'
 import { busAsistente } from './remoto/bus'
 import { EspejoCelular } from './remoto/espejo'
 import { verificarPassword } from './autenticacion'
@@ -365,6 +366,14 @@ nucleo.conectarNavegador(new NavegadorIA(navegador))
 // Igual con los teléfonos Android conectados por USB (herramientas movil_*, con adb); capturas y registros quedan como evidencia.
 const movilIA = new MovilIA(join(DIR, 'evidencias', 'movil'))
 nucleo.conectarMovil(movilIA)
+// «Acceso al equipo»: dónde escribe el Asistente fuera del proyecto (con copia de respaldo) y sus comandos aislados con bubblewrap.
+const servicioAcceso = new ServicioAcceso({ dir: DIR })
+nucleo.conectarAcceso(servicioAcceso)
+const elegirCarpetaAcceso = async (): Promise<string | null> => {
+  const opciones: Electron.OpenDialogOptions = { title: 'Carpeta donde el Asistente puede escribir', properties: ['openDirectory', 'createDirectory'] }
+  const r = principal ? await dialog.showOpenDialog(principal, opciones) : await dialog.showOpenDialog(opciones)
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0]
+}
 
 /**
  * Videos tutoriales (`main/videos/`): grabación (Android, navegador integrado, escritorio, archivo), voz, montaje con ffmpeg y exportación.
@@ -854,6 +863,11 @@ const modulosRemotos = crearModulosRemotos({
   credenciales: (op, e) => ejecutarOperacionCredenciales(op as 'listar' | 'guardar' | 'eliminar', e as never),
   chrome: (op, e) => ejecutarOperacionChrome(puenteChrome, { carpeta: carpetaChrome, abrirCarpeta: async () => '' }, op as NombreOperacionChrome, e),
   cuenta: (op, e) => operarCuenta(op as NombreOperacionCuenta, e),
+  acceso: async (op, e) => {
+    const r = await ejecutarOperacionAcceso(servicioAcceso, {}, op, e)
+    if (!r.ok) throw new Error(r.mensaje)
+    return r.valor
+  },
   archivos: () => gestorArchivosRemoto,
   programadas: () => programadasRemoto,
   remoto: { estado: () => servicioRemoto.estado(), revocar: (id) => servicioRemoto.revocar(id), nuevoQr: () => servicioRemoto.nuevoQr() },
@@ -1221,6 +1235,7 @@ function registrarIpc(): void {
       return { ok: false, mensaje: (err as Error).message || 'No se pudo completar.' }
     }
   })
+  ipcMain.handle(Canales.accesoOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionAcceso(servicioAcceso, { elegirCarpeta: elegirCarpetaAcceso }, op, entrada))
   ipcMain.handle(Canales.equiposOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionEquipos(equipos, depsEquipos, op, entrada))
   ipcMain.handle(Canales.chromeOperar, (_e, op: NombreOperacionChrome, entrada: unknown) =>
     ejecutarOperacionChrome(puenteChrome, { carpeta: carpetaChrome, abrirCarpeta: (ruta) => shell.openPath(ruta), abrirUrl: (url) => shell.openExternal(url) }, op, entrada)
