@@ -64,9 +64,16 @@ export const MAX_SALIDA_PLAYWRIGHT = 64 * 1024 * 1024
  * - Une Playwright y Chrome DevTools en un solo navegador: el Chromium de Playwright abre además un puerto de depuración (solo
  *   127.0.0.1) y chrome-devtools-mcp se conecta a él (`--browserUrl`). La conexión es perezosa: hasta que Playwright abre una página,
  *   las herramientas de DevTools responden «Could not connect to Chrome».
- * Solo si son los de serie (sin args propios en mcp.json); DevTools apagado = sin puerto CDP, pero con la carpeta por conversación.
+ * - Sesiones guardadas (`sesiones-navegador.ts`): con `estado`, el Chromium arranca con esas cookies. El puerto de depuración se abre
+ *   siempre (aunque DevTools esté apagado) porque Odesk lee por él las cookies para guardarlas.
+ * Solo si son los de serie (sin args propios en mcp.json).
  */
-export async function navegadorCompartido(servidores: Record<string, ServidorMcpConfig>, clave: string, dir: string = DIR): Promise<Record<string, ServidorMcpConfig>> {
+export async function navegadorCompartido(
+  servidores: Record<string, ServidorMcpConfig>,
+  clave: string,
+  dir: string = DIR,
+  estado?: string
+): Promise<Record<string, ServidorMcpConfig>> {
   const pw = servidores.playwright
   const dt = servidores['chrome-devtools']
   if (!pw || pw.deshabilitado || pw.cwd || !mismosArgs(pw.args, SERVIDORES_DE_SERIE.playwright!.args)) return servidores
@@ -75,7 +82,10 @@ export async function navegadorCompartido(servidores: Record<string, ServidorMcp
   const salida = dirSalidaSesion(clave, dir)
   const archivo = join(dirNavegadorSesion(clave, dir), 'playwright.json')
   const config = {
-    ...(unir ? { browser: { launchOptions: { args: [`--remote-debugging-port=${puerto}`, '--remote-debugging-address=127.0.0.1'] } } } : {}),
+    browser: {
+      launchOptions: { args: [`--remote-debugging-port=${puerto}`, '--remote-debugging-address=127.0.0.1'] },
+      ...(estado ? { contextOptions: { storageState: estado } } : {})
+    },
     outputDir: salida,
     outputMaxSize: MAX_SALIDA_PLAYWRIGHT,
     filePaths: 'absolute',

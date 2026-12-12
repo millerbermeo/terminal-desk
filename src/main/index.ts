@@ -5,7 +5,7 @@ import { basename, join, resolve } from 'node:path'
 import icono from '../../resources/icon.png?asset'
 import type { Proveedor, Recurso } from '@shared/modelos'
 import type { AccionNavegador } from '@shared/navegador'
-import { Canales, type CambioConexion, type DestinoActivacion, type OpcionesTerminal, type PayloadVentana, type SolicitudAgregar, type SolicitudCopia } from '@shared/ipc'
+import { Canales, type CambioConexion, type DestinoActivacion, type OpcionesTerminal, type PayloadVentana, type CierreHijas, type PestanaSuelta, type SolicitudAgregar, type SolicitudCopia } from '@shared/ipc'
 import { registrarIpcArchivos } from './archivos-ipc'
 import type { GestorArchivos } from './archivos'
 import { crearModulosRemotos } from './remoto/modulos'
@@ -57,8 +57,9 @@ import { abrirEnNavegadorDelSistema, GestorNavegador, rutaPreload } from './nave
 import { NavegadorIA } from './navegador-ia'
 import { ChromeIA } from './chrome-ia'
 import { PuenteChrome } from './chrome/puente'
-import { carpetaExtension, ejecutarOperacionChrome, estadoChrome } from './chrome/servicio'
-import type { NombreOperacionChrome } from '@shared/chrome'
+import { carpetaNativa, destinosNativos, instalarHostNativo, publicarSecreto, retirarSecreto } from './chrome/nativo'
+import { carpetaExtension, ejecutarOperacionChrome, estadoChrome, fijarNavegadoresNativos } from './chrome/servicio'
+import { IDS_EXTENSION_CHROME, type NombreOperacionChrome } from '@shared/chrome'
 import { MovilIA } from './movil'
 import { esPaginaDeLaApp } from './navegacion'
 import { cerrarProceso, duenoDePuerto, puertoAbierto, servidoresLocales } from './puertos'
@@ -143,7 +144,7 @@ function soloPaginasDeLaApp(wc: Electron.WebContents): void {
 const navegador = new GestorNavegador(
   (win, id) => {
     soloPaginasDeLaApp(win.webContents)
-    instalarZoom(win.webContents)
+    instalarZoom(win.webContents, { teclas: false })
     if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(`${process.env.ELECTRON_RENDERER_URL}?navegador=${id}`)
     else void win.loadFile(join(__dirname, '../renderer/index.html'), { query: { navegador: String(id) } })
   },
@@ -154,6 +155,11 @@ const navegador = new GestorNavegador(
 // Cada terminal envía su salida a la ventana que la tiene (puede cambiar al separar una pestaña).
 const duenos = new Map<string, number>() // id del pty -> id del webContents
 const pendientes = new Map<string, PayloadVentana>() // token -> contenido de una ventana separada
+// Ventanas separadas (por webContents) → de qué pestaña de la principal vienen. «hija» = se separó una celda o una pestaña suya:
+// se cierra si se cierra su padre. Una pestaña suelta que se cierra sin devolverse (se colgó) se avisa a la principal.
+const hijas = new Map<number, { ventanaId: string; hija: boolean; suelta?: PestanaSuelta }>()
+const devueltas = new Set<number>() // ya devolvieron sus terminales: su cierre no es una pérdida
+const porPadre = new Set<number>() // se cierran porque se cerró su padre: lo que manden al cerrarse no vuelve
 
 const enviarA = (ptyId: string, canal: string, carga: unknown): void => {
   const id = duenos.get(ptyId)
@@ -260,7 +266,7 @@ const terminales = new GestorTerminales({
     metaTerminales.delete(id)
     arranque.alSalir(id)
   }
-})
+}, { integracion: join(DIR, 'shell') })
 
 /** Comandos de arranque de cada proyecto: las terminales las abre main y la interfaz las adjunta a la pestaña del proyecto (`arranque:terminal`). */
 /** Notificaciones del sistema a la vista (ver `notificacion:mostrar`). */
@@ -408,6 +414,22 @@ const videos = new ServicioVideos({
 const puenteChrome = new PuenteChrome({ archivo: join(DIR, 'chrome.json') })
 const carpetaChrome = carpetaExtension({ empaquetada: app.isPackaged, recursos: process.resourcesPath, rutaApp: app.getAppPath() })
 let avisoChrome: NodeJS.Timeout | undefined
+
+/**
+ * Emparejamiento automático (ver `chrome/nativo.ts`): registra el host nativo en los navegadores del equipo y publica el puerto y el
+ * secreto de esta ejecución. `ODESK_CHROME_NATIVO=0` lo apaga (solo queda el código de 6 cifras).
+ */
+async function prepararChromeNativo(): Promise<void> {
+  if (process.env.ODESK_CHROME_NATIVO === '0' || puenteChrome.puerto === null) return
+  try {
+    const carpeta = carpetaNativa()
+    await publicarSecreto(carpeta, puenteChrome.puerto, puenteChrome.activarNativo())
+    fijarNavegadoresNativos(await instalarHostNativo({ carpeta, ids: IDS_EXTENSION_CHROME, destinos: destinosNativos() }))
+    puenteChrome.alCambio?.()
+  } catch (err) {
+    registro.registrar({ level: 'warn', source: 'main', kind: 'chrome-nativo', message: (err as Error).message })
+  }
+}
 puenteChrome.alCambio = () => {
   // Agrupa ráfagas (cada pestaña que carga avisa): un aviso cada 150 ms como mucho.
   if (avisoChrome) return
@@ -441,11 +463,13 @@ function cerrarDe(webContentsId: number): void {
   }
 }
 
-function crearVentana(opciones: { token?: string; x?: number; y?: number; titulo?: string } = {}): BrowserWindow {
+function crearVentana(opciones: { token?: string; x?: number; y?: number; titulo?: string; ancho?: number; alto?: number } = {}): BrowserWindow {
   const esPrincipal = !opciones.token
   const win = new BrowserWindow({
-    width: esPrincipal ? 1280 : 1000,
-    height: esPrincipal ? 800 : 700,
+    width: esPrincipal ? 1280 : (opciones.ancho ?? 1000),
+    height: esPrincipal ? 800 : (opciones.alto ?? 700),
+    resizable: true, // las separadas también se agrandan, achican y maximizan
+    ...(esPrincipal ? {} : { minWidth: 420, minHeight: 280 }),
     ...(opciones.x !== undefined && opciones.y !== undefined ? { x: opciones.x, y: opciones.y } : {}),
     title: opciones.titulo ?? 'Odesk Code',
     icon: icono,
@@ -468,11 +492,24 @@ function crearVentana(opciones: { token?: string; x?: number; y?: number; titulo
   instalarZoom(win.webContents) // Ctrl + / Ctrl − / Ctrl 0 en la ventana principal y en las separadas
 
   // Recarga de la página: los ptys del renderer anterior quedan huérfanos.
+  let cargas = 0 // la primera navegación es la carga inicial, no una recarga
   win.webContents.on('did-start-navigation', (_e, _url, enLugar, enPrincipal) => {
-    if (enPrincipal && !enLugar) cerrarDe(wcId)
+    if (!enPrincipal || enLugar) return
+    if (cargas++ === 0) return
+    cerrarDe(wcId)
+    // Una ventana separada que se recarga sin haber devuelto nada (se colgó): ya no tiene lo que traía. Se cierra y, si era una
+    // pestaña suelta, esa pestaña vuelve a su celda (su terminal murió con ella).
+    if (hijas.has(wcId) && !devueltas.has(wcId) && !porPadre.has(wcId)) setImmediate(() => !win.isDestroyed() && win.close())
   })
   win.on('closed', () => {
     cerrarDe(wcId)
+    const hija = hijas.get(wcId)
+    hijas.delete(wcId)
+    if (hija?.suelta && !devueltas.has(wcId) && !porPadre.has(wcId) && principal && !principal.isDestroyed() && win !== principal) {
+      principal.webContents.send(Canales.ventanaHijaPerdida, { ...hija.suelta, ventanaId: hija.ventanaId })
+    }
+    devueltas.delete(wcId)
+    porPadre.delete(wcId)
     if (win === principal) {
       principal = null
       app.quit() // al cerrar la ventana principal se cierra todo
@@ -621,8 +658,11 @@ function preguntarEnOdesk(o: { mensaje: string; detalle: string; botones: string
     // Solo en desarrollo (pruebas e2e): la respuesta sale de un archivo y la pregunta se anota, porque un diálogo nativo no se pulsa por CDP.
     const e2e = !app.isPackaged ? process.env.ODESK_E2E_CONFIRMAR : undefined
     if (e2e) {
-      await appendFile(`${e2e}.log`, JSON.stringify({ pregunta: o.detalle, mensaje: o.mensaje }) + '\n')
-      return (await readFile(e2e, 'utf8').catch(() => '')).trim() === 'permitir' ? o.botones.length - 1 : 0
+      await appendFile(`${e2e}.log`, JSON.stringify({ pregunta: o.detalle, mensaje: o.mensaje, botones: o.botones }) + '\n')
+      // «permitir» = el último botón (una vez); «sesion» = «Permitir en esta sesión» si el diálogo lo ofrece.
+      const resp = (await readFile(e2e, 'utf8').catch(() => '')).trim()
+      const sesion = o.botones.indexOf('Permitir en esta sesión')
+      return resp === 'permitir' ? o.botones.length - 1 : resp === 'sesion' && sesion > 0 ? sesion : 0
     }
     const v = principal
     if (!v || v.isDestroyed()) return 0
@@ -635,8 +675,21 @@ function preguntarEnOdesk(o: { mensaje: string; detalle: string; botones: string
   colaConfirmar = p.catch(() => undefined)
   return p
 }
-const confirmarEnOdesk = async (pregunta: string, cliente?: string): Promise<boolean> =>
-  (await preguntarEnOdesk({ mensaje: `${cliente ? `«${cliente}»` : 'Un asistente'} quiere hacer esto en Odesk:`, detalle: pregunta, botones: ['Rechazar', 'Permitir'] })) === 1
+/**
+ * Aprobaciones «Permitir en esta sesión»: `cliente|clase` (p. ej. «claude-code|terminal_cerrar»). Solo en memoria: se olvidan al cerrar
+ * Odesk. Solo se ofrece cuando quien pregunta da una `clase`; lo que no la da (gastar créditos, borrar archivos, JS en Chrome…) se
+ * pregunta siempre.
+ */
+const permitidosEnSesion = new Set<string>()
+const confirmarEnOdesk = async (pregunta: string, cliente?: string, clase?: string): Promise<boolean> => {
+  const clave = clase ? `${cliente ?? ''}|${clase}` : undefined
+  if (clave && permitidosEnSesion.has(clave)) return true
+  // «Permitir» (una vez) va el último: las pruebas e2e eligen el último botón y no deben dejar nada recordado.
+  const botones = clave ? ['Rechazar', 'Permitir en esta sesión', 'Permitir'] : ['Rechazar', 'Permitir']
+  const r = await preguntarEnOdesk({ mensaje: `${cliente ? `«${cliente}»` : 'Un asistente'} quiere hacer esto en Odesk:`, detalle: pregunta, botones })
+  if (clave && r === 1) permitidosEnSesion.add(clave)
+  return r >= 1
+}
 const operarArranque = <K extends NombreOperacionArranque>(op: K, entrada: OperacionesArranque[K]['entrada']): Promise<OperacionesArranque[K]['salida']> =>
   ejecutarOperacionArranque(arranque, op, entrada)
 const controlApp = new ControlApp({
@@ -1170,10 +1223,10 @@ function registrarIpc(): void {
   })
   ipcMain.handle(Canales.equiposOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionEquipos(equipos, depsEquipos, op, entrada))
   ipcMain.handle(Canales.chromeOperar, (_e, op: NombreOperacionChrome, entrada: unknown) =>
-    ejecutarOperacionChrome(puenteChrome, { carpeta: carpetaChrome, abrirCarpeta: (ruta) => shell.openPath(ruta) }, op, entrada)
+    ejecutarOperacionChrome(puenteChrome, { carpeta: carpetaChrome, abrirCarpeta: (ruta) => shell.openPath(ruta), abrirUrl: (url) => shell.openExternal(url) }, op, entrada)
   )
   ipcMain.handle(Canales.apiOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionApi(servicioApi, op, entrada))
-  ipcMain.handle(Canales.navegadorAbrir, (_e, url: string) => navegador.abrir(String(url)))
+  ipcMain.handle(Canales.navegadorAbrir, (_e, url: string) => navegador.abrir(String(url), { enPestana: true }))
   ipcMain.handle(Canales.navegadorAccion, (e, id: number, accion: AccionNavegador) => navegador.accion(Number(id), accion, e.sender))
   ipcMain.handle(Canales.navegadorObtener, (e, id: number) => navegador.obtener(Number(id), e.sender))
   ipcMain.handle(Canales.navegadorPuertos, () => servidoresLocales())
@@ -1251,19 +1304,35 @@ function registrarIpc(): void {
   ipcMain.on(Canales.ventanaSeparar, (_e, payload: PayloadVentana, pos?: { x: number; y: number }) => {
     const token = randomUUID()
     pendientes.set(token, payload)
-    crearVentana({
+    // Del tamaño que tenía en pantalla (con margen para la barra), dentro de lo razonable; luego se ajusta libremente.
+    const tam = payload.tam
+    const win = crearVentana({
       token,
-      titulo: `${payload.nombre} · Odesk Code`,
-      ...(pos ? { x: Math.round(pos.x - 120), y: Math.round(pos.y - 20) } : {})
+      titulo: `${payload.titulo ?? payload.nombre} · Odesk Code`,
+      ...(pos ? { x: Math.round(pos.x - 120), y: Math.round(pos.y - 20) } : {}),
+      ...(tam ? { ancho: Math.round(Math.min(Math.max(tam.ancho + 24, 480), 1800)), alto: Math.round(Math.min(Math.max(tam.alto + 70, 340), 1200)) } : {})
     })
+    hijas.set(win.webContents.id, { ventanaId: payload.ventanaId, hija: !!payload.hija, ...(payload.suelta ? { suelta: payload.suelta } : {}) })
+  })
+  // Se cerró una pestaña o una celda en la principal: sus ventanas hijas se cierran con ella (y sus procesos terminan, como en la principal).
+  ipcMain.on(Canales.ventanaCerrarHijas, (e, cierre: CierreHijas) => {
+    if (!principal || principal.isDestroyed() || e.sender.id !== principal.webContents.id) return
+    for (const [wcId, h] of hijas) {
+      const cae = h.hija && ((cierre.ventanaId !== undefined && h.ventanaId === cierre.ventanaId) || (!!h.suelta && !!cierre.celdas?.includes(h.suelta.celda)))
+      if (!cae) continue
+      porPadre.add(wcId)
+      BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.id === wcId)?.close()
+    }
   })
   // Devolver: los ptys pasan a ser de la ventana principal (así cerrar la separada no los mata),
   // se avisa a la principal para que los adjunte como pestaña y se cierra la ventana separada.
   ipcMain.on(Canales.ventanaDevolver, (e, payload: PayloadVentana) => {
     const origen = BrowserWindow.fromWebContents(e.sender)
+    if (porPadre.has(e.sender.id)) return void origen?.close() // su padre ya no está: se cierra con sus procesos
+    devueltas.add(e.sender.id)
     if (principal && !principal.isDestroyed()) {
       for (const t of payload.terminales) {
-        duenos.set(t.ptyId, principal.webContents.id)
+        if (t.ptyId) duenos.set(t.ptyId, principal.webContents.id)
         // las terminales duplicadas de la celda también: si no, cerrar la ventana separada las mataría
         for (const x of t.extras ?? []) if (x.ptyId) duenos.set(x.ptyId, principal.webContents.id)
       }
@@ -1309,7 +1378,10 @@ let servidorTareas: ServidorTareas | undefined
 
 app.whenReady().then(() => {
   if (!instanciaPrincipal) return
-  void puenteChrome.iniciar().then(() => puenteChrome.error && registro.registrar({ level: 'warn', source: 'main', kind: 'chrome-puente', message: puenteChrome.error }))
+  void puenteChrome.iniciar().then(() => {
+    if (puenteChrome.error) registro.registrar({ level: 'warn', source: 'main', kind: 'chrome-puente', message: puenteChrome.error })
+    void prepararChromeNativo()
+  })
   const anterior = cierreAnteriorInesperado(ARCHIVO_SESION)
   marcarInicio(ARCHIVO_SESION)
   // Compilaciones interrumpidas por un cierre de golpe: restaurar eas.json, matar sus procesos y limpiar su carpeta de trabajo.
@@ -1399,6 +1471,7 @@ app.on('before-quit', (e) => {
   registro.detener()
 })
 app.on('will-quit', () => {
+  if (puenteChrome.puerto !== null) retirarSecreto(carpetaNativa(), puenteChrome.puerto)
   void puenteChrome.detener()
   arranque.cerrar()
   terminales.cerrarTodas()

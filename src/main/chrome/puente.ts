@@ -2,15 +2,18 @@ import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import type { Server } from 'node:http'
 import { dirname } from 'node:path'
-import { INTENTOS_CODIGO, PROTOCOLO_CHROME, PUERTOS_CHROME, VIGENCIA_CODIGO_MS, type ExtensionEmparejada, type PestanaChrome } from '@shared/chrome'
+import { IDS_EXTENSION_CHROME, INTENTOS_CODIGO, PROTOCOLO_CHROME, PUERTOS_CHROME, VIGENCIA_CODIGO_MS, type ExtensionEmparejada, type PestanaChrome } from '@shared/chrome'
 import { servirWs, type ConexionWs } from './ws'
 
 /**
  * Puente entre Odesk y la extensión de Chrome. La extensión se conecta por WebSocket a 127.0.0.1 (las páginas web no pueden: se exige
  * origen `chrome-extension://`), se empareja UNA vez con un código de 6 cifras que muestra Odesk y desde entonces entra con un token
  * (aquí solo se guarda su SHA-256, atado al origen de esa extensión). Una sola extensión conectada a la vez: la nueva sustituye a la vieja.
+ * La extensión oficial también puede emparejarse sola con el secreto de esta ejecución que le da el host nativo (`nativo.ts`):
+ * `emparejar {nativo}`, solo desde los orígenes de `IDS_EXTENSION_CHROME` y nunca uno que el usuario desemparejó (`vetadas`) hasta que
+ * vuelva a emparejarlo con código.
  *
- * Mensajes (JSON): extensión → Odesk `hola {token, protocolo, navegador, version}` | `emparejar {codigo, navegador, version}` |
+ * Mensajes (JSON): extensión → Odesk `hola {token, protocolo, navegador, version}` | `emparejar {codigo|nativo, navegador, version}` |
  * `respuesta {id, ok, valor|error}` | `evento {pestana, metodo, params}` | `pestanas {lista, pausado}` | `latido`.
  * Odesk → extensión `bienvenida {token?}` | `rechazo {motivo}` | `pedir {id, op, ...}` | `latido`.
  */
@@ -32,9 +35,12 @@ export interface DatosChrome {
   activo: boolean
   extensiones: Registro[]
   sitios: string[]
+  /** Orígenes desemparejados a propósito: no se emparejan solos (sí con código). */
+  vetadas: string[]
 }
 
-const DATOS_VACIOS: DatosChrome = { activo: true, extensiones: [], sitios: [] }
+const DATOS_VACIOS: DatosChrome = { activo: true, extensiones: [], sitios: [], vetadas: [] }
+const textos = (x: unknown): string[] => (Array.isArray(x) ? x.filter((s): s is string => typeof s === 'string') : [])
 
 const sha = (t: string): string => createHash('sha256').update(t).digest('hex')
 const iguales = (a: string, b: string): boolean => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b))
@@ -53,6 +59,8 @@ export interface OpcionesPuente {
   puertos?: readonly number[]
   /** Para pruebas: qué orígenes se aceptan (por defecto, solo `chrome-extension://`). */
   aceptarOrigen?: (origen: string) => boolean
+  /** Orígenes que pueden emparejarse con el secreto del host nativo (por defecto, los de `IDS_EXTENSION_CHROME`). */
+  origenesNativos?: readonly string[]
 }
 
 export class PuenteChrome {
@@ -63,6 +71,7 @@ export class PuenteChrome {
   error?: string
   private conexion?: { ws: ConexionWs; registro: Registro; navegador: string; version: string }
   private codigo?: { codigo: string; expira: number; intentos: number }
+  private secretoNativo?: string
   private readonly pendientes = new Map<string, { resolver: (v: unknown) => void; rechazar: (e: Error) => void; t: NodeJS.Timeout }>()
   pestanas: PestanaChrome[] = []
   pausado = false
@@ -77,7 +86,7 @@ export class PuenteChrome {
     this.cargado ??= readFile(this.o.archivo, 'utf8')
       .then((t) => {
         const d = JSON.parse(t) as Partial<DatosChrome>
-        this.datos = { activo: d.activo !== false, extensiones: Array.isArray(d.extensiones) ? d.extensiones : [], sitios: Array.isArray(d.sitios) ? d.sitios.filter((s) => typeof s === 'string') : [] }
+        this.datos = { activo: d.activo !== false, extensiones: Array.isArray(d.extensiones) ? d.extensiones : [], sitios: textos(d.sitios), vetadas: textos(d.vetadas) }
       })
       .catch(() => undefined)
     return this.cargado
@@ -157,6 +166,12 @@ export class PuenteChrome {
     return { codigo, expira: this.codigo.expira }
   }
 
+  /** Secreto de esta ejecución para el emparejamiento automático (se publica para el host nativo). */
+  activarNativo(): string {
+    this.secretoNativo = randomBytes(32).toString('base64url')
+    return this.secretoNativo
+  }
+
   cancelarCodigo(): void {
     this.codigo = undefined
     this.alCambio?.()
@@ -165,6 +180,8 @@ export class PuenteChrome {
   /** Olvida una extensión (o todas): su token deja de valer y, si está conectada, se corta. */
   async olvidar(id?: string): Promise<void> {
     await this.cambiarDatos((d) => {
+      const fuera = d.extensiones.filter((x) => !id || x.id === id).map((x) => x.origen)
+      d.vetadas = [...new Set([...d.vetadas, ...fuera])]
       d.extensiones = id ? d.extensiones.filter((x) => x.id !== id) : []
     })
     if (this.conexion && (!id || this.conexion.registro.id === id)) {
@@ -239,22 +256,30 @@ export class PuenteChrome {
       const h = sha(m.token)
       registro = this.datos.extensiones.find((x) => iguales(x.hash, h) && x.origen === ws.origen)
       if (!registro) return rechazar('token')
-    } else if (m.t === 'emparejar' && typeof m.codigo === 'string') {
-      const c = this.codigo
-      if (!c || c.expira < Date.now()) return rechazar('sin-codigo')
-      if (++c.intentos > INTENTOS_CODIGO) {
+    } else if (m.t === 'emparejar' && (typeof m.codigo === 'string' || typeof m.nativo === 'string')) {
+      if (typeof m.nativo === 'string') {
+        const s = this.secretoNativo
+        const origenes = this.o.origenesNativos ?? IDS_EXTENSION_CHROME.map((id) => `chrome-extension://${id}`)
+        if (!s || !iguales(sha(m.nativo), sha(s)) || !origenes.includes(ws.origen)) return rechazar('nativo')
+        if (this.datos.vetadas.includes(ws.origen)) return rechazar('vetada')
+      } else {
+        const c = this.codigo
+        if (!c || c.expira < Date.now()) return rechazar('sin-codigo')
+        if (++c.intentos > INTENTOS_CODIGO) {
+          this.codigo = undefined
+          this.alCambio?.()
+          return rechazar('intentos')
+        }
+        if (!iguales(String(m.codigo).trim(), c.codigo)) return rechazar('codigo')
         this.codigo = undefined
-        this.alCambio?.()
-        return rechazar('intentos')
       }
-      if (!iguales(m.codigo.trim(), c.codigo)) return rechazar('codigo')
-      this.codigo = undefined
       token = randomBytes(32).toString('base64url')
       registro = { id: randomUUID(), nombre: navegador, origen: ws.origen, hash: sha(token), creada: Date.now() }
-      // Una extensión vuelta a emparejar (mismo origen) sustituye a la anterior.
+      // Una extensión vuelta a emparejar (mismo origen) sustituye a la anterior; emparejarla con código levanta el veto.
       const nuevo = registro
       await this.cambiarDatos((d) => {
         d.extensiones = [...d.extensiones.filter((x) => x.origen !== nuevo.origen), nuevo]
+        d.vetadas = d.vetadas.filter((o) => o !== nuevo.origen)
       })
     } else return rechazar('saludo')
     registro.ultimoUso = Date.now()

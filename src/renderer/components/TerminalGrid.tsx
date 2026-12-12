@@ -1,12 +1,13 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { EstadoVacio } from './EstadoVacio'
-import { IconoCarpeta, IconoCerrar, IconoChispa, IconoTerminal } from './Iconos'
+import { IconoCarpeta, IconoCerrar, IconoChispa, IconoTerminal, IconoVentana } from './Iconos'
 import { LimiteErrores } from './LimiteErrores'
-import { extrasDe, MAX_PESTANAS, puedeDuplicar, TIPOS, tipoActivo, tituloPestana, type OperacionPestana, type TipoCelda } from '../duplicar'
+import { extrasDe, extrasSinPty, MAX_PESTANAS, puedeDuplicar, TIPOS, tipoActivo, tituloPestana, type OperacionPestana, type TipoCelda } from '../duplicar'
 import { ChatAgente } from './ChatAgente'
 import { TerminalPanel } from './TerminalPanel'
 import { useAgente } from '../agente/useAgente'
+import { anotarAsistente, claveAsistente, olvidarAsistente } from '../agente/celdas'
 import type { TerminalInfo } from '../App'
 
 const PanelArchivos = lazy(() => import('../editor/PanelArchivos').then((m) => ({ default: m.PanelArchivos })))
@@ -42,7 +43,16 @@ interface Props {
   onVista?: (terminalId: string, vista: 'terminal' | 'asistente' | 'archivos') => void
   /** Duplicar / cerrar / elegir las pestañas extra de una celda (hasta 3 duplicadas por tipo, `duplicar.ts`). */
   onPestanas?: (terminalId: string, op: OperacionPestana) => void
+  /** Abrir solo esta celda en una ventana aparte (sus procesos siguen vivos). */
+  onSeparar?: (terminalId: string) => void
+  /** Abrir solo una pestaña de la celda (el tipo si es la original, el id si es duplicada) en una ventana aparte. */
+  onSepararPestana?: (terminalId: string, pestana: string) => void
 }
+
+/** ¿Esa pestaña de la celda está ahora en otra ventana? */
+const estaFuera = (t: TerminalInfo, pestana: string): boolean => !!t.fuera?.includes(pestana)
+/** Pestaña a la vista en la celda: el id de la duplicada o el tipo de la original. */
+const pestanaAVista = (t: TerminalInfo): string => t.extraActiva ?? tipoActivo(t)
 
 const MIN_ANCHO = 260 // px
 const MIN_ALTO = 150 // px
@@ -60,10 +70,15 @@ interface Arrastre {
 }
 
 /** Asistente de una celda: conversación propia (estado por celda) con el proyecto fijado. */
-function AsistenteCelda({ proyecto, clave }: { proyecto: { id: string; nombre: string }; clave: string }) {
+function AsistenteCelda({ proyecto, clave, celda, sesionInicial }: { proyecto: { id: string; nombre: string }; clave: string; celda: string; sesionInicial?: string }) {
   // Marca sin tamaño: `checkVisibility` dice si la celda (y su pestaña) se están mostrando, para no notificar lo que ya se ve.
   const marca = useRef<HTMLSpanElement>(null)
-  const agente = useAgente({ clave, aLaVista: () => marca.current?.checkVisibility() ?? false }) // la primera celda del proyecto recuerda su conversación; cada copia empieza la suya
+  // la primera celda del proyecto recuerda su conversación; cada copia empieza la suya (o la que traía al llegar de otra ventana)
+  const agente = useAgente({ clave, aLaVista: () => marca.current?.checkVisibility() ?? false, ...(sesionInicial ? { sesionInicial } : {}) })
+  // Para separar/devolver la celda: qué conversación lleva y si está trabajando (`agente/celdas.ts`).
+  const trabajando = agente.turnos.some((t) => t.estado === 'en_curso' && !t.externo)
+  useEffect(() => anotarAsistente(celda, { trabajando, ...(agente.sesionId ? { sesionId: agente.sesionId } : {}) }), [celda, trabajando, agente.sesionId])
+  useEffect(() => () => olvidarAsistente(celda), [celda])
   return (
     <>
       <span ref={marca} style={{ position: 'absolute', width: 0, height: 0 }} aria-hidden="true" />
@@ -72,7 +87,48 @@ function AsistenteCelda({ proyecto, clave }: { proyecto: { id: string; nombre: s
   )
 }
 
-export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveLayout, onPersonalizado, onActivar, onCerrar, onPty, onVista, onPestanas }: Props) {
+export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveLayout, onPersonalizado, onActivar, onCerrar, onPty, onVista, onPestanas, onSeparar, onSepararPestana }: Props) {
+  // Botón «Separar» de una celda: solo cuando todas sus terminales ya tienen proceso (se transfiere el proceso, no se crea otro).
+  const botonSeparar = (t: TerminalInfo) =>
+    onSeparar && (
+      <button
+        className="cerrar separar"
+        title={
+          t.fuera?.length
+            ? 'Alguna pestaña de esta celda está en otra ventana: devuélvela antes de separar la celda entera'
+            : !t.ptyId || extrasSinPty(t)
+              ? 'Espera a que la terminal arranque para separarla'
+              : 'Abrir esta celda en una ventana aparte (lo que esté ejecutando sigue igual)'
+        }
+        aria-label={`Separar ${t.titulo} en una ventana aparte`}
+        disabled={!t.ptyId || extrasSinPty(t) || !!t.fuera?.length}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation()
+          onSeparar(t.id)
+        }}
+      >
+        <IconoVentana />
+      </button>
+    )
+  // Botón ↗ de una pestaña de la celda: solo esa pestaña a otra ventana. Una terminal, cuando ya tiene su proceso.
+  const botonPestana = (t: TerminalInfo, pestana: string, nombre: string, pty?: string, tipo?: TipoCelda) =>
+    onSepararPestana &&
+    !estaFuera(t, pestana) && (
+      <button
+        type="button"
+        className="separar-pestana"
+        aria-label={`Abrir ${nombre} en una ventana aparte`}
+        title={tipo === 'terminal' && !pty ? 'Espera a que la terminal arranque para separarla' : `Abrir solo «${nombre}» en una ventana aparte`}
+        disabled={tipo === 'terminal' && !pty}
+        onClick={(e) => {
+          e.stopPropagation()
+          onSepararPestana(t.id, pestana)
+        }}
+      >
+        <IconoVentana />
+      </button>
+    )
   // El asistente y el editor de una celda se montan la primera vez que se muestran y ya no se desmontan (conservan la conversación
   // y los archivos abiertos con su historial de deshacer).
   const [montados, setMontados] = useState<Set<string>>(new Set())
@@ -279,6 +335,7 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
             <div key={t.id} className={`pestana${t.id === activa ? ' activa' : ''}`} onClick={() => onActivar(t.id)}>
               <IconoTerminal />
               <span>{t.titulo}</span>
+              {botonSeparar(t)}
               <button
                 className="cerrar"
                 title="Cerrar"
@@ -318,12 +375,13 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
                   <span className="panel-titulo">
                     <IconoTerminal /> {t.titulo}
                   </span>
+                  {botonSeparar(t)}
                   <button className="cerrar" title="Cerrar" onPointerDown={(e) => e.stopPropagation()} onClick={() => onCerrar(t.id)}>
                     <IconoCerrar />
                   </button>
                 </div>
               )}
-              {t.proyectoId && onVista && (
+              {t.proyectoId && onVista && !t.suelta && (
                 <div className="panel-vista" role="tablist" aria-label="Pestañas de la celda">
                   {TIPOS.map((tipo) => {
                     const baseActiva = tipoActivo(t) === tipo && !t.extraActiva
@@ -337,17 +395,21 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
                           : 'Archivos del proyecto: árbol y editor con guardado automático (la terminal sigue viva)'
                     return (
                       <Fragment key={tipo}>
-                        <button role="tab" aria-selected={baseActiva} className={baseActiva ? 'on' : ''} onClick={() => onVista(t.id, tipo)} title={ayuda}>
-                          {icono} {nombre}
-                        </button>
+                        <span className={`pestana-base${baseActiva ? ' on' : ''}${estaFuera(t, tipo) ? ' fuera' : ''}`}>
+                          <button role="tab" aria-selected={baseActiva} className={baseActiva ? 'on' : ''} onClick={() => onVista(t.id, tipo)} title={estaFuera(t, tipo) ? `${nombre} está en otra ventana` : ayuda}>
+                            {icono} {nombre}
+                          </button>
+                          {botonPestana(t, tipo, nombre, t.ptyId, tipo)}
+                        </span>
                         {extrasDe(t.extras, tipo).map((x) => (
-                          <span key={x.id} className={`pestana-extra${t.extraActiva === x.id ? ' on' : ''}`}>
-                            <button role="tab" aria-selected={t.extraActiva === x.id} className={t.extraActiva === x.id ? 'on' : ''} onClick={() => onPestanas?.(t.id, { t: 'activar', id: x.id })} title={`${nombre} duplicado ${x.n}`}>
+                          <span key={x.id} className={`pestana-extra${t.extraActiva === x.id ? ' on' : ''}${estaFuera(t, x.id) ? ' fuera' : ''}`}>
+                            <button role="tab" aria-selected={t.extraActiva === x.id} className={t.extraActiva === x.id ? 'on' : ''} onClick={() => onPestanas?.(t.id, { t: 'activar', id: x.id })} title={estaFuera(t, x.id) ? `${tituloPestana(tipo, x.n)} está en otra ventana` : `${nombre} duplicado ${x.n}`}>
                               {icono} {tituloPestana(tipo, x.n)}
                             </button>
-                            <button type="button" className="cerrar-extra" aria-label={`Cerrar ${tituloPestana(tipo, x.n)}`} title={`Cerrar ${tituloPestana(tipo, x.n)}`} onClick={() => onPestanas?.(t.id, { t: 'cerrar', id: x.id })}>
+                            {botonPestana(t, x.id, tituloPestana(tipo, x.n), x.ptyId, tipo)}
+                            {!estaFuera(t, x.id) && <button type="button" className="cerrar-extra" aria-label={`Cerrar ${tituloPestana(tipo, x.n)}`} title={`Cerrar ${tituloPestana(tipo, x.n)}`} onClick={() => onPestanas?.(t.id, { t: 'cerrar', id: x.id })}>
                               ×
-                            </button>
+                            </button>}
                           </span>
                         ))}
                       </Fragment>
@@ -371,9 +433,37 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
                   )}
                 </div>
               )}
-              {t.proyectoId && (
+              {t.suelta && t.proyectoId && t.suelta.tipo === 'asistente' && (
+                <div className="panel-asistente" style={{ display: 'flex' }}>
+                  <LimiteErrores zona="asistente" compacto>
+                    <AsistenteCelda
+                      proyecto={{ id: t.proyectoId, nombre: t.suelta.tituloCelda }}
+                      clave={t.suelta.pestana === 'asistente' ? t.proyectoId : `${t.proyectoId}#${t.suelta.pestana}`}
+                      celda={claveAsistente(t.id)}
+                      sesionInicial={t.sesiones?.base}
+                    />
+                  </LimiteErrores>
+                </div>
+              )}
+              {t.suelta && t.proyectoId && t.suelta.tipo === 'archivos' && (
+                <div className="panel-archivos" style={{ display: 'flex' }}>
+                  <LimiteErrores zona="archivos" compacto>
+                    <Suspense fallback={null}>
+                      <PanelArchivos proyectoId={t.proyectoId} nombre={t.suelta.tituloCelda} visible={visible} />
+                    </Suspense>
+                  </LimiteErrores>
+                </div>
+              )}
+              {!t.suelta && estaFuera(t, pestanaAVista(t)) && (
+                <div className="panel-fuera" role="status">
+                  <IconoVentana />
+                  <strong>Esta pestaña está en otra ventana</strong>
+                  <span>Vuelve aquí, a su sitio, con «Devolver» en esa ventana o al cerrarla. Lo que esté ejecutando sigue igual.</span>
+                </div>
+              )}
+              {t.proyectoId && !t.suelta && (
                 <>
-                  {montados.has(`${t.id}:archivos`) && (
+                  {montados.has(`${t.id}:archivos`) && !estaFuera(t, 'archivos') && (
                     <div className="panel-archivos" style={{ display: tipoActivo(t) === 'archivos' && !t.extraActiva ? 'flex' : 'none' }}>
                       <LimiteErrores zona="archivos" compacto>
                         <Suspense fallback={null}>
@@ -382,14 +472,15 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
                       </LimiteErrores>
                     </div>
                   )}
-                  {montados.has(`${t.id}:asistente`) && (
+                  {montados.has(`${t.id}:asistente`) && !estaFuera(t, 'asistente') && (
                     <div className="panel-asistente" style={{ display: tipoActivo(t) === 'asistente' && !t.extraActiva ? 'flex' : 'none' }}>
                       <LimiteErrores zona="asistente" compacto>
-                        <AsistenteCelda proyecto={{ id: t.proyectoId, nombre: t.titulo }} clave={t.proyectoId} />
+                        <AsistenteCelda proyecto={{ id: t.proyectoId, nombre: t.titulo }} clave={t.proyectoId} celda={claveAsistente(t.id)} sesionInicial={t.sesiones?.base} />
                       </LimiteErrores>
                     </div>
                   )}
                   {(t.extras ?? []).map((x) => {
+                    if (estaFuera(t, x.id)) return null // está en otra ventana: aquí no se monta (su proceso lo tiene aquella)
                     const aVista = t.extraActiva === x.id
                     if (x.tipo === 'archivos')
                       return (
@@ -408,7 +499,7 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
                         montados.has(`${t.id}:${x.id}`) && (
                           <div key={x.id} className="panel-asistente" style={{ display: aVista ? 'flex' : 'none' }}>
                             <LimiteErrores zona="asistente" compacto>
-                              <AsistenteCelda proyecto={{ id: t.proyectoId!, nombre: t.titulo }} clave={`${t.proyectoId}#${x.id}`} />
+                              <AsistenteCelda proyecto={{ id: t.proyectoId!, nombre: t.titulo }} clave={`${t.proyectoId}#${x.id}`} celda={claveAsistente(t.id, x.id)} sesionInicial={t.sesiones?.[x.id]} />
                             </LimiteErrores>
                           </div>
                         )
@@ -433,6 +524,7 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
                   })}
                 </>
               )}
+              {(t.suelta ? t.suelta.tipo === 'terminal' : !estaFuera(t, 'terminal')) && (
               <div className="panel-terminal" style={{ display: tipoActivo(t) === 'terminal' && !t.extraActiva ? 'flex' : 'none' }}>
                 <LimiteErrores zona="terminal" compacto>
                   <TerminalPanel
@@ -448,6 +540,7 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
                   />
                 </LimiteErrores>
               </div>
+              )}
             </div>
           )
         })}

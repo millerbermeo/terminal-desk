@@ -139,14 +139,17 @@ export const MODULOS_REMOTOS: Readonly<Record<string, Readonly<Record<string, Re
     worktreesListar: L,
     worktreeDescartar: C('Descartar la rama aislada (worktree) y sus cambios.'),
     worktreePublicar: C('Integrar en el proyecto los cambios de esa rama aislada.'),
-    sesionesListar: L, traspasar: L, contextoUso: L, navegadorSesion: L,
+    sesionesListar: L, traspasar: L, contextoUso: L, navegadorSesion: L, navegadorSesiones: D,
     sesionBorrar: C('Borrar esa conversación del Asistente.'),
     ajustesLeer: L,
     ajustesFijar: (e) => (e.autonomia === 'autonomo' ? C('Poner el Asistente en modo «Autónomo» (ejecuta comandos y edita sin preguntar).') : L)
   },
   /** Explorador y editor de archivos de cada proyecto (confinado a su carpeta). Escribir y leer secretos va desbloqueado. */
   archivos: {
-    listar: L, listarTodos: L, estadoGit: L, abrirVscode: L, mostrar: L,
+    listar: L, listarTodos: L, estadoGit: L, abrirVscode: L, mostrar: L, rama: L,
+    // Buscar devuelve trozos de cualquier archivo (también de los que tienen credenciales): como leer uno sensible, va desbloqueado.
+    buscarTexto: D, contenidoGit: (e) => (esArchivoSensible(s(e.ruta).replace(/\\/g, '/')) ? D : L),
+    reemplazarTexto: C((e) => `Reemplazar «${s(e.consulta)}» por «${s(e.reemplazo)}» en ${Array.isArray(e.rutas) ? e.rutas.length : 0} archivo(s).`),
     leer: (e) => (esArchivoSensible(s(e.ruta).replace(/\\/g, '/')) ? D : L),
     guardar: D, crear: D, renombrar: D, duplicar: D,
     borrar: C((e) => `Mover ${s(e.ruta)} a la papelera.`)

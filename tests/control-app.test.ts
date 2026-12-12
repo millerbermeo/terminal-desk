@@ -156,9 +156,28 @@ describe('confirmación en Odesk', () => {
     const preguntar = vi.fn(async () => false)
     const { f, ej } = ejecutor(preguntar)
     const r = await ej('terminal_cerrar', { terminal: 'pty1' }, { cliente: 'Claude Desktop' })
-    expect(preguntar).toHaveBeenCalledWith(expect.stringContaining('pty1'), 'Claude Desktop')
+    expect(preguntar).toHaveBeenCalledWith(expect.stringContaining('pty1'), 'Claude Desktop', 'terminal_cerrar')
     expect(r.error).toBe(true)
     expect(f.cerradas).toEqual([])
+  })
+
+  it('conversación en «Autónomo»: no se pregunta, salvo hablar con otra persona por el chat', async () => {
+    const preguntar = vi.fn(async () => false)
+    const { f, ej } = ejecutor(preguntar)
+    expect((await ej('terminal_cerrar', { terminal: 'pty1' }, { cliente: 'claude-code', autonomo: true })).error).toBeUndefined()
+    expect(f.cerradas).toEqual(['pty1'])
+    expect(preguntar).not.toHaveBeenCalled()
+    const chat = await ej('chat_enviar', { texto: 'hola', usuario_id: 'u2' }, { cliente: 'claude-code', autonomo: true })
+    expect(preguntar).toHaveBeenCalledTimes(1)
+    expect(chat.error).toBe(true)
+  })
+
+  it('la marca de «Autónomo» solo vale la de esta ejecución de la app', async () => {
+    const { marcaAutonomo, esMarcaAutonomo } = await import('../src/main/core/tareas/marca-autonomo')
+    expect(esMarcaAutonomo(marcaAutonomo())).toBe(true)
+    expect(esMarcaAutonomo('1')).toBe(false)
+    expect(esMarcaAutonomo('0'.repeat(marcaAutonomo().length))).toBe(false)
+    expect(esMarcaAutonomo(undefined)).toBe(false)
   })
 
   it('aprobado se hace; sin forma de preguntar se deniega', async () => {

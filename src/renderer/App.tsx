@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { AvisoEquipo, PendienteClonar } from '@shared/equipos'
 import { enCurso, type EstadoArranque } from '@shared/arranque'
-import type { PestanaExtra } from '@shared/ipc'
+import type { PestanaExtra, PestanaSuelta, TipoCelda } from '@shared/ipc'
 import type { BibliotecaAgentes, DatosProyectos, Proyecto, ProveedorEstado } from '@shared/modelos'
 import { EstadoVacio } from './components/EstadoVacio'
 import { IconoCerrar, IconoMas, IconoPestanas, IconoRejilla, IconoReiniciar, IconoTerminal, IconoVentana } from './components/Iconos'
@@ -26,6 +26,7 @@ import { Notas } from './components/Notas'
 import { useAtajosGlobales } from './atajos/useAtajosGlobales'
 import { VISTAS_RAPIDAS, formatearCombo } from '@shared/atajos'
 import { escucharSolicitudes, useSolicitudes } from './agente/solicitudes'
+import { ContrasenaGlobal } from './components/ModalSolicitud'
 import { atenderDecodificacionesRemotas } from './agente/grabadora'
 import { ArranqueProyecto } from './components/ArranqueProyecto'
 import { sinRaiz } from './raizGrupo'
@@ -38,9 +39,11 @@ import { ModalMultiproyecto } from './components/ModalMultiproyecto'
 import { TerminalGrid, type Modo } from './components/TerminalGrid'
 import { transferidas } from './components/TerminalPanel'
 import { encolarExterno } from './agente/externos'
+import { EVENTO_EXPLICAR, type DetalleExplicar } from './terminal/explicar'
 import type { AccionIa } from '@shared/control-app'
 import { EVENTO_EJECUTAR_EN_TERMINAL, type DetalleEjecutarEnTerminal } from './components/Markdown'
-import { aPayload, extrasSinPty, ptysDeExtras, reducirPestanas, type OperacionPestana } from './duplicar'
+import { aPayload, extrasSinPty, ptysDeExtras, reducirPestanas, reintegrarPestana, tituloPestana, type OperacionPestana } from './duplicar'
+import { asistenteDe, avisarAsistenteTrabajando, celdaTrabajando, claveAsistente, conSesiones } from './agente/celdas'
 import { cadaVisible } from './sondeo'
 
 const Documentacion = lazy(() => import('./components/Documentacion').then((m) => ({ default: m.Documentacion })))
@@ -63,6 +66,9 @@ export interface TerminalInfo {
   vista?: 'terminal' | 'asistente' | 'archivos' // qué se muestra en la celda; la terminal sigue viva debajo
   extras?: PestanaExtra[] // pestañas duplicadas (hasta 3 por tipo) además de la original de cada tipo
   extraActiva?: string // pestaña duplicada a la vista; sin ella se ve la original de `vista`
+  sesiones?: Record<string, string> // conversación de cada asistente de la celda al llegar de otra ventana (`base` o id de la duplicada)
+  fuera?: string[] // pestañas que están solas en otra ventana (el tipo si es la original, el id si es duplicada): aquí, un aviso
+  suelta?: PestanaSuelta // esta «celda» es solo una pestaña de otra celda (en una ventana separada)
 }
 
 /** Una pestaña de la app: normalmente un grupo de proyectos con sus terminales. */
@@ -596,6 +602,20 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
       return void almacenChat.abrir(clave.slice(5))
     }
     if (clave === 'chat-llamada') return
+    if (clave === 'contrasena') return // la contraseña ya está pedida encima de todo: solo hacía falta traer la ventana
+    // Aviso de un comando largo de una terminal: se muestra esa terminal (o su pestaña duplicada).
+    if (clave.startsWith('terminal:')) {
+      const tid = clave.slice(9)
+      for (const v of ventanasRef.current) {
+        const t = v.terminales.find((x) => x.id === tid || x.extras?.some((e) => e.id === tid))
+        if (!t) continue
+        const extra = t.id === tid ? undefined : tid
+        cambiar(v.id, (x) => ({ ...x, activa: t.id, terminales: x.terminales.map((y) => (y.id === t.id ? { ...y, vista: 'terminal', extraActiva: extra } : y)) }))
+        setVentanaActiva(v.id)
+        return setVista('terminales')
+      }
+      return
+    }
     const [proyectoId, extraId] = clave.split('#')
     for (const v of ventanasRef.current) {
       const t = extraId
@@ -608,6 +628,15 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
     }
   }
   useEffect(() => window.api.notificaciones.onClic((clave) => irAChat.current(clave)), [])
+  // «Explicar con IA» de una terminal: abre el chat del proyecto y le manda el comando que falló con su salida.
+  useEffect(() => {
+    const alPedir = (e: Event): void => {
+      const d = (e as CustomEvent<DetalleExplicar>).detail
+      void accionIa.current({ tipo: 'asistente-enviar', proyectoId: d.proyectoId, mensaje: d.mensaje })
+    }
+    window.addEventListener(EVENTO_EXPLICAR, alPedir)
+    return () => window.removeEventListener(EVENTO_EXPLICAR, alPedir)
+  }, [])
   // Chat entre cuentas: escucha al servidor y las llamadas entrantes aunque la sección no esté abierta.
   useEffect(() => {
     const dejarChat = almacenChat.iniciar()
@@ -655,8 +684,11 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
   // Pasa la pestaña a una ventana nueva: los procesos siguen vivos (se transfiere el pty, no se reinicia).
   const separar = useCallback(
     (v: Ventana, pos?: { x: number; y: number }) => {
-      const terminales = v.terminales.filter((t): t is TerminalInfo & { ptyId: string } => !!t.ptyId)
+      const terminales = v.terminales.filter((t): t is TerminalInfo & { ptyId: string } => !!t.ptyId).map(conSesiones)
       if (terminales.length === 0) return
+      const ocupada = terminales.find((t) => celdaTrabajando(t.id))
+      if (ocupada) return avisarAsistenteTrabajando(ocupada.titulo)
+      if (v.terminales.some((t) => t.fuera?.length)) return // hay pestañas sueltas en otras ventanas: volverían a una pestaña que ya no está aquí
       terminales.forEach((t) => {
         transferidas.add(t.ptyId)
         ptysDeExtras(t).forEach((p) => transferidas.add(p)) // las terminales duplicadas también siguen vivas en la ventana nueva
@@ -673,6 +705,72 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
       cerrarVentana(v.id)
     },
     [cerrarVentana]
+  )
+
+  // Tamaño con que se ve ahora una celda: la ventana separada se abre de ese tamaño (luego se ajusta libremente).
+  const tamDe = (celda: string): { tam?: { ancho: number; alto: number } } => {
+    const r = document.querySelector(`[data-celda="${CSS.escape(celda)}"]`)?.getBoundingClientRect()
+    return r && r.width > 0 && r.height > 0 ? { tam: { ancho: r.width, alto: r.height } } : {}
+  }
+
+  // Pasa UNA celda a una ventana nueva (con sus pestañas duplicadas y sus conversaciones); el resto de la pestaña se queda.
+  // «Devolver» la junta otra vez a la pestaña de su grupo. Lo que esté ejecutando la terminal sigue igual: se transfiere el pty.
+  const separarCelda = useCallback(
+    (v: Ventana, termId: string) => {
+      const t = v.terminales.find((x) => x.id === termId)
+      if (!t?.ptyId || extrasSinPty(t)) return
+      if (celdaTrabajando(t.id)) return avisarAsistenteTrabajando(t.titulo)
+      transferidas.add(t.ptyId)
+      ptysDeExtras(t).forEach((p) => transferidas.add(p))
+      if (t.fuera?.length) return
+      const posicion = v.terminales.indexOf(t)
+      window.api.ventana.separar({ ventanaId: v.id, nombre: v.nombre, modo: v.modo, titulo: t.titulo, posicion, hija: true, ...tamDe(t.id), terminales: [aPayload(conSesiones({ ...t, ptyId: t.ptyId }))] })
+      if (v.terminales.length === 1) cerrarVentana(v.id)
+      else cerrarTerminal(v.id, termId)
+    },
+    [cerrarVentana, cerrarTerminal]
+  )
+
+  // Pasa UNA pestaña de una celda (Terminal, Asistente o Archivos, original o duplicada) a una ventana nueva. En la celda queda
+  // un aviso en su sitio y vuelve ahí al devolverla. La terminal se transfiere viva; el Asistente se lleva su conversación.
+  const separarPestana = useCallback(
+    (v: Ventana, termId: string, pestana: string) => {
+      const t = v.terminales.find((x) => x.id === termId)
+      if (!t?.proyectoId || t.fuera?.includes(pestana)) return
+      const x = t.extras?.find((e) => e.id === pestana)
+      const tipo: TipoCelda = x ? x.tipo : (pestana as TipoCelda)
+      const ptyId = tipo === 'terminal' ? (x ? x.ptyId : t.ptyId) : undefined
+      if (tipo === 'terminal' && !ptyId) return
+      const registro = claveAsistente(t.id, x ? x.id : 'base')
+      if (tipo === 'asistente' && asistenteDe(registro)?.trabajando) return avisarAsistenteTrabajando(t.titulo)
+      const sesion = tipo === 'asistente' ? (asistenteDe(registro)?.sesionId ?? t.sesiones?.[x ? x.id : 'base']) : undefined
+      if (ptyId) transferidas.add(ptyId) // al desmontarse aquí no se mata: lo adopta la otra ventana
+      const tituloCelda = t.titulo.split(' · ')[0] ?? t.titulo
+      const titulo = `${tituloPestana(tipo, x?.n ?? 1)} · ${tituloCelda}`
+      window.api.ventana.separar({
+        ventanaId: v.id,
+        nombre: v.nombre,
+        modo: 'rejilla',
+        titulo,
+        hija: true,
+        ...tamDe(t.id),
+        suelta: { celda: t.id, pestana, tipo, tituloCelda, ...(x ? { n: x.n } : {}) },
+        terminales: [
+          {
+            id: `${t.id}::${pestana}`,
+            titulo,
+            cwd: t.cwd,
+            proyectoId: t.proyectoId,
+            vista: tipo,
+            ...(ptyId ? { ptyId } : {}),
+            ...(tipo === 'terminal' && !x && t.proveedorId ? { proveedorId: t.proveedorId } : {}),
+            ...(sesion ? { sesiones: { base: sesion } } : {})
+          }
+        ]
+      })
+      cambiar(v.id, (w) => ({ ...w, terminales: w.terminales.map((c) => (c.id === t.id ? { ...c, fuera: [...(c.fuera ?? []), pestana] } : c)) }))
+    },
+    [cambiar]
   )
 
   // Arrastrar una pestaña fuera de la barra la abre en una ventana aparte; un clic sin mover la activa.
@@ -707,14 +805,72 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
       window.api.ventana.onRecibir((p) => {
         const terminales: TerminalInfo[] = p.terminales.map((t) => ({ ...t }))
         if (terminales.length === 0) return
+        if (p.suelta) return recibirSuelta(p.suelta, p, terminales[0]!)
         setVentanas((vs) => {
           const existe = vs.some((v) => v.id === p.ventanaId)
+          // una celda separada vuelve a su sitio; el resto, al final
+          const juntar = (ts: TerminalInfo[]): TerminalInfo[] => {
+            const i = p.posicion === undefined ? ts.length : Math.min(Math.max(p.posicion, 0), ts.length)
+            return [...ts.slice(0, i), ...terminales, ...ts.slice(i)]
+          }
           return existe
-            ? vs.map((v) => (v.id === p.ventanaId ? { ...v, terminales: [...v.terminales, ...terminales], activa: terminales[0].id } : v))
+            ? vs.map((v) => (v.id === p.ventanaId ? { ...v, terminales: juntar(v.terminales), activa: terminales[0].id } : v))
             : [...vs, { ...nuevaVentana(p.ventanaId, p.nombre, terminales), modo: p.modo }]
         })
         setVentanaActiva(p.ventanaId)
         setVista('terminales')
+      }),
+    []
+  )
+
+  // Una pestaña suelta vuelve a su celda, a su sitio. Si la celda (o su pestaña) ya no está, vuelve como celda propia.
+  const recibirSuelta = (s: PestanaSuelta, p: { ventanaId: string; nombre: string; modo: Modo }, r: TerminalInfo): void => {
+    setVentanas((vs) => {
+      const v = vs.find((w) => w.id === p.ventanaId)
+      const c = v?.terminales.find((t) => t.id === s.celda && t.fuera?.includes(s.pestana))
+      if (v && c) return vs.map((w) => (w.id !== v.id ? w : { ...w, activa: c.id, terminales: w.terminales.map((t) => (t.id === c.id ? reintegrarPestana(t, s, r) : t)) }))
+      const nueva: TerminalInfo = {
+        id: `${s.celda}-v${Date.now().toString(36)}`,
+        titulo: s.tituloCelda,
+        ...(r.cwd ? { cwd: r.cwd } : {}),
+        ...(r.proyectoId ? { proyectoId: r.proyectoId } : {}),
+        ...(r.ptyId ? { ptyId: r.ptyId } : {}),
+        ...(r.proveedorId ? { proveedorId: r.proveedorId } : {}),
+        ...(s.tipo !== 'terminal' ? { vista: s.tipo } : {}),
+        ...(r.sesiones?.base ? { sesiones: { base: r.sesiones.base } } : {})
+      }
+      return v
+        ? vs.map((w) => (w.id === v.id ? { ...w, terminales: [...w.terminales, nueva], activa: nueva.id } : w))
+        : [...vs, { ...nuevaVentana(p.ventanaId, p.nombre, [nueva]), modo: p.modo }]
+    })
+    setVentanaActiva(p.ventanaId)
+    setVista('terminales')
+  }
+
+  // Una ventana con una pestaña suelta se cerró sin devolverla (se colgó): la pestaña vuelve a su celda. Su terminal murió con
+  // aquella ventana, así que aquí arranca una nueva; el Asistente y los archivos no pierden nada (están guardados).
+  useEffect(
+    () =>
+      window.api.ventana.onHijaPerdida((s) => {
+        setVentanas((vs) =>
+          vs.map((w) =>
+            w.id !== s.ventanaId
+              ? w
+              : {
+                  ...w,
+                  terminales: w.terminales.map((t) => {
+                    if (t.id !== s.celda || !t.fuera?.includes(s.pestana)) return t
+                    const c = reintegrarPestana(t, s, {})
+                    if (s.tipo !== 'terminal') return c
+                    if (s.pestana === 'terminal') {
+                      const { ptyId: _muerto, ...sin } = c
+                      return sin
+                    }
+                    return { ...c, extras: c.extras?.map((x) => (x.id === s.pestana ? { id: x.id, tipo: x.tipo, n: x.n } : x)) }
+                  })
+                }
+          )
+        )
       }),
     []
   )
@@ -801,7 +957,12 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
     return [...terminales, ...servs, ...proyectos]
   }
 
-  const pedirCierre = (v: Ventana): void => (v.terminales.length > 0 ? setPorCerrar(v.id) : cerrarVentana(v.id))
+  // Cerrar una pestaña cierra también sus hijas: las celdas y pestañas sueltas que se separaron de ella.
+  const cerrarConHijas = (id: string): void => {
+    window.api.ventana.cerrarHijas({ ventanaId: id })
+    cerrarVentana(id)
+  }
+  const pedirCierre = (v: Ventana): void => (v.terminales.length > 0 ? setPorCerrar(v.id) : cerrarConHijas(v.id))
   const abiertos = new Set(ventanas.map((v) => v.id))
   const terminalesPorProyecto: Record<string, number> = {}
   for (const v of ventanas) for (const t of v.terminales) if (t.proyectoId) terminalesPorProyecto[t.proyectoId] = (terminalesPorProyecto[t.proyectoId] ?? 0) + 1
@@ -897,6 +1058,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
       <Tareas datos={datos} visible={vista === 'tareas'} />
       <Chat visible={vista === 'chat'} />
       <Llamada />
+      <ContrasenaGlobal />
       <Versiones datos={datos} visible={vista === 'versiones'} onDatos={setDatos} avisos={avisosEquipos} />
       <Api visible={vista === 'api'} />
       <Compilaciones datos={datos} visible={vista === 'compilaciones'} onPedirAyuda={(proyectoId, mensaje) => void accionIa.current({ tipo: 'asistente-enviar', proyectoId, mensaje })} />
@@ -963,7 +1125,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
               <button
                 className="cerrar separar"
                 title="Abrir en una ventana nueva"
-                disabled={v.terminales.length === 0 || v.terminales.some((t) => !t.ptyId || extrasSinPty(t))}
+                disabled={v.terminales.length === 0 || v.terminales.some((t) => !t.ptyId || extrasSinPty(t) || !!t.fuera?.length)}
                 onClick={(e) => {
                   e.stopPropagation()
                   separar(v)
@@ -1068,10 +1230,15 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
               claveLayout={v.id}
               onPersonalizado={(p) => cambiar(v.id, (x) => (x.personalizado === p ? x : { ...x, personalizado: p }))}
               onActivar={(t) => cambiar(v.id, (x) => (x.activa === t ? x : { ...x, activa: t }))}
-              onCerrar={(t) => cerrarTerminal(v.id, t)}
+              onCerrar={(t) => {
+                window.api.ventana.cerrarHijas({ celdas: [t] }) // sus pestañas sueltas en otras ventanas se cierran con ella
+                cerrarTerminal(v.id, t)
+              }}
               onPty={(t, pty) => alPty(v.id, t, pty)}
               onVista={(t, vis) => cambiar(v.id, (x) => ({ ...x, terminales: x.terminales.map((y) => (y.id === t ? { ...y, vista: vis, extraActiva: undefined } : y)) }))}
               onPestanas={(t, op) => sobrePestanas(v.id, t, op)}
+              onSeparar={(t) => separarCelda(v, t)}
+              onSepararPestana={(t, pestana) => separarPestana(v, t, pestana)}
             />
           </section>
         ))}
@@ -1080,9 +1247,9 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
       {ventanaConfirmar && (
         <ModalConfirmar
           titulo={`Cerrar «${ventanaConfirmar.nombre}»`}
-          texto={`Se cerrarán sus ${ventanaConfirmar.terminales.length} terminal${ventanaConfirmar.terminales.length === 1 ? '' : 'es'} y los procesos que estén ejecutando.`}
+          texto={`Se cerrarán sus ${ventanaConfirmar.terminales.length} terminal${ventanaConfirmar.terminales.length === 1 ? '' : 'es'} y los procesos que estén ejecutando, también los de las celdas o pestañas que separaste de ella en otras ventanas.`}
           etiqueta="Cerrar pestaña" tono="aviso"
-          onConfirmar={() => cerrarVentana(ventanaConfirmar.id)}
+          onConfirmar={() => cerrarConHijas(ventanaConfirmar.id)}
           onCerrar={() => setPorCerrar(null)}
         />
       )}

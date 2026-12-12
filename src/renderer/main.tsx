@@ -35,6 +35,8 @@ import './diseno/trabajo-futurista.css'
 import './diseno/compilaciones.css'
 import './diseno/videos.css'
 import './diseno/conversaciones.css'
+import './diseno/navegador.css'
+import './diseno/editor.css'
 import { Cargando } from './components/Cargando'
 
 // ?ventana=<token> => ventana separada (solo terminales); sin parámetro => ventana principal

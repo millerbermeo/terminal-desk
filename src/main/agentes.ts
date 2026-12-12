@@ -14,17 +14,6 @@ import { ErrorServidor, ErrorSesion, esFalloDeConexion, servidor } from './servi
 import type { RecursoGuia } from './core/avisos'
 
 const SESIONES = join(DIR, 'sesiones')
-const MODELOS = new Set(['', 'inherit', 'sonnet', 'opus', 'haiku'])
-/**
- * Modelo de los agentes que no eligen uno (`modelo: ''`). Sin esto heredaban el de la sesión (a menudo Opus) y un encargo
- * sencillo salía caro y lento; Sonnet programa bien y cuesta menos. Un agente con modelo propio (incluido `inherit`) lo conserva.
- * `ODESK_MODELO_AGENTES` lo cambia (`inherit` para volver a heredar).
- */
-const MODELO_AGENTES_POR_DEFECTO = (): string => {
-  const m = process.env.ODESK_MODELO_AGENTES?.trim() ?? ''
-  return m && MODELOS.has(m) ? m : 'sonnet'
-}
-const HERRAMIENTA = /^[A-Za-z][\w:*()./ -]{0,60}$/
 const DIAS_RETENCION = 14
 
 interface RecursoApi {
@@ -46,15 +35,20 @@ interface BibliotecaApi {
 function aRecurso(r: RecursoApi): Recurso {
   return {
     id: r.id,
-    tipo: r.kind,
+    tipo: 'skill',
     nombre: r.name,
     descripcion: r.description,
     contenido: r.content,
     ambito: r.scope,
-    ...(r.projectId ? { proyectoId: r.projectId } : {}),
-    ...(r.kind === 'agente' ? { herramientas: r.tools ?? [], modelo: r.model ?? '' } : {})
+    ...(r.projectId ? { proyectoId: r.projectId } : {})
   }
 }
+
+/**
+ * Los agentes configurables se quitaron: los subagentes los crea el propio Claude cuando los necesita (`Agent` nativo del CLI). Los
+ * que la cuenta ya tenga guardados siguen en el servidor, pero no se leen, no se muestran ni se inyectan.
+ */
+const esSkill = (r: { tipo?: unknown; kind?: unknown }): boolean => (r.tipo ?? r.kind) === 'skill'
 
 /**
  * Lo de los proyectos y grupos LOCALES (id `local-…`), que el servidor no conoce: activaciones de recursos compartidos y los agentes y
@@ -127,7 +121,7 @@ export async function leerBiblioteca(): Promise<BibliotecaAgentes> {
   for (const [tipo, mapa] of [['proyectos', locales.activaciones.proyectos], ['grupos', locales.activaciones.grupos]] as const) {
     for (const [id, ids] of Object.entries(mapa)) activaciones[tipo][id] = [...new Set([...(activaciones[tipo][id] ?? []), ...ids])]
   }
-  return { recursos: [...b.resources.map(aRecurso), ...locales.recursos], activaciones }
+  return { recursos: [...b.resources.filter(esSkill).map(aRecurso), ...locales.recursos.filter(esSkill)], activaciones }
 }
 
 export async function guardarRecurso(entrada: Recurso): Promise<ResultadoRecurso> {
@@ -137,14 +131,8 @@ export async function guardarRecurso(entrada: Recurso): Promise<ResultadoRecurso
   const nombreSlug = slug(nombre)
   if (!nombre || !nombreSlug) return { ok: false, mensaje: 'Falta el nombre (usa letras o números)' }
   if (!descripcion) return { ok: false, mensaje: 'Falta la descripción: Claude la usa para decidir cuándo aplicarlo' }
-  if (!contenido) return { ok: false, mensaje: entrada.tipo === 'agente' ? 'Falta el prompt del agente' : 'Faltan las instrucciones de la skill' }
-
-  const herramientas = (entrada.herramientas ?? []).map((h) => h.trim()).filter(Boolean)
-  if (entrada.tipo === 'agente') {
-    const mala = herramientas.find((h) => !HERRAMIENTA.test(h))
-    if (mala) return { ok: false, mensaje: `Herramienta no válida: ${mala}` }
-    if (!MODELOS.has(entrada.modelo ?? '')) return { ok: false, mensaje: 'Modelo no válido' }
-  }
+  if (!esSkill(entrada)) return { ok: false, mensaje: 'Solo se pueden crear skills: los subagentes los crea Claude cuando los necesita' }
+  if (!contenido) return { ok: false, mensaje: 'Faltan las instrucciones de la skill' }
 
   const proyectos = await leerProyectos()
   if (entrada.ambito === 'proyecto' && !proyectos.proyectos.some((p) => p.id === entrada.proyectoId)) {
@@ -153,10 +141,10 @@ export async function guardarRecurso(entrada: Recurso): Promise<ResultadoRecurso
 
   const actual = await leerBiblioteca()
   if (actual.recursos.some((r) => r.id !== entrada.id && r.tipo === entrada.tipo && slug(r.nombre) === nombreSlug)) {
-    return { ok: false, mensaje: `Ya existe ${entrada.tipo === 'agente' ? 'un agente' : 'una skill'} con ese nombre` }
+    return { ok: false, mensaje: 'Ya existe una skill con ese nombre' }
   }
 
-  // Agente o skill propio de un proyecto local (o ya guardado como local): se queda en este equipo, el servidor no lo conoce.
+  // Skill propia de un proyecto local (o ya guardado como local): se queda en este equipo, el servidor no lo conoce.
   if ((entrada.ambito === 'proyecto' && esProyectoLocal(entrada.proyectoId)) || esLocal(entrada.id)) {
     if (entrada.ambito !== 'proyecto') return { ok: false, mensaje: 'Un recurso local solo puede ser de su proyecto' }
     const id = entrada.id && esLocal(entrada.id) ? entrada.id : `local-${randomUUID()}`
@@ -167,8 +155,7 @@ export async function guardarRecurso(entrada: Recurso): Promise<ResultadoRecurso
       descripcion,
       contenido,
       ambito: 'proyecto',
-      proyectoId: entrada.proyectoId,
-      ...(entrada.tipo === 'agente' ? { herramientas, modelo: entrada.modelo ?? '' } : {})
+      proyectoId: entrada.proyectoId
     }
     await cambiarLocales((d) => {
       d.recursos = [...d.recursos.filter((r) => r.id !== id), recurso]
@@ -184,8 +171,7 @@ export async function guardarRecurso(entrada: Recurso): Promise<ResultadoRecurso
       description: descripcion,
       content: contenido,
       scope: entrada.ambito,
-      ...(entrada.ambito === 'proyecto' ? { projectId: entrada.proyectoId } : {}),
-      ...(entrada.tipo === 'agente' ? { tools: herramientas, model: entrada.modelo ?? '' } : {})
+      ...(entrada.ambito === 'proyecto' ? { projectId: entrada.proyectoId } : {})
     })
   } catch (err) {
     if (err instanceof ErrorSesion || !(err instanceof ErrorServidor)) throw err
@@ -240,7 +226,8 @@ export async function migrarRecursosLocales(proyectos: { viejo: string; nuevo: s
   const subidos = new Set<string>()
   for (const r of datos.recursos) {
     const nuevo = r.proyectoId ? nuevoDe.get(r.proyectoId) : undefined
-    if (!nuevo) continue
+    // Un agente local antiguo no se sube: los agentes configurables se quitaron. Se queda en el archivo, sin usarse.
+    if (!nuevo || !esSkill(r)) continue
     try {
       await servidor.put('/agentes', {
         kind: r.tipo,
@@ -248,8 +235,7 @@ export async function migrarRecursosLocales(proyectos: { viejo: string; nuevo: s
         description: r.descripcion,
         content: r.contenido,
         scope: 'proyecto',
-        projectId: nuevo,
-        ...(r.tipo === 'agente' ? { tools: r.herramientas ?? [], model: r.modelo ?? '' } : {})
+        projectId: nuevo
       })
       subidos.add(r.id)
     } catch {
@@ -351,18 +337,17 @@ function nombresUnicos(recursos: Recurso[]): Map<string, string> {
 }
 
 /**
- * Archivos del plugin de Claude Code (nombre `centro`) con esos agentes y skills y, si se pasa, el servidor MCP de tareas con los
+ * Archivos del plugin de Claude Code (nombre `centro`) con esas skills y, si se pasa, el servidor MCP de tareas con los
  * ganchos del historial. Puro: lo usan `construirPlugin` y los evals con el CLI real.
  */
 export function archivosPlugin(nombreProyecto: string, activos: Recurso[], mcp?: ReturnType<typeof configMcpTareas>): Record<string, string> {
-  const agentes = activos.filter((r) => r.tipo === 'agente')
   const skills = activos.filter((r) => r.tipo === 'skill')
-  const nombres = new Map([...nombresUnicos(agentes), ...nombresUnicos(skills)])
+  const nombres = nombresUnicos(skills)
 
   const archivos: Record<string, string> = {
     '.claude-plugin/plugin.json':
       JSON.stringify(
-        { name: 'centro', version: '1.0.0', description: `Agentes y skills de Odesk Code para ${nombreProyecto}`, author: { name: 'Odesk Code' } },
+        { name: 'centro', version: '1.0.0', description: `Skills de Odesk Code para ${nombreProyecto}`, author: { name: 'Odesk Code' } },
         null,
         2
       ) + '\n'
@@ -372,12 +357,6 @@ export function archivosPlugin(nombreProyecto: string, activos: Recurso[], mcp?:
     const ganchos = configGanchosHistorial(mcp)
     if (ganchos) archivos['hooks/hooks.json'] = ganchos
   }
-  for (const a of agentes) {
-    const cabecera = [campo('name', nombres.get(a.id)!), campo('description', a.descripcion)]
-    if (a.herramientas?.length) cabecera.push(campo('tools', a.herramientas.join(', ')))
-    cabecera.push(campo('model', a.modelo || MODELO_AGENTES_POR_DEFECTO()))
-    archivos[`agents/${nombres.get(a.id)}.md`] = `---\n${cabecera.join('\n')}\n---\n\n${a.contenido}\n`
-  }
   for (const s of skills) {
     const cabecera = [campo('name', nombres.get(s.id)!), campo('description', s.descripcion)]
     archivos[`skills/${nombres.get(s.id)}/SKILL.md`] = `---\n${cabecera.join('\n')}\n---\n\n${s.contenido}\n`
@@ -386,7 +365,7 @@ export function archivosPlugin(nombreProyecto: string, activos: Recurso[], mcp?:
 }
 
 /**
- * Genera (o reutiliza) un plugin de Claude Code con los agentes y skills activos del proyecto.
+ * Genera (o reutiliza) un plugin de Claude Code con las skills activas del proyecto.
  * La carpeta lleva el hash del contenido: es inmutable, así que varias terminales o cambios de
  * configuración nunca pisan archivos que una sesión en marcha pueda estar leyendo.
  */
@@ -399,13 +378,13 @@ async function construirPlugin(proyectoId: string, conMcp = true): Promise<{ dir
   const activos = activosDe(await leerBiblioteca(), proyecto)
     .map((a) => a.recurso)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  // Además de los agentes y skills, el plugin lleva el servidor MCP de tareas: Claude Code ve las tareas del proyecto.
+  // Además de las skills, el plugin lleva el servidor MCP de tareas: Claude Code ve las tareas del proyecto.
   const mcp = conMcp ? configMcpTareas(proyectoId) : undefined
   if (activos.length === 0 && !mcp) return null
   const archivos = archivosPlugin(proyecto.nombre, activos, mcp)
-  const nombres = new Map([...nombresUnicos(activos.filter((r) => r.tipo === 'agente')), ...nombresUnicos(activos.filter((r) => r.tipo === 'skill'))])
-  const lista = activos.map((r): RecursoGuia => ({ tipo: r.tipo, nombre: nombres.get(r.id) ?? r.nombre, descripcion: r.descripcion }))
-  const recursos: RecursosAsistente = { agentes: activos.some((r) => r.tipo === 'agente'), skills: activos.some((r) => r.tipo === 'skill'), ...(lista.length ? { lista } : {}) }
+  const nombres = nombresUnicos(activos)
+  const lista = activos.map((r): RecursoGuia => ({ nombre: nombres.get(r.id) ?? r.nombre, descripcion: r.descripcion }))
+  const recursos: RecursosAsistente = { skills: lista.length > 0, ...(lista.length ? { lista } : {}) }
 
   const hash = createHash('sha1').update(JSON.stringify(archivos)).digest('hex').slice(0, 10)
   const dir = join(SESIONES, `${slug(proyecto.id) || 'proyecto'}-${hash}`)
@@ -504,34 +483,31 @@ export async function argsClaudeMd(ruta: string): Promise<string> {
   return ` --settings ${citar(archAjustes)} --append-system-prompt-file ${citar(archGuia)}`
 }
 
-/** Qué recursos propios tiene el proyecto: decide si al Asistente se le ofrecen las herramientas `Agent` y `Skill`. */
+/** Qué skills propias tiene el proyecto: decide si al Asistente se le ofrece la herramienta `Skill` (`Agent` va siempre). */
 export interface RecursosAsistente {
-  agentes: boolean
   skills: boolean
-  /** Cada agente y skill con su descripción («cuándo usarlo»): con ella `guiaRecursos` arma la tabla de decisión del prompt de sistema. */
+  /** Cada skill con su descripción («cuándo usarla»): con ella `guiaRecursos` arma la tabla de decisión del prompt de sistema. */
   lista?: RecursoGuia[]
 }
 
-/** Agentes y skills que el propio repo trae en `.claude/` (el CLI los carga con `--setting-sources project`). */
+/**
+ * Skills que el propio repo trae en `.claude/skills` (el CLI las carga con `--setting-sources project`). Los `.claude/agents` del repo
+ * también los carga el CLI y aparecen en la descripción de `Agent`: no necesitan guía aparte.
+ */
 export async function recursosDeCarpeta(ruta: string): Promise<RecursosAsistente> {
   const entradas = (d: string) => readdir(d, { withFileTypes: true }).catch(() => [])
   const lista: RecursoGuia[] = []
-  for (const e of await entradas(join(ruta, '.claude', 'agents'))) {
-    if (!e.isFile() || !e.name.endsWith('.md')) continue
-    const c = await cabeceraDe(join(ruta, '.claude', 'agents', e.name))
-    lista.push({ tipo: 'agente', nombre: c.name || e.name.slice(0, -3), descripcion: c.description ?? '' })
-  }
   for (const e of await entradas(join(ruta, '.claude', 'skills'))) {
     if (!e.isDirectory()) continue
     const archivo = join(ruta, '.claude', 'skills', e.name, 'SKILL.md')
     if (!(await stat(archivo).catch(() => undefined))) continue
     const c = await cabeceraDe(archivo)
-    lista.push({ tipo: 'skill', nombre: c.name || e.name, descripcion: c.description ?? '' })
+    lista.push({ nombre: c.name || e.name, descripcion: c.description ?? '' })
   }
-  return { agentes: lista.some((r) => r.tipo === 'agente'), skills: lista.some((r) => r.tipo === 'skill'), ...(lista.length ? { lista } : {}) }
+  return { skills: lista.length > 0, ...(lista.length ? { lista } : {}) }
 }
 
-/** `name` y `description` de la cabecera (frontmatter) de un agente o skill del repo; vacío si no tiene o no se puede leer. */
+/** `name` y `description` de la cabecera (frontmatter) de una skill del repo; vacío si no tiene o no se puede leer. */
 async function cabeceraDe(archivo: string): Promise<{ name?: string; description?: string }> {
   try {
     const texto = (await readFile(archivo, 'utf8')).slice(0, 8000)
@@ -558,20 +534,20 @@ async function cabeceraDe(archivo: string): Promise<{ name?: string; description
 }
 
 /**
- * Plugin solo con los agentes y skills activos (sin MCP ni ganchos: el Asistente ya pasa su propio `--mcp-config`), para `claude -p`
- * del Asistente, y qué recursos hay en total (los del plugin más los del `.claude/` del repo). Cada herramienta (`Agent`, `Skill`)
- * pesa en el contexto de todas las llamadas: solo se ofrece la que tiene algo que usar.
+ * Plugin solo con las skills activas (sin MCP ni ganchos: el Asistente ya pasa su propio `--mcp-config`), para `claude -p` del
+ * Asistente, y qué skills hay en total (las del plugin más las del `.claude/` del repo). `Skill` pesa en el contexto de todas las
+ * llamadas: solo se ofrece si hay alguna.
  */
 export async function pluginAgentesAsistente(proyectoId?: string, ruta?: string): Promise<{ dir?: string; recursos: RecursosAsistente }> {
-  const repo = ruta ? await recursosDeCarpeta(ruta) : { agentes: false, skills: false }
+  const repo: RecursosAsistente = ruta ? await recursosDeCarpeta(ruta) : { skills: false }
   if (!proyectoId) return { recursos: repo }
   try {
     const p = await construirPlugin(proyectoId, false)
     if (!p) return { recursos: repo }
     const lista = [...(p.recursos.lista ?? []), ...(repo.lista ?? [])]
-    return { dir: p.dir, recursos: { agentes: repo.agentes || p.recursos.agentes, skills: repo.skills || p.recursos.skills, ...(lista.length ? { lista } : {}) } }
+    return { dir: p.dir, recursos: { skills: lista.length > 0, ...(lista.length ? { lista } : {}) } }
   } catch (err) {
-    console.error('No se pudieron preparar los agentes del Asistente:', err)
+    console.error('No se pudieron preparar las skills del Asistente:', err)
     return { recursos: repo }
   }
 }

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { archivoTokenTareas, carpetaLatidos, LATIDO_MS, rutaSocketTareas, type PeticionTareas, type RespuestaTareas, type VidaApp } from './cliente'
 import type { EjecutorOdesk } from '../herramientas-odesk'
 import { HERRAMIENTA_HOOK_HISTORIAL, type PeticionHookHistorial } from '../../historial/hook'
+import { esMarcaAutonomo } from './marca-autonomo'
 
 const MAX_PETICION = 2_000_000
 
@@ -136,7 +137,7 @@ export async function iniciarServidorTareas(
           if (!socket.destroyed) socket.write(JSON.stringify({ id, texto: 'ok' } satisfies RespuestaTareas) + '\n')
           return
         }
-        const r = await ejecutar(String(p.herramienta ?? ''), p.entrada, { proyectoId: p.proyectoId, ...(typeof p.cliente === 'string' ? { cliente: p.cliente.slice(0, 60) } : {}) })
+        const r = await ejecutar(String(p.herramienta ?? ''), p.entrada, { proyectoId: p.proyectoId, ...(typeof p.cliente === 'string' ? { cliente: p.cliente.slice(0, 60) } : {}), ...(esMarcaAutonomo(p.autonomo) ? { autonomo: true } : {}) })
         const respuesta: RespuestaTareas = { id, ...r }
         if (!socket.destroyed) socket.write(JSON.stringify(respuesta) + '\n')
       } catch (err) {

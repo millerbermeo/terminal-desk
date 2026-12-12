@@ -31,7 +31,7 @@ export interface ConfigMcpTareas {
 }
 
 /** Cómo lanzar el servidor: el propio Electron como Node (no hace falta tener Node instalado). */
-export function configMcpTareas(proyectoId?: string): ConfigMcpTareas | undefined {
+export function configMcpTareas(proyectoId?: string, marcaAutonomo?: string): ConfigMcpTareas | undefined {
   const script = rutaServidorMcp()
   if (!script) return undefined
   return {
@@ -39,7 +39,7 @@ export function configMcpTareas(proyectoId?: string): ConfigMcpTareas | undefine
       [SERVIDOR_MCP]: {
         command: process.execPath,
         args: [script],
-        env: { ELECTRON_RUN_AS_NODE: '1', ODESK_DIR: dirDatos, ...(proyectoId ? { ODESK_PROYECTO_ID: proyectoId } : {}) }
+        env: { ELECTRON_RUN_AS_NODE: '1', ODESK_DIR: dirDatos, ...(proyectoId ? { ODESK_PROYECTO_ID: proyectoId } : {}), ...(marcaAutonomo ? { ODESK_AUTONOMO: marcaAutonomo } : {}) }
       }
     }
   }
@@ -74,8 +74,8 @@ export function entradaCli(s: ServidorMcpConfig): { command: string; args: strin
 }
 
 /** Archivo de configuración para `claude --mcp-config` (el nombre lleva el hash del contenido: inmutable, varias sesiones no se pisan). */
-export async function archivoMcpTareas(proyectoId?: string, externos: Record<string, ServidorMcpConfig> = {}): Promise<string | undefined> {
-  const base = configMcpTareas(proyectoId)?.mcpServers ?? {}
+export async function archivoMcpTareas(proyectoId?: string, externos: Record<string, ServidorMcpConfig> = {}, marcaAutonomo?: string): Promise<string | undefined> {
+  const base = configMcpTareas(proyectoId, marcaAutonomo)?.mcpServers ?? {}
   if (Object.keys(base).length === 0 && Object.keys(externos).length === 0) return undefined
   const config: ConfigMcpTareas = {
     mcpServers: {

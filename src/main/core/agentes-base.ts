@@ -2,23 +2,17 @@ import type { AgenteDef } from './agents/agente'
 
 const SOLO_LECTURA = ['leer_archivo', 'listar_directorio', 'ejecutar_comando'] as const
 
-const investigador: AgenteDef = {
-  nombre: 'investigador',
-  descripcion: 'Explora el código del proyecto (solo lectura) y responde con un resumen y rutas concretas.',
-  sistema:
-    'Eres un investigador de código. Explora el proyecto con las herramientas de lectura y responde con un resumen breve y preciso, citando rutas de archivo. No modificas nada.',
-  herramientas: SOLO_LECTURA,
-  maxPasos: 15
-}
-
-/** Agente raíz por defecto. Escribir/ejecutar exige aprobación (la Fase 4 añade la confirmación en la UI). */
+/**
+ * Agente raíz por defecto. Escribir/ejecutar exige aprobación (la Fase 4 añade la confirmación en la UI). No tiene subagentes fijos:
+ * con `delegar` crea los suyos cuando le conviene (encargo y acceso los decide el modelo).
+ */
 export const asistente: AgenteDef = {
   nombre: 'asistente',
   descripcion: 'Asistente de desarrollo del proyecto.',
   sistema:
     'Eres un asistente de desarrollo que trabaja dentro de un proyecto concreto. Usa las herramientas para leer el código antes de afirmar nada. ' +
-    'Delega la exploración extensa en el subagente «investigador». Responde en español, de forma concisa.',
-  subagentes: [investigador]
+    'Si una exploración es extensa o una parte del trabajo se puede hacer aparte, crea un subagente con «delegar» y un encargo completo. Responde en español, de forma concisa.',
+  subagentesLibres: { lectura: [...SOLO_LECTURA, 'buscar_memoria'], maxPasos: 20 }
 }
 
 export const AGENTES_BASE: readonly AgenteDef[] = [asistente]

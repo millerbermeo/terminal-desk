@@ -1,7 +1,17 @@
 import { watch, type FSWatcher } from 'node:fs'
 import { chmod, cp, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, relative, sep } from 'node:path'
-import { LIMITES_EDITOR, type CambioArchivo, type EntradaArchivo, type MarcaGit, type ResultadoGuardar, type ResultadoLeer } from '@shared/archivos'
+import { LIMITES_EDITOR, type CambioArchivo, type EntradaArchivo, type MarcaGit, type ResultadoGuardar, type ResultadoImagen, type ResultadoLeer } from '@shared/archivos'
+import {
+  TOPES_BUSQUEDA,
+  buscarEnTexto,
+  crearPatron,
+  filtroRutas,
+  reemplazarEnTexto,
+  type OpcionesBusquedaProyecto,
+  type ResultadoBusquedaProyecto,
+  type ResultadoReemplazoProyecto
+} from '@shared/busqueda-proyecto'
 import { git } from './core/git/git'
 import { rutaSegura } from './core/tools/integradas/ruta'
 
@@ -10,6 +20,25 @@ const MAX_VIGILADAS = 200
 const MAX_BUSQUEDA = 50_000
 
 const aPosix = (p: string): string => p.split(sep).join('/')
+
+const TIPOS_IMAGEN: Record<string, string> = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
+  '.bmp': 'image/bmp', '.ico': 'image/x-icon', '.avif': 'image/avif', '.svg': 'image/svg+xml'
+}
+const MAX_IMAGEN = 10 * 1024 * 1024
+
+/** Texto UTF-8 de un archivo para buscar en él, o null si es binario, grande o no es UTF-8. */
+async function textoParaBuscar(abs: string): Promise<string | null> {
+  const s = await stat(abs).catch(() => undefined)
+  if (!s?.isFile() || s.size > TOPES_BUSQUEDA.bytesArchivo) return null
+  const datos = await readFile(abs).catch(() => null)
+  if (!datos || datos.subarray(0, 8000).includes(0)) return null
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(datos)
+  } catch {
+    return null
+  }
+}
 
 /** Rutas en las que el editor no escribe nunca (la aplicación no es la herramienta adecuada). */
 function protegida(ruta: string): string | null {
@@ -198,6 +227,90 @@ export class GestorArchivos {
     await this.anotar('antes', proyectoId, ruta)
     await this.o.papelera(abs)
     await this.anotar('despues', proyectoId, ruta)
+  }
+
+  /** Busca un texto en todos los archivos del proyecto (respeta `.gitignore`; solo texto ≤1 MB). */
+  async buscarTexto(proyectoId: string, consulta: string, opciones: OpcionesBusquedaProyecto = {}): Promise<ResultadoBusquedaProyecto> {
+    const patron = crearPatron(consulta, opciones)
+    if (!(patron instanceof RegExp)) return { archivos: [], total: 0, truncado: false, error: patron.error }
+    const { raiz } = await this.abs(proyectoId, '')
+    const pasa = filtroRutas(opciones.incluir, opciones.excluir)
+    const rutas = (await this.listarTodos(proyectoId)).filter((r) => !protegida(r) && pasa(r)).sort((a, b) => a.localeCompare(b))
+    const archivos: ResultadoBusquedaProyecto['archivos'] = []
+    let total = 0
+    let truncado = false
+    for (let i = 0; i < rutas.length && !truncado; i += 16) {
+      const lote = rutas.slice(i, i + 16)
+      const textos = await Promise.all(lote.map((r) => rutaSegura(raiz, r).then(textoParaBuscar, () => null)))
+      for (let j = 0; j < lote.length; j++) {
+        const texto = textos[j]
+        if (texto == null) continue
+        const quedan = TOPES_BUSQUEDA.coincidencias - total
+        const coincidencias = buscarEnTexto(texto, patron, Math.min(TOPES_BUSQUEDA.porArchivo, quedan))
+        if (coincidencias.length === 0) continue
+        archivos.push({ ruta: lote[j]!, coincidencias })
+        total += coincidencias.length
+        if (total >= TOPES_BUSQUEDA.coincidencias) {
+          truncado = true
+          break
+        }
+      }
+    }
+    return { archivos, total, truncado }
+  }
+
+  /** Reemplaza en los archivos indicados (cada guardado queda en el historial local). */
+  async reemplazarTexto(proyectoId: string, consulta: string, opciones: OpcionesBusquedaProyecto, reemplazo: string, rutas: readonly string[]): Promise<ResultadoReemplazoProyecto> {
+    const patron = crearPatron(consulta, opciones)
+    if (!(patron instanceof RegExp)) throw new Error(patron.error)
+    const { raiz } = await this.abs(proyectoId, '')
+    const res: ResultadoReemplazoProyecto = { archivos: 0, reemplazos: 0, errores: [] }
+    for (const ruta of [...new Set(rutas)]) {
+      try {
+        const texto = await textoParaBuscar(await rutaSegura(raiz, ruta))
+        if (texto == null) throw new Error('No es un archivo de texto editable')
+        const r = reemplazarEnTexto(texto, patron, reemplazo, Boolean(opciones.regex))
+        if (r.cuenta === 0) continue
+        const g = await this.guardar(proyectoId, ruta, r.texto)
+        if (!g.ok) throw new Error(g.mensaje ?? g.motivo)
+        res.archivos++
+        res.reemplazos += r.cuenta
+      } catch (e) {
+        res.errores.push({ ruta, mensaje: (e as Error).message })
+      }
+    }
+    return res
+  }
+
+  /** Contenido del archivo en `HEAD` (para el diff y las marcas del margen); null si no es un repositorio o no está versionado. */
+  async contenidoGit(proyectoId: string, ruta: string): Promise<string | null> {
+    const { raiz, abs } = await this.abs(proyectoId, ruta)
+    const rel = aPosix(relative(raiz, abs))
+    const r = await git(raiz, ['show', `HEAD:./${rel}`], { timeoutMs: 10_000 })
+    if (!r.ok || r.desbordado) return null
+    return r.stdout.length > LIMITES_EDITOR.lecturaBytes || r.stdout.includes('\0') ? null : r.stdout
+  }
+
+  /** Rama actual (o el commit corto si está desacoplado); null si no es un repositorio. */
+  async rama(proyectoId: string): Promise<string | null> {
+    const raiz = await this.o.raiz(proyectoId)
+    const r = await git(raiz, ['rev-parse', '--abbrev-ref', 'HEAD'], { timeoutMs: 5_000 })
+    if (!r.ok) return null
+    const nombre = r.stdout.trim()
+    if (nombre !== 'HEAD') return nombre || null
+    const c = await git(raiz, ['rev-parse', '--short', 'HEAD'], { timeoutMs: 5_000 })
+    return c.ok ? `(${c.stdout.trim()})` : null
+  }
+
+  /** Imagen como data URL para la vista previa (tope 10 MB). */
+  async leerImagen(proyectoId: string, ruta: string): Promise<ResultadoImagen> {
+    const tipo = TIPOS_IMAGEN[extname(ruta).toLowerCase()]
+    if (!tipo) return { ok: false, motivo: 'no-es-imagen' }
+    const { abs } = await this.abs(proyectoId, ruta)
+    const s = await stat(abs).catch(() => undefined)
+    if (!s?.isFile()) return { ok: false, motivo: 'no-existe' }
+    if (s.size > MAX_IMAGEN) return { ok: false, motivo: 'demasiado-grande' }
+    return { ok: true, url: `data:${tipo};base64,${(await readFile(abs)).toString('base64')}`, bytes: s.size }
   }
 
   /** Marcas de git por ruta relativa (las carpetas sin seguimiento llevan la marca de la carpeta). Vacío si no es un repositorio. */

@@ -97,11 +97,26 @@ export function ChromeReal() {
             <div className="prov-texto">
               <strong>1. Instala la extensión</strong>
               <span className="prov-detalle prov-nota">
-                En Chrome abre <code>chrome://extensions</code>, activa «Modo de desarrollador», pulsa «Cargar descomprimida» y elige{' '}
-                <code title={estado.carpetaExtension}>{rutaCorta(estado.carpetaExtension)}</code>. También vale en Edge, Brave y otros navegadores basados en Chromium.
+                {estado.tienda ? (
+                  <>
+                    Ábrela en la Chrome Web Store y pulsa «Añadir a Chrome». También vale en Edge, Brave y otros navegadores basados en Chromium. Sin la
+                    tienda: en <code>chrome://extensions</code>, «Modo de desarrollador» → «Cargar descomprimida» →{' '}
+                    <code title={estado.carpetaExtension}>{rutaCorta(estado.carpetaExtension)}</code>.
+                  </>
+                ) : (
+                  <>
+                    En Chrome abre <code>chrome://extensions</code>, activa «Modo de desarrollador», pulsa «Cargar descomprimida» y elige{' '}
+                    <code title={estado.carpetaExtension}>{rutaCorta(estado.carpetaExtension)}</code>. También vale en Edge, Brave y otros navegadores basados en Chromium.
+                  </>
+                )}
               </span>
             </div>
             <div className="prov-acciones visible">
+              {estado.tienda && (
+                <button className={`prov-btn${emparejada ? '' : ' acento'}`} disabled={ocupado} onClick={() => operar('abrirTienda', undefined)} title={estado.tienda}>
+                  <IconoGlobo /> Instalar
+                </button>
+              )}
               <button className={`prov-btn${copiado ? ' hecho' : ''}`} onClick={copiarDireccion} aria-live="polite" title="Copia chrome://extensions para pegarlo en la barra de direcciones">
                 {copiado ? <IconoCheck /> : <IconoCopiar />}
                 {copiado ? 'Copiado' : 'Copiar dirección'}
@@ -127,6 +142,8 @@ export function ChromeReal() {
                   </>
                 ) : emparejada ? (
                   `Emparejada con ${estado.emparejadas.map((x) => x.nombre).join(', ')}.`
+                ) : estado.nativo.length > 0 ? (
+                  `Se empareja sola al instalarla con Odesk abierto (${estado.nativo.join(', ')}). Si no, genera un código y escríbelo en la extensión.`
                 ) : (
                   'Genera un código y escríbelo en la extensión. Solo hace falta una vez por navegador.'
                 )}

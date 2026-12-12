@@ -44,6 +44,7 @@ $('form-codigo').addEventListener('submit', (e) => {
   void accion({ tipo: 'emparejar', codigo })
 })
 $('reintentar').addEventListener('click', () => void accion({ tipo: 'reconectar' }))
+$('automatico').addEventListener('click', () => void accion({ tipo: 'automatico' }))
 $('compartir').addEventListener('click', () => void accion({ tipo: 'compartir' }))
 $('dejar').addEventListener('click', async () => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })

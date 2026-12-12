@@ -1,15 +1,19 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { instalarHostNativo, publicarSecreto } from '../src/main/chrome/nativo'
 import { PuenteChrome } from '../src/main/chrome/puente'
+import { IDS_EXTENSION_CHROME } from '../src/shared/chrome'
 import { ChromeIA } from '../src/main/chrome-ia'
 
 /**
- * De punta a punta con un Chromium real: carga la extensión de `extension/`, la empareja con el puente y maneja una página local con
+ * De punta a punta con un Chromium real: carga la extensión de `extension/`, se empareja SOLA con el puente por el host nativo (registrado
+ * en `<perfil>/NativeMessagingHosts`, donde Chromium busca los del usuario), comprueba que tras «Desemparejar» ya no lo hace, la vuelve
+ * a emparejar con código y maneja una página local con
  * las herramientas chrome_*. Usa el Chromium de Playwright si está en ~/.cache/ms-playwright (Chrome de marca ya no admite
  * --load-extension) o el de ODESK_E2E_CHROMIUM. Sin ninguno, se omite.
  */
@@ -84,6 +88,15 @@ describe.skipIf(!CHROMIUM)('Chrome real con la extensión (e2e)', () => {
     expect(puente.puerto).not.toBe(ajeno.puerto)
     ia = new ChromeIA({ puente, preguntarSitio: async () => 'sesion', confirmar: async (p) => (confirmaciones.push(p), true) })
 
+    // Emparejamiento automático: host nativo en el perfil de Chromium y los dos Odesk publicados; el «ajeno» con un secreto viejo (de
+    // una ejecución anterior que se cerró de golpe): la extensión lo prueba primero, la rechaza y pasa al siguiente.
+    const nativa = join(dir, 'odesk-chrome')
+    await mkdir(join(dir, 'perfil'), { recursive: true })
+    expect(await instalarHostNativo({ carpeta: nativa, ids: IDS_EXTENSION_CHROME, destinos: [{ navegador: 'Chromium', carpeta: join(dir, 'perfil', 'NativeMessagingHosts') }] })).toEqual(['Chromium'])
+    ajeno.activarNativo()
+    await publicarSecreto(nativa, ajeno.puerto!, 'secreto-de-otra-ejecucion')
+    await publicarSecreto(nativa, puente.puerto!, puente.activarNativo())
+
     chromium = spawn(
       CHROMIUM!,
       ['--headless=new', `--user-data-dir=${join(dir, 'perfil')}`, `--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', 'about:blank'],
@@ -118,12 +131,28 @@ describe.skipIf(!CHROMIUM)('Chrome real con la extensión (e2e)', () => {
     }
     expect(sw).toBeDefined()
 
-    // Emparejar como lo haría el usuario: el código de Odesk escrito en la ventana de la extensión (abierta por la propia extensión).
-    const { codigo } = puente.nuevoCodigo()
+    expect(sw!.url.startsWith(`chrome-extension://${IDS_EXTENSION_CHROME[0]}/`), 'el id sale de la `key` del manifiesto').toBe(true)
+
+    // Sin código: al instalarse, la extensión pide al host nativo los Odesk abiertos y se empareja sola.
+    for (let i = 0; i < 100 && !puente.conectado; i++) await new Promise((x) => setTimeout(x, 100))
+    expect(puente.conectado, 'emparejamiento automático por el host nativo').toBe(true)
+    expect(ajeno.conectado).toBe(false)
+    expect(puente.emparejadas()).toHaveLength(1)
+
+    // «Desemparejar» en Odesk: la extensión no vuelve a emparejarse sola…
     const trabajador = await cdp(sw!.webSocketDebuggerUrl)
-    const r = await trabajador.enviar('Runtime.evaluate', { expression: `odesk.emparejar('${codigo}')`, awaitPromise: true, returnByValue: true })
+    const evaluar = async (expression: string): Promise<unknown> =>
+      ((await trabajador.enviar('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result as { result: { value: unknown } }).result.value
+    await puente.olvidar()
+    for (let i = 0; i < 50 && puente.conectado; i++) await new Promise((x) => setTimeout(x, 100))
+    expect(await evaluar('odesk.automatico()')).toMatch(/Desemparejaste/)
+    expect(puente.conectado).toBe(false)
+    expect(puente.emparejadas()).toHaveLength(0)
+
+    // …pero sí con el código de Odesk escrito en la extensión (el «ajeno» no tiene código: pasa al siguiente puerto).
+    const { codigo } = puente.nuevoCodigo()
+    expect(await evaluar(`odesk.emparejar('${codigo}')`)).toBe('')
     trabajador.cerrar()
-    expect((r.result as { result: { value: string } }).result.value, JSON.stringify(r)).toBe('')
     for (let i = 0; i < 50 && !puente.conectado; i++) await new Promise((x) => setTimeout(x, 100))
     expect(puente.conectado).toBe(true)
   }, 60_000)

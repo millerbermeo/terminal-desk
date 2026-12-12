@@ -6,6 +6,9 @@
  * Las teclas con Ctrl+Alt se evitan a propósito: en teclados con AltGr (Windows) esa combinación escribe caracteres (@, |, €…).
  */
 
+/** `donde` de los atajos propios del editor de archivos (ver `atajoEditor`). */
+export const EN_EDITOR = 'Editor de archivos (con el foco en él)'
+
 export type CategoriaAtajo = 'General' | 'Ir a' | 'Terminales' | 'Asistente' | 'Dentro de la terminal' | 'Navegador' | 'Editor de archivos' | 'Tareas' | 'Compilaciones' | 'Pantalla'
 
 export interface DefAtajo {
@@ -107,11 +110,35 @@ export const ATAJOS_DEF: readonly DefAtajo[] = [
   { id: 'ed-guardar', combos: ['Ctrl+S'], accion: 'Guardar el archivo', categoria: 'Editor de archivos', informativo: true },
   { id: 'ed-buscar', combos: ['Ctrl+F'], accion: 'Buscar en el archivo', categoria: 'Editor de archivos', informativo: true },
   { id: 'ed-reemplazar', combos: ['Ctrl+H'], accion: 'Buscar y reemplazar', categoria: 'Editor de archivos', informativo: true },
+  { id: 'ed-abrir', combos: ['Ctrl+P'], accion: 'Ir a un archivo (paleta)', categoria: 'Editor de archivos', donde: EN_EDITOR },
+  { id: 'ed-comandos', combos: ['Ctrl+Shift+P', 'F1'], accion: 'Paleta de comandos del editor (o «>» en la paleta)', categoria: 'Editor de archivos', donde: EN_EDITOR },
+  { id: 'ed-simbolos', combos: ['Ctrl+Shift+O'], accion: 'Ir a un símbolo del archivo (o «@» en la paleta)', categoria: 'Editor de archivos', donde: EN_EDITOR },
+  { id: 'ed-linea', combos: ['Ctrl+G'], accion: 'Ir a una línea (o «:» en la paleta)', categoria: 'Editor de archivos', donde: EN_EDITOR },
+  { id: 'ed-lateral', combos: ['Ctrl+B'], accion: 'Mostrar u ocultar la barra lateral', categoria: 'Editor de archivos', donde: EN_EDITOR },
+  { id: 'ed-explorador', combos: ['Ctrl+Shift+E'], accion: 'Explorador de archivos', categoria: 'Editor de archivos', donde: EN_EDITOR },
+  { id: 'ed-buscar-proyecto', combos: ['Ctrl+Shift+F'], accion: 'Buscar en todo el proyecto', categoria: 'Editor de archivos', donde: EN_EDITOR },
+  { id: 'ed-reemplazar-proyecto', combos: ['Ctrl+Shift+H'], accion: 'Reemplazar en todo el proyecto', categoria: 'Editor de archivos', donde: EN_EDITOR },
+  { id: 'ed-git', combos: ['Ctrl+Shift+G'], accion: 'Control de código (cambios de git y commit)', categoria: 'Editor de archivos', donde: EN_EDITOR },
+  { id: 'ed-cerrar', combos: ['Ctrl+W', 'Ctrl+F4'], accion: 'Cerrar la pestaña', categoria: 'Editor de archivos', donde: EN_EDITOR },
+  { id: 'ed-reabrir', combos: ['Ctrl+Shift+T'], accion: 'Reabrir la pestaña cerrada', categoria: 'Editor de archivos', donde: EN_EDITOR },
+  { id: 'ed-dividir', combos: ['Ctrl+\\'], accion: 'Dividir el editor (pasa la pestaña a la otra columna)', categoria: 'Editor de archivos', donde: EN_EDITOR, mostrar: 'Ctrl + \\' },
+  { id: 'ed-ajuste', combos: ['Alt+Z'], accion: 'Ajuste de línea', categoria: 'Editor de archivos', donde: EN_EDITOR },
+  { id: 'ed-previa', combos: ['Ctrl+Shift+V'], accion: 'Vista previa de Markdown al lado', categoria: 'Editor de archivos', donde: EN_EDITOR },
+  { id: 'ed-comentar', combos: ['Ctrl+/'], accion: 'Comentar o descomentar líneas', categoria: 'Editor de archivos', informativo: true },
   { id: 'ed-renombrar', combos: ['F2'], accion: 'Renombrar el archivo marcado', categoria: 'Editor de archivos', donde: 'Árbol de archivos', informativo: true },
   { id: 'ed-borrar', combos: ['Supr'], accion: 'Eliminar el archivo marcado', categoria: 'Editor de archivos', donde: 'Árbol de archivos', informativo: true }
 ]
 
 const POR_ID = new Map(ATAJOS_DEF.map((a) => [a.id, a]))
+
+/**
+ * Atajo del editor de archivos que activa la pulsación. Con el foco dentro del editor, estos ganan a los globales con la misma tecla
+ * (Ctrl+Shift+P, Ctrl+Shift+O, Ctrl+Shift+T, F1), como en VS Code; fuera del editor los globales siguen igual.
+ */
+export function atajoEditor(e: TeclaEvento): string | undefined {
+  for (const a of ATAJOS_DEF) if (a.donde === EN_EDITOR && !a.informativo && a.combos.some((c) => coincideCombo(e, c))) return a.id
+  return undefined
+}
 export const atajoDe = (id: string): DefAtajo | undefined => POR_ID.get(id)
 
 /** Lo mínimo que se lee de un KeyboardEvent (también vale para los de React y para pruebas). */

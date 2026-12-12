@@ -17,7 +17,7 @@ import {
   nuevaIdentidad,
   pruebaVinculacion
 } from '../src/shared/remoto-cripto'
-import { aplicarEvento, reducirEvento, turnoDesdeGuardado, turnoNuevo } from '../src/shared/remoto-turnos'
+import { aplicarEvento, encajeSecuencia, reducirEvento, turnoDesdeGuardado, turnoNuevo, turnoYaGuardado, unirTurnos, claveTurno, type TurnoRemoto } from '../src/shared/remoto-turnos'
 import { busAsistente } from '../src/main/remoto/bus'
 import type { ConexionRemota, DepsConexionRemota } from '../src/main/remoto/conexion'
 import { ServicioRemoto, type DepsRemoto } from '../src/main/remoto/servicio'
@@ -393,6 +393,63 @@ describe('ServicioRemoto', () => {
     expect(m.guardadas).toEqual([{ id: 's1', turnos: 2 }])
     const fin = cel.recibidos().find((x) => x.k === 'evt' && (x.datos as { evento: { tipo: string } }).evento?.tipo === 'fin')
     expect(fin).toBeTruthy()
+  })
+
+  it('numera los eventos por ejecución; la instantánea coincide con lo enviado; el fin de un subagente no la cierra', async () => {
+    const cel = await vinculado()
+    cel.mandar({ k: 'suscribir', activo: true })
+    await cel.pedir('enviar', { prompt: 'tarea', sesionId: 's1' })
+    const emitir = m.emisores[0]
+    const base = { ejecucionId: 'ej1', agente: 'asistente', profundidad: 0 }
+    emitir({ ...base, tipo: 'inicio', prompt: 'tarea' } as EventoAgente)
+    emitir({ ...base, tipo: 'texto', texto: 'Paso uno' } as EventoAgente)
+    emitir({ ...base, tipo: 'texto_delta', texto: 'Escribiendo' } as EventoAgente)
+    // Pedir el estado con texto agrupado pendiente: sale antes (con su número) y la instantánea ya lo incluye con ese número.
+    const snap = (await cel.pedir('ejecuciones')) as { datos: { seq: number; turno: TurnoRemoto }[] }
+    const numerados = () =>
+      (cel.recibidos().filter((x) => x.k === 'evt' && x.canal === 'asistente') as Extract<MensajeRemoto, { k: 'evt' }>[]).map((e) => e.datos as { n: number; evento: { tipo: string } })
+    expect(numerados().map((e) => e.n)).toEqual([1, 2, 3])
+    expect(numerados().at(-1)?.evento.tipo).toBe('texto_delta')
+    expect(snap.datos[0]).toMatchObject({ seq: 3, turno: { parcial: 'Escribiendo' } })
+    // Un subagente termina: la ejecución sigue viva y el turno en curso.
+    emitir({ ...base, agente: 'revisor', profundidad: 1, tipo: 'fin', resultado: { estado: 'completado', texto: '', mensajes: [], uso: { tokensEntrada: 0, tokensSalida: 0 }, pasos: 1 } } as EventoAgente)
+    emitir({ ...base, tipo: 'texto', texto: 'Sigo' } as EventoAgente)
+    await esperar(20)
+    const sigue = (await cel.pedir('ejecuciones')) as { datos: { seq: number; turno: TurnoRemoto }[] }
+    expect(sigue.datos).toHaveLength(1)
+    expect(sigue.datos[0]!.turno.estado).toBe('en_curso')
+    expect(numerados().map((e) => e.n)).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('secuencia y unión de turnos en el celular (puro)', () => {
+    expect(encajeSecuencia(undefined, undefined)).toBe('aplicar')
+    expect(encajeSecuencia(undefined, 1)).toBe('aplicar')
+    expect(encajeSecuencia(undefined, 4)).toBe('hueco')
+    expect(encajeSecuencia(3, 4)).toBe('aplicar')
+    expect(encajeSecuencia(3, 3)).toBe('repetido')
+    expect(encajeSecuencia(5, 2)).toBe('repetido')
+    expect(encajeSecuencia(3, 6)).toBe('hueco')
+    // Dos «continúa» seguidos: el guardado anterior no se confunde con el que está en marcha.
+    const anterior: TurnoRemoto = { ...turnoNuevo('continúa', 'ejA'), estado: 'completado', bloques: [{ t: 'texto', texto: 'respuesta vieja' }] }
+    const vivo: TurnoRemoto = { ...turnoNuevo('continúa', 'ejB'), estado: 'completado', bloques: [{ t: 'texto', texto: 'respuesta nueva' }] }
+    expect(turnoYaGuardado([anterior], vivo)).toBe(false)
+    expect(unirTurnos([anterior], [{ turno: vivo }]).vivos).toHaveLength(1)
+    const guardadoB: TurnoRemoto = { ...vivo }
+    const u = unirTurnos([anterior, guardadoB], [{ turno: vivo }])
+    expect(u.vivos).toHaveLength(0)
+    expect(u.guardados).toHaveLength(2)
+    // En curso: se ve en vivo y no la copia guardada a medias.
+    const enCurso = { turno: { ...turnoNuevo('x', 'ejC') } }
+    expect(unirTurnos([{ ...turnoNuevo('x', 'ejC'), estado: 'en_curso' }], [enCurso])).toEqual({ guardados: [], vivos: [enCurso] })
+    // Turno guardado: el ejecucionId sale de su evento «inicio».
+    expect(turnoDesdeGuardado({ prompt: 'p', estado: 'completado', eventos: [{ tipo: 'inicio', ejecucionId: 'ejZ', prompt: 'p' }] }).ejecucionId).toBe('ejZ')
+    // Lo guardado no trae ejecucionId (el escritorio no guarda el «inicio») pero sí mensajeId: misma clave y no se duplica en curso.
+    const guardadoSinId: TurnoRemoto = { ...turnoNuevo('y'), mensajeId: 'm1', estado: 'completado' }
+    const vivoConId = { turno: { ...turnoNuevo('y', 'ejD'), mensajeId: 'm1' } }
+    expect(claveTurno(guardadoSinId, 'g0')).toBe(claveTurno(vivoConId.turno, 'ejD'))
+    expect(unirTurnos([guardadoSinId], [vivoConId]).guardados).toEqual([])
+        // El fin de un subagente no termina el turno.
+    expect(aplicarEvento(turnoNuevo('p', 'e'), { ejecucionId: 'e', profundidad: 1, tipo: 'fin', estado: 'completado' }).estado).toBe('en_curso')
   })
 
   it('aprobar exige la contraseña del equipo, con bloqueo tras 5 fallos; rechazar no la pide', async () => {

@@ -39,7 +39,8 @@ function BotonesAccion({ acciones, clave }: { acciones: AccionChat[]; clave: str
           disabled={!chat || usado || chat.ocupado}
           title={a.mensaje}
           onClick={() => {
-            if (!chat || usado) return
+            // `pulsados` se mira además del estado: un doble clic antes de repintar no debe enviar dos veces.
+            if (!chat || usado || pulsados.has(clave)) return
             pulsados.set(clave, a.etiqueta)
             setElegida(a.etiqueta)
             chat.enviar(a.mensaje)

@@ -13,6 +13,9 @@ const PROTOCOLO = 1
 const VERSION = chrome.runtime.getManifest().version
 const MUNDO = 'odesk-ia'
 const LATIDO_MS = 20_000
+// Host nativo que registra Odesk: da el puerto y el secreto de cada Odesk abierto para emparejarse sin código.
+const HOST_NATIVO = 'com.odesk.chrome'
+const PAUSA_NATIVO_MS = 2 * 60_000
 
 // Métodos de DevTools que Odesk puede pedir. Nada de cookies, almacenamiento, descargas ni red con cuerpos.
 const METODOS = ['Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Input.insertText', 'Page.captureScreenshot', 'Page.getLayoutMetrics', 'Page.handleJavaScriptDialog', 'Runtime.evaluate']
@@ -80,6 +83,7 @@ const MOTIVOS = {
   codigo: 'Código incorrecto.',
   'sin-codigo': 'No hay ningún código en vigor: genera uno en Odesk (Proveedores de IA → Chrome).',
   intentos: 'Demasiados intentos: genera otro código en Odesk.',
+  vetada: 'Desemparejaste esta extensión en Odesk: para volver a usarla, empareja con un código.',
   protocolo: 'Esta extensión y Odesk no son de la misma versión: actualiza las dos.',
   tiempo: 'Odesk no respondió.',
   cerrado: 'Odesk cerró la conexión.'
@@ -94,15 +98,66 @@ async function fallar(r) {
   return ultimoError
 }
 
-/** Conecta (o empareja con `codigo`). Devuelve '' si quedó conectada, o el error. */
-async function conectar(codigo) {
-  if (conectando) return conectando
+/** Odesk abiertos en este equipo según el host nativo: `[{ puerto, secreto }]` (vacío si Odesk no lo registró). */
+async function odesksNativos() {
+  try {
+    const r = await chrome.runtime.sendNativeMessage(HOST_NATIVO, { t: 'odesks' })
+    return Array.isArray(r?.odesks) ? r.odesks.filter((o) => PUERTOS.includes(o?.puerto) && typeof o?.secreto === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Emparejamiento automático con el secreto del host nativo. No si el usuario desemparejó desde aquí (`manual`), y como mucho una vez
+ * cada `PAUSA_NATIVO_MS` salvo `forzar` (arranque, instalación, «Reintentar»): cada intento lanza un proceso.
+ * Devuelve '' si quedó conectada, o el motivo del último rechazo ('' sin rechazos → null).
+ */
+async function emparejarNativo(forzar) {
+  const { manual } = await local(['manual'])
+  if (manual) return null
+  const { ultimoNativo = 0 } = await chrome.storage.session.get(['ultimoNativo'])
+  if (!forzar && Date.now() - ultimoNativo < PAUSA_NATIVO_MS) return null
+  await chrome.storage.session.set({ ultimoNativo: Date.now() })
+  let motivo = null
+  for (const o of await odesksNativos()) {
+    let s
+    try {
+      s = await abrirSocket(o.puerto)
+    } catch {
+      continue
+    }
+    const respuesta = esperarRespuesta(s)
+    s.send(JSON.stringify({ t: 'emparejar', nativo: o.secreto, protocolo: PROTOCOLO, navegador: nombreNavegador(), version: VERSION }))
+    const r = await respuesta
+    if (r.t === 'bienvenida' && r.token) {
+      await chrome.storage.local.set({ puerto: o.puerto, token: r.token })
+      preparar(s)
+      return ''
+    }
+    s.close()
+    if (r.motivo === 'vetada' || r.motivo === 'protocolo') motivo = r.motivo
+  }
+  return motivo
+}
+
+/** Conecta (o empareja con `codigo`). Devuelve '' si quedó conectada, o el error. `forzarNativo`: probar ya el emparejamiento automático. */
+async function conectar(codigo, forzarNativo = false) {
+  // Un intento en marcha vale para quien solo quiere reconectar. Con código o forzando el nativo se espera a que acabe y se intenta
+  // de nuevo: si no, la reconexión automática tras «Desemparejar» (nativo en pausa) se tragaba el código o el «Reintentar».
+  while (conectando) {
+    const r = await conectando
+    if (!codigo && !forzarNativo) return r
+  }
   conectando = (async () => {
     if (!codigo && ws?.readyState === WebSocket.OPEN) return ''
     const { token, puerto } = await local(['token', 'puerto'])
     if (!token && !codigo) {
+      const nativo = await emparejarNativo(forzarNativo)
+      if (nativo === '') return ''
       estado = 'sin-emparejar'
-      return MOTIVOS['sin-codigo']
+      ultimoError = MOTIVOS[nativo] ?? ''
+      return ultimoError || MOTIVOS['sin-codigo']
     }
     estado = 'conectando'
     if (ws) {
@@ -136,6 +191,7 @@ async function conectar(codigo) {
         return fallar(r)
       }
       await chrome.storage.local.set({ puerto: p, ...(r.token ? { token: r.token } : {}) })
+      if (codigo) await chrome.storage.local.remove('manual')
       preparar(s)
       return ''
     }
@@ -172,6 +228,8 @@ function preparar(s) {
     void local(['token']).then(({ token }) => {
       estado = token ? 'desconectado' : 'sin-emparejar'
       if (token) programarReintento()
+      // Odesk olvidó el token (p. ej. se borraron sus datos): volver a emparejarse solo si se puede.
+      else void conectar()
     })
   }
   clearInterval(latido)
@@ -411,8 +469,8 @@ chrome.tabGroups.onRemoved.addListener(async (grupo) => {
 // Despertar periódico: si Odesk se abrió después que Chrome, se conecta solo.
 chrome.alarms.create('odesk-conectar', { periodInMinutes: 0.5 })
 chrome.alarms.onAlarm.addListener((a) => a.name === 'odesk-conectar' && void conectar())
-chrome.runtime.onStartup.addListener(() => void conectar())
-chrome.runtime.onInstalled.addListener(() => void conectar())
+chrome.runtime.onStartup.addListener(() => void conectar(undefined, true))
+chrome.runtime.onInstalled.addListener(() => void conectar(undefined, true))
 
 // ───────────────────────── Ventana emergente ─────────────────────────
 
@@ -435,7 +493,10 @@ chrome.runtime.onMessage.addListener((m, _remitente, responder) => {
         return { error: await conectar(String(m.codigo || '').replace(/\D/g, '')) }
       case 'reconectar':
         pausaReintento = 2000
-        return { error: await conectar() }
+        return { error: await conectar(undefined, true) }
+      case 'automatico':
+        await chrome.storage.local.remove('manual')
+        return { error: await conectar(undefined, true) }
       case 'compartir': {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
         if (!tab) return { error: 'No hay pestaña activa.' }
@@ -450,6 +511,7 @@ chrome.runtime.onMessage.addListener((m, _remitente, responder) => {
         return { error: '' }
       case 'olvidar':
         await chrome.storage.local.remove(['token', 'puerto'])
+        await chrome.storage.local.set({ manual: true })
         if (ws) ws.close()
         estado = 'sin-emparejar'
         return { error: '' }
@@ -461,10 +523,12 @@ chrome.runtime.onMessage.addListener((m, _remitente, responder) => {
   return true
 })
 
-// Diagnóstico desde las DevTools del service worker (chrome://extensions → «service worker»): odesk.emparejar('123456'), odesk.estado().
+// Diagnóstico desde las DevTools del service worker (chrome://extensions → «service worker»): odesk.emparejar('123456'),
+// odesk.automatico() (emparejamiento por el host nativo), odesk.estado().
 // Solo es accesible desde el contexto de la propia extensión.
 globalThis.odesk = {
   emparejar: (codigo) => conectar(String(codigo).replace(/\D/g, '')),
+  automatico: async () => (await chrome.storage.local.remove('manual'), conectar(undefined, true)),
   estado: () => ({ estado, error: ultimoError, depurando: [...depurando] })
 }
 

@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { EstadoChrome, NombreOperacionChrome, OperacionesChrome } from '@shared/chrome'
+import { URL_TIENDA_CHROME, type EstadoChrome, type NombreOperacionChrome, type OperacionesChrome } from '@shared/chrome'
 import type { PuenteChrome } from './puente'
 
 /** Carpeta de la extensión: junto a la app empaquetada (`extraResources`) o en el repositorio en desarrollo. */
@@ -8,6 +8,10 @@ export function carpetaExtension(o: { empaquetada: boolean; recursos: string; ru
   const empaquetada = join(o.recursos, 'extension-chrome')
   return o.empaquetada && existsSync(empaquetada) ? empaquetada : join(o.rutaApp, 'extension')
 }
+
+/** Navegadores en los que quedó registrado el host nativo (lo fija `index.ts` al arrancar). */
+let navegadoresNativos: string[] = []
+export const fijarNavegadoresNativos = (lista: string[]): void => void (navegadoresNativos = lista)
 
 export async function estadoChrome(p: PuenteChrome, carpeta: string): Promise<EstadoChrome> {
   const d = await p.leerDatos()
@@ -24,6 +28,8 @@ export async function estadoChrome(p: PuenteChrome, carpeta: string): Promise<Es
     pestanas: p.conectado ? p.pestanas : [],
     sitios: [...d.sitios].sort(),
     carpetaExtension: carpeta,
+    nativo: navegadoresNativos,
+    ...(URL_TIENDA_CHROME ? { tienda: URL_TIENDA_CHROME } : {}),
     ...(p.error ? { error: p.error } : {})
   }
 }
@@ -31,7 +37,7 @@ export async function estadoChrome(p: PuenteChrome, carpeta: string): Promise<Es
 /** Operaciones del panel «Chrome» (canal `chrome:operar`). Todo se valida aquí: el renderer no es de fiar. */
 export async function ejecutarOperacionChrome(
   p: PuenteChrome,
-  d: { carpeta: string; abrirCarpeta: (ruta: string) => Promise<unknown> },
+  d: { carpeta: string; abrirCarpeta: (ruta: string) => Promise<unknown>; abrirUrl?: (url: string) => Promise<unknown> },
   op: NombreOperacionChrome,
   entrada: unknown
 ): Promise<OperacionesChrome[NombreOperacionChrome]['salida']> {
@@ -56,6 +62,9 @@ export async function ejecutarOperacionChrome(
       break
     case 'abrirCarpeta':
       await d.abrirCarpeta(d.carpeta)
+      break
+    case 'abrirTienda':
+      if (URL_TIENDA_CHROME && d.abrirUrl) await d.abrirUrl(URL_TIENDA_CHROME)
       break
     default:
       throw new Error(`Operación de Chrome desconocida: ${String(op)}`)

@@ -43,6 +43,18 @@ Métodos: `info`, `proyectos`, `conversaciones`, `transcripcion`, `ejecuciones`,
 
 Los eventos del Asistente viajan reducidos (`reducirEvento`): sin entradas enormes, resultados de herramientas recortados, trozos de texto agrupados cada 120 ms. Celular y PC arman los turnos con el mismo `aplicarEvento`.
 
+### Conversaciones largas: `transcripcion` paginada
+
+El relevo admite sobres de 512 KB, y el sobre va cifrado y en base64 (×4/3). Antes el tope de la respuesta se medía en caracteres (400 000). Con acentos y emojis el sobre pasaba de ese límite, y el celular solo mostraba «La respuesta es demasiado grande.». Ahora todo se mide en **bytes UTF-8** (`remoto-turnos.ts#bytesUtf8`, `servicio.ts#pesoJson`):
+
+- `transcripcion {sesionId, antes?, desde?}` devuelve `{turnos, indices, antes?, total, viva?}`. `paginarTurnos` llena una página hacia atrás, desde el final (o desde `antes`), hasta `MAX_PAGINA_TRANSCRIPCION` (200 000 bytes) o `MAX_TURNOS_PAGINA` (30). `indices` son las posiciones estables en la transcripción guardada: los turnos descartados se saltan sin mover los índices. `antes` es el cursor para pedir la página anterior y falta si ya no hay más. `desde` pide desde un índice concreto, para que una relectura conserve lo que ya se ve. Con `antes` no se manda la ejecución en vivo.
+- Un turno que no cabe solo se aligera (`aligerarTurno`): los resultados se acortan a 300 caracteres, se quitan los pasos de herramienta más antiguos con un aviso de cuántos se omiten y se acortan los textos. `ejecuciones` también sale aligerada (`vistaLigera`). La respuesta de `operar` se mide igual (`MAX_RESPUESTA` = 340 000 bytes).
+- **Celular** (`chat-screen.tsx`): pide la última página. Al releer usa `desde` con el primer índice de la página actual; si la nueva empieza más tarde, los turnos que se veían pasan a «anteriores». Para cargar los anteriores hay que subir hasta arriba o pulsar «Ver mensajes anteriores» (`chat-anteriores`). Tras cargar una página no se pide otra hasta que la persona vuelva a desplazarse hacia arriba (si no, se encadenaban todas). La lista conserva lo que se estaba leyendo con `maintainVisibleContentPosition`. En web esa opción no existe, así que se ancla a mano con `scrollToIndex`. Exportar a Markdown solo incluye lo cargado.
+- **Pantalla de carga** (celular y escritorio): la conversación no se enseña hasta que llegó, se pintó y está abajo del todo.
+  - En el celular, el overlay `chat-cargando` sigue visible mientras `onContentSizeChange` siga creciendo. Se quita tras 180 ms sin cambios, con un respaldo a los 3 s.
+  - En el escritorio, `useAgente.abriendo` vale `'cargando'`, luego `'pintando'`, y por último `terminarApertura`. `ChatAgente` baja al final en cada fotograma hasta que la altura no cambia en 200 ms (tope 3 s). El hilo solo pinta los últimos `TURNOS_VISIBLES` (40) turnos; «Mostrar mensajes anteriores» añade 40 más y conserva la posición. La búsqueda (Ctrl+F) amplía la ventana si la coincidencia está oculta.
+- Probado con 400 turnos (6,5 MB con acentos): el celular abre en ~1 s y el escritorio en ~0,4 s, y en los dos se puede seguir escribiendo (`tests/remoto-paginacion.test.ts`).
+
 ## Gestión desde el celular
 
 El método `herramienta` expone `HERRAMIENTAS_APP` (las mismas que usa la IA por el MCP `odesk`) y la app móvil construye encima sus pantallas (`terminal-desk-mobile/src/features/remoto/herramientas.ts`: interpreta el JSON del resultado y, ante `confirmar`, pide la contraseña con un modal común y reintenta):

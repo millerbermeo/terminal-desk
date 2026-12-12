@@ -49,6 +49,11 @@ export interface EjecucionRemota {
   inicio: number
   /** Solicitudes de aprobación esperando respuesta (con lo necesario para mostrarlas en el celular). */
   pendientes: SolicitudPendiente[]
+  /**
+   * Número del último evento de esta ejecución que refleja `turno` (cada evento del canal `asistente` lleva el suyo en `n`, 1, 2…).
+   * Con él el celular descarta lo repetido y detecta lo perdido (y entonces pide el estado completo). Ausente en escritorios antiguos.
+   */
+  seq?: number
 }
 
 export interface SolicitudPendiente {

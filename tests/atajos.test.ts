@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ATAJOS_DEF, atajoGlobal, coincide, coincideCombo, formatearCombo, type TeclaEvento } from '@shared/atajos'
+import { ATAJOS_DEF, EN_EDITOR, atajoGlobal, coincide, coincideCombo, formatearCombo, type TeclaEvento } from '@shared/atajos'
 
 const t = (key: string, o: Partial<TeclaEvento> = {}): TeclaEvento => ({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...o })
 
@@ -31,7 +31,7 @@ describe('atajos', () => {
     const vistos = new Map<string, string>()
     for (const a of ATAJOS_DEF.filter((x) => !x.informativo))
       for (const c of a.combos) {
-        const k = `${a.donde ? 'chat' : 'global'}|${c}`
+        const k = `${a.donde === EN_EDITOR ? 'editor' : a.donde ? 'chat' : 'global'}|${c}`
         expect(vistos.get(k), `${c} repetido en ${a.id}`).toBeUndefined()
         vistos.set(k, a.id)
       }

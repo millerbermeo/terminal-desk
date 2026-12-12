@@ -11,6 +11,8 @@ export type ResultadoLeer =
   | { ok: true; contenido: string; mtimeMs: number; bytes: number }
   | { ok: false; motivo: 'binario' | 'demasiado-grande' | 'no-utf8' | 'no-existe' | 'no-es-archivo'; bytes?: number }
 
+export type ResultadoImagen = { ok: true; url: string; bytes: number } | { ok: false; motivo: 'no-es-imagen' | 'demasiado-grande' | 'no-existe' }
+
 export type ResultadoGuardar =
   | { ok: true; mtimeMs: number }
   | { ok: false; motivo: 'conflicto' | 'protegido' | 'demasiado-grande' | 'no-existe'; mtimeMs?: number; mensaje?: string }

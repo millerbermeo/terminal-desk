@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { atajoGlobal } from '@shared/atajos'
+import { atajoEditor, atajoGlobal } from '@shared/atajos'
 
 /**
  * Atajos de toda la app. Escucha en la fase de captura de `window`, antes que xterm o los campos de texto, y si la pulsación es de un atajo
@@ -13,6 +13,8 @@ export function useAtajosGlobales(acciones: Record<string, () => void>): void {
       if (e.isComposing || e.repeat) return
       const id = atajoGlobal(e)
       if (!id) return
+      // Dentro del editor de archivos, sus atajos (Ctrl+Shift+P, Ctrl+Shift+O, Ctrl+Shift+T, F1…) son suyos.
+      if (e.target instanceof Element && e.target.closest('.ed, .ed-paleta') && atajoEditor(e)) return
       const accion = ref.current[id]
       if (!accion) return
       e.preventDefault()

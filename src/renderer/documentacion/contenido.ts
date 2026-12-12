@@ -119,7 +119,7 @@ export const SECCIONES: Seccion[] = [
     donde: 'Barra lateral (lista) · «Configurar proyectos» al pie',
     paraQue: [
       'Abrir de una vez todas las terminales de un producto, cada una en su carpeta.',
-      'Activar agentes y skills para todo un grupo en lugar de proyecto por proyecto.',
+      'Activar skills para todo un grupo en lugar de proyecto por proyecto.',
       'Dar contexto a la IA: el asistente de un proyecto trabaja confinado a su carpeta.'
     ],
     pasos: [
@@ -173,11 +173,29 @@ export const SECCIONES: Seccion[] = [
         titulo: 'Historial y rendimiento',
         items: [
           'Cada terminal guarda hasta 512 KB de salida, que se repinta al adjuntarla en otra ventana o panel.',
-          'La rejilla respeta un mínimo de 260×150 px por terminal al dibujar, pero guarda tus proporciones.'
+          'La rejilla respeta un mínimo de 260×150 px por terminal al dibujar, pero guarda tus proporciones.',
+          'Cada terminal conserva 10.000 líneas para desplazarte hacia atrás.'
+        ]
+      },
+      {
+        titulo: 'Funciones de terminal profesional (bash y zsh)',
+        items: [
+          'Marca de cada comando a la izquierda: verde si terminó bien, roja si falló. Ctrl+C (código 130) no cuenta como fallo.',
+          'Si un comando falla, aparece su código y duración con «Explicar con IA», que manda el comando y su salida al Asistente del proyecto con las credenciales tapadas.',
+          'Las rutas de archivos del proyecto que salen en la salida (src/a.ts:12) se abren en el editor con un clic.',
+          'Pegar varias líneas o un comando peligroso (rm -rf, sudo, curl | sh…) pide confirmación antes de escribirlo.',
+          'Si un comando tarda 30 s o más y no estás mirando esa terminal, llega un aviso del sistema al terminar.',
+          'Arrastra archivos sobre la terminal para escribir su ruta.',
+          'Menú contextual: copiar la salida del último comando o toda la salida, guardarla en un archivo e ir al comando anterior o siguiente.',
+          'Funciona con tu ~/.bashrc o ~/.zshrc de siempre. Para desactivarlo, arranca la app con ODESK_SIN_INTEGRACION_SHELL=1.'
         ]
       }
     ],
     atajos: [
+      { tecla: 'Ctrl+Shift+F', que: 'Buscar en la salida (Enter / Mayús+Enter: siguiente / anterior, Esc: cerrar)' },
+      { tecla: 'Ctrl+↑ / Ctrl+↓', que: 'Ir al comando anterior / siguiente' },
+      { tecla: 'Ctrl+= / Ctrl+- / Ctrl+0', que: 'Letra más grande / más pequeña / normal (todas las terminales)' },
+      { tecla: 'Ctrl+Shift+C / Ctrl+Shift+V', que: 'Copiar / pegar' },
       { tecla: 'Ctrl+R', que: 'Recarga el renderer (cierra las terminales de la ventana)' },
       { tecla: 'Clic central en una pestaña', que: 'Pedir cerrarla' },
       { tecla: 'F12', que: 'Herramientas de desarrollo (también en las ventanas del navegador)' }
@@ -187,28 +205,33 @@ export const SECCIONES: Seccion[] = [
 
   {
     id: 'ventanas',
-    titulo: 'Separar y devolver pestañas',
+    titulo: 'Separar y devolver pestañas, celdas o una sola pestaña de celda',
     icono: 'ventana',
     categoria: 'Terminales',
-    gancho: 'Lleva una pestaña a otra ventana (o a otro monitor) sin reiniciar nada',
+    gancho: 'Lleva una pestaña o una sola celda a otra ventana (o a otro monitor) sin reiniciar nada',
     resumen:
-      'Una pestaña se puede sacar a una ventana propia del sistema. No se reinician los procesos: se transfieren las terminales vivas a la ventana nueva, con su historial repintado.',
-    donde: 'Botón de ventana en cada pestaña · arrastrar la pestaña fuera de la barra',
+      'Una pestaña entera, o una sola celda de proyecto, se puede sacar a una ventana propia del sistema y volver a juntarla después. No se reinician los procesos: se transfieren las terminales vivas a la ventana nueva, con su historial repintado, aunque estén ejecutando algo.',
+    donde: 'Botón de ventana en cada pestaña · arrastrar la pestaña fuera de la barra · botón de ventana en la cabecera de cada celda · ↗ al pasar por encima de Terminal, Asistente o Archivos de una celda',
     paraQue: [
       'Poner los logs en un segundo monitor mientras editas en el principal.',
-      'Aislar un grupo de proyectos en su propia ventana sin perder lo que ya estaba corriendo.'
+      'Aislar un grupo de proyectos en su propia ventana sin perder lo que ya estaba corriendo.',
+      'Sacar solo el backend que está compilando o sirviendo a otro monitor y devolverlo a su grupo cuando acabes.'
     ],
     pasos: [
-      { titulo: '1. Separar', texto: 'Pulsa el icono de ventana en la pestaña, o arrástrala hacia abajo fuera de la barra y suelta donde quieras que aparezca.' },
+      { titulo: '1. Separar', texto: 'Pulsa el icono de ventana en la pestaña (o arrástrala hacia abajo fuera de la barra) para llevarla entera; el de la cabecera de una celda se lleva solo esa celda, con sus pestañas duplicadas.' },
       { titulo: '2. Trabajar igual', texto: 'La ventana separada tiene su rejilla y sus pestañas de celda; las confirmaciones de la IA siguen llegando a un único modal.' },
-      { titulo: '3. Devolver', texto: 'Desde la ventana separada, «Devolver» reasigna las terminales a la ventana principal y se cierra.' }
+      { titulo: '3. Devolver', texto: 'Desde la ventana separada, «Devolver» reasigna las terminales a la ventana principal y se cierra. Una celda vuelve a la pestaña de su grupo, en el sitio que tenía (si cerraste esa pestaña, se crea otra). Cerrar la ventana separada con la ✕ hace lo mismo: no mata lo que se está ejecutando.' }
     ],
     bloques: [
       {
         titulo: 'Detalles',
         items: [
           'El botón de separar se desactiva hasta que todas las terminales de la pestaña tengan proceso creado.',
-          'La terminal conserva su proceso al separarla; la conversación del asistente de esa celda, en cambio, se reinicia.',
+          'La terminal conserva su proceso al separarla, esté o no ejecutando algo, y el Asistente de la celda conserva su conversación.',
+          'Con el Asistente de la celda trabajando no se separa ni se devuelve (la tarea se cortaría): espera a que termine o detenla.',
+          'Una sola pestaña de la celda (Terminal, Asistente o Archivos, también las duplicadas) se separa con su ↗: en la celda queda un aviso en su sitio y vuelve ahí con «Devolver» o al cerrar su ventana.',
+          'Cerrar el padre cierra sus hijas: al cerrar una celda se cierran sus pestañas sueltas, y al cerrar una pestaña, las celdas y pestañas que se separaron de ella (con sus procesos).',
+          'Las ventanas separadas se agrandan, achican y maximizan como cualquier ventana (mínimo 420 × 280); se abren del tamaño que tenía la celda.',
           'La salida de una terminal solo viaja a la ventana que la posee, así que nada se duplica.'
         ]
       }
@@ -227,19 +250,19 @@ export const SECCIONES: Seccion[] = [
     donde: 'Botón ✦ junto a cada proyecto de la barra lateral',
     paraQue: [
       'Usar Claude Code con la configuración del proyecto sin escribir el comando a mano.',
-      'Que el CLI arranque ya con los agentes y skills que tengas activados para ese proyecto o grupo.',
+      'Que el CLI arranque ya con las skills que tengas activadas para ese proyecto o grupo.',
       'Darle acceso a tus tareas, git y GitHub de la app mediante el servidor MCP odesk.'
     ],
     pasos: [
       { titulo: '1. Elegir proveedor', texto: 'El menú ✦ lista los proveedores configurados y el «Asistente integrado». Un proveedor con «?» no se encontró en el PATH de la app.' },
-      { titulo: '2. La app prepara el entorno', texto: 'Si el binario es claude y la terminal tiene proyecto, se genera un plugin con tus agentes, skills y el servidor MCP de la app, y se añade --plugin-dir. Además, toda terminal de Claude Code y el Asistente cargan Caveman (respuestas comprimidas, menos tokens), que la app descarga de GitHub y mantiene actualizado sola. Nada se escribe en el repositorio del proyecto.' },
+      { titulo: '2. La app prepara el entorno', texto: 'Si el binario es claude y la terminal tiene proyecto, se genera un plugin con tus skills y el servidor MCP de la app, y se añade --plugin-dir. Además, toda terminal de Claude Code y el Asistente cargan Caveman (respuestas comprimidas, menos tokens), que la app descarga de GitHub y mantiene actualizado sola. Nada se escribe en el repositorio del proyecto.' },
       { titulo: '3. Trabajar', texto: 'Es el CLI real: mismos comandos, misma sesión. La app no interfiere en la conversación.' }
     ],
     bloques: [
       {
         titulo: 'Importante',
         items: [
-          'Una terminal normal, o un claude escrito a mano, no carga los agentes de la biblioteca: hace falta abrirla con ✦.',
+          'Una terminal normal, o un claude escrito a mano, no carga las skills de la biblioteca: hace falta abrirla con ✦.',
           'El plugin se genera en ~/.odesk-agent/sesiones/<proyecto>-<hash>/ y es inmutable por contenido (mismo contenido, misma carpeta).',
           'Las herramientas de tareas, git y GitHub llegan por el servidor MCP odesk, que necesita la app abierta.'
         ]
@@ -577,20 +600,20 @@ export const SECCIONES: Seccion[] = [
 
   {
     id: 'agentes-skills',
-    titulo: 'Agentes y skills',
+    titulo: 'Skills',
     icono: 'agente',
     categoria: 'Asistente de IA',
-    gancho: 'Biblioteca de subagentes y skills de Claude Code, activables por grupo o proyecto',
+    gancho: 'Biblioteca de skills de Claude Code, activables por grupo o proyecto',
     resumen:
-      'Una biblioteca de recursos (agentes y skills de Claude Code) que puede ser compartida o propia de un proyecto. Al abrir una terminal ✦ con Claude en un proyecto, la app empaqueta los recursos activos como plugin y se los pasa al CLI.',
-    donde: 'Pantalla «Agentes y skills» (barra lateral)',
+      'Una biblioteca de skills de Claude Code (instrucciones que Claude carga cuando la tarea las necesita) que puede ser compartida o propia de un proyecto. Al abrir una terminal ✦ con Claude en un proyecto, y en el Asistente, la app las empaqueta como plugin y se las pasa al CLI. Los subagentes no se configuran: Claude crea los suyos cuando una tarea lo necesita.',
+    donde: 'Pantalla «Skills» (barra lateral)',
     paraQue: [
-      'Reutilizar los mismos subagentes y skills en todos los proyectos de un grupo.',
+      'Reutilizar las mismas skills en todos los proyectos de un grupo.',
       'Dar a cada proyecto los suyos sin tocar su repositorio.',
       'Evitar copiar y pegar carpetas .claude entre repos.'
     ],
     pasos: [
-      { titulo: '1. Crea el recurso', texto: 'En la biblioteca: un agente o una skill, compartido o ligado a un proyecto.' },
+      { titulo: '1. Crea la skill', texto: 'En la biblioteca: compartida o ligada a un proyecto. La descripción dice CUÁNDO usarla («Úsala al…»); «Usar plantilla» da un esqueleto de pasos, reglas y comprobación.' },
       { titulo: '2. Actívalo', texto: 'Por grupo (lo heredan sus proyectos) o por proyecto concreto.' },
       { titulo: '3. Ábrelo con ✦', texto: 'Solo las terminales abiertas con un proveedor cuyo binario sea claude y con proyecto cargan el plugin generado.' }
     ],
@@ -600,7 +623,8 @@ export const SECCIONES: Seccion[] = [
         items: [
           'El plugin se genera en ~/.odesk-agent/sesiones/<proyecto>-<hash>/ y lleva también el .mcp.json del servidor odesk (tareas, git y GitHub).',
           'Nada se escribe en el repositorio del proyecto.',
-          'Una terminal normal o un claude escrito a mano no cargan la biblioteca.'
+          'Una terminal normal o un claude escrito a mano no cargan la biblioteca.',
+          'Subagentes: el Asistente los crea solo con la herramienta Agent (general-purpose o Explore) cuando una tarea tiene cuerpo, y van con Sonnet (ODESK_MODELO_AGENTES lo cambia).'
         ]
       }
     ],
@@ -949,9 +973,9 @@ export const SECCIONES: Seccion[] = [
     titulo: 'Editor de archivos',
     icono: 'archivo',
     categoria: 'Herramientas',
-    gancho: 'Mini editor con árbol del proyecto, marcas de git y guardado automático',
+    gancho: 'Editor al estilo de VS Code: explorador, buscar en el proyecto, git, paleta y dos columnas',
     resumen:
-      'Cada celda de un proyecto tiene una pestaña «Archivos»: el árbol del proyecto y un editor con resaltado, búsqueda y pestañas. Todo el acceso pasa por el proceso principal y queda confinado a la carpeta del proyecto.',
+      'Cada celda de un proyecto tiene una pestaña «Archivos» que funciona como VS Code: barra de actividad (Explorador, Buscar, Control de código), pestañas con vista previa, paleta de comandos, migas de pan, barra de estado, minimapa, marcas de git en el margen, diff contra HEAD, dos columnas y vista previa de Markdown e imágenes. Todo el acceso pasa por el proceso principal y queda confinado a la carpeta del proyecto.',
     donde: 'Celda de un proyecto → pestaña «Archivos»',
     paraQue: [
       'Tocar un archivo rápido sin cambiar de aplicación.',
@@ -959,10 +983,13 @@ export const SECCIONES: Seccion[] = [
       'Editar .env y claves (son tuyos; el agente tiene prohibido leerlos).'
     ],
     pasos: [
-      { titulo: '1. Navega', texto: 'El árbol carga las carpetas al desplegarlas, sin .git ni node_modules, con insignia por tipo y marcas de git (M, A, D, R, U, C; las carpetas con cambios llevan un punto).' },
-      { titulo: '2. Edita', texto: 'Resaltado para TypeScript/JavaScript (con JSX), JSON, CSS, HTML, Markdown y Python; números de línea, buscar y reemplazar (Ctrl+F), plegado y varias pestañas (clic central o ✕ para cerrar).' },
-      { titulo: '3. Guarda', texto: 'Guardado automático un segundo después de dejar de escribir (Ctrl+S guarda al instante); la pestaña muestra ● mientras hay cambios sin guardar. Se puede desactivar: un servidor con recarga en caliente se reinicia con cada guardado.' },
-      { titulo: '4. Si cambia en disco', texto: 'Si el archivo abierto no tiene cambios tuyos, se actualiza solo; si los tiene, puedes cargar el del disco o conservar los tuyos. Nunca se pisa en silencio.' }
+      { titulo: '1. Navega', texto: 'El explorador carga las carpetas al desplegarlas, sin .git ni node_modules, con icono por tipo de archivo y marcas de git (M, A, D, R, U, C). Un clic abre el archivo en vista previa (pestaña en cursiva, la siguiente la sustituye); doble clic o editarlo la deja fija. Arrastra un archivo o carpeta sobre otra carpeta para moverlo. Ctrl+B oculta o muestra la barra lateral.' },
+      { titulo: '2. Busca y salta', texto: 'Ctrl+P busca un archivo por nombre. En esa misma paleta, «>» (o Ctrl+Shift+P / F1) son los comandos, «@» (o Ctrl+Shift+O) los símbolos del archivo y «:» (o Ctrl+G) ir a una línea. Ctrl+Shift+F busca en todo el proyecto, con mayúsculas, palabra completa, regex, archivos a incluir o excluir y reemplazar en todos con vista previa.' },
+      { titulo: '3. Edita', texto: 'Resaltado de ~150 lenguajes, buscar y reemplazar en el archivo (Ctrl+F / Ctrl+H), comentar (Ctrl+/), minimapa, ajuste de línea (Alt+Z) y tamaño de letra desde la paleta. Las migas de pan muestran la ruta; la barra de estado, la rama, la línea y columna (clic = ir a línea), la selección, la sangría, el fin de línea y el lenguaje.' },
+      { titulo: '4. Git y columnas', texto: 'Las barras de color del margen marcan lo añadido, cambiado o quitado respecto a HEAD. Ctrl+Shift+G abre «Control de código»: cambios preparados y sin preparar, diff lado a lado contra HEAD y commit (Ctrl+Enter). Ctrl+\\ pasa la pestaña a la otra columna (un archivo vive en una sola). Ctrl+Shift+V abre la vista previa de un Markdown al lado; las imágenes se ven con zoom.' },
+      { titulo: '5. Pestañas', texto: 'Clic derecho en una pestaña: cerrar las otras, las de la derecha, las guardadas o todas. Ctrl+W cierra y Ctrl+Shift+T reabre la última cerrada.' },
+      { titulo: '6. Guarda', texto: 'Guardado automático un segundo después de dejar de escribir (Ctrl+S guarda al instante); la pestaña muestra ● mientras hay cambios sin guardar. Se puede desactivar: un servidor con recarga en caliente se reinicia con cada guardado.' },
+      { titulo: '7. Si cambia en disco', texto: 'Si el archivo abierto no tiene cambios tuyos, se actualiza solo; si los tiene, puedes cargar el del disco o conservar los tuyos. Nunca se pisa en silencio.' }
     ],
     bloques: [
       {
@@ -971,8 +998,10 @@ export const SECCIONES: Seccion[] = [
           'No se abren binarios, archivos de más de 1 MB ni archivos que no estén en UTF-8 (se explica el motivo).',
           'No se escribe en .git ni en node_modules.',
           'Se rechazan .., rutas absolutas y enlaces simbólicos que escapen del proyecto; los guardados son atómicos y conservan los permisos.',
-          'Clic derecho: nuevo archivo, nueva carpeta, renombrar, copiar ruta relativa y mover a la papelera (recuperable).',
-          'En celdas estrechas (< 560 px) el árbol pasa a un cajón que se abre con ☰.'
+          'Clic derecho: nuevo archivo, nueva carpeta, renombrar, abrir a un lado, comparar con HEAD, copiar rutas y mover a la papelera (recuperable).',
+          'Con el foco en el editor, sus atajos ganan a los de la app con la misma tecla (Ctrl+Shift+P, Ctrl+Shift+O, Ctrl+Shift+T, F1); fuera del editor siguen igual.',
+          'Reemplazar en el proyecto guarda cada archivo en el historial local (se puede restaurar). La búsqueda respeta .gitignore, solo mira texto de hasta 1 MB y se corta a las 2000 coincidencias.',
+          'En celdas estrechas (< 560 px) la barra lateral pasa a un cajón que se abre desde la barra de actividad y se cierra al abrir un archivo.'
         ]
       }
     ],
@@ -1077,7 +1106,7 @@ export const SECCIONES: Seccion[] = [
       { titulo: 'El asistente dice que falta la clave', texto: 'El modo «api» necesita ANTHROPIC_API_KEY (del entorno o del proveedor claude). El modo suscripción necesita sesión de Claude (claude auth login).' },
       { titulo: 'No hay flujos ni grupos', texto: 'Son del modo «api»: en suscripción no están disponibles.' },
       { titulo: 'Las terminales desaparecieron al recargar', texto: 'Recargar la ventana mata sus procesos: es lo esperado, no un fallo.' },
-      { titulo: 'El agente no carga mis agentes o skills', texto: 'Solo se cargan en terminales abiertas con ✦ y un proveedor claude, y con el recurso activado para ese proyecto o grupo.' },
+      { titulo: 'Claude no carga mis skills', texto: 'Solo se cargan en terminales abiertas con ✦ y un proveedor claude (y en el Asistente), y con la skill activada para ese proyecto o grupo.' },
       { titulo: 'Las herramientas de tareas fallan desde el CLI', texto: 'El servidor MCP no tiene datos propios: necesita Odesk Code abierto para hablar con él.' },
       { titulo: 'git pide contraseña y falla', texto: 'La app no puede pedir contraseñas: usa una clave SSH con ssh-agent, un credential helper, o conecta GitHub con un token (https funciona entonces sin configurar nada).' },
       { titulo: 'El token de GitHub se pierde al cerrar', texto: 'Tu sistema no ofrece un llavero seguro, así que el token solo vive en memoria. Instala un gestor de claves del escritorio o vuelve a pegarlo cada sesión.' }

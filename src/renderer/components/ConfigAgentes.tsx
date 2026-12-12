@@ -4,7 +4,7 @@ import type { RecursoCarpeta } from '@shared/ipc'
 import type { SugerenciaRecurso } from '@shared/sugerencias-agentes'
 import { activosDe } from '@shared/agentes'
 import { EstadoVacio } from './EstadoVacio'
-import { IconoAgente, IconoBasura, IconoBuscar, IconoCarpeta, IconoChevron, IconoChispa, IconoLapiz, IconoMas, IconoRayo } from './Iconos'
+import { IconoBasura, IconoBuscar, IconoCarpeta, IconoChevron, IconoChispa, IconoLapiz, IconoMas, IconoRayo } from './Iconos'
 import { ModalConfirmar } from './ModalConfirmar'
 import { ModalRecurso } from './ModalRecurso'
 import { CopiarConfig } from './CopiarConfig'
@@ -17,21 +17,20 @@ interface Props {
 }
 
 type Destino = { tipo: 'grupo' | 'proyecto'; id: string }
-type FiltroTipo = 'todos' | TipoRecurso
 type FiltroAmbito = 'todos' | 'compartido' | 'proyecto'
 
 const sinAcentos = (t: string): string => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
 const plural = (n: number, uno: string, varios: string): string => `${n} ${n === 1 ? uno : varios}`
 const coincide = (r: Recurso, palabras: string[]): boolean => {
   if (!palabras.length) return true
-  const texto = sinAcentos([r.nombre, r.descripcion, r.modelo, r.herramientas?.join(' '), r.contenido].filter(Boolean).join(' '))
+  const texto = sinAcentos([r.nombre, r.descripcion, r.contenido].filter(Boolean).join(' '))
   return palabras.every((w) => texto.includes(w))
 }
 
-/** Icono con fondo de color según el tipo: el agente en índigo, la skill en violeta. */
-const Ficha = ({ tipo, chica }: { tipo: TipoRecurso; chica?: boolean }) => (
-  <span className={`ak-ficha ak-${tipo}${chica ? ' chica' : ''}`} aria-hidden>
-    {tipo === 'agente' ? <IconoAgente /> : <IconoChispa />}
+/** Icono de skill (violeta). Los subagentes ya no se configuran: los crea Claude cuando los necesita. */
+const Ficha = ({ chica }: { tipo?: TipoRecurso; chica?: boolean }) => (
+  <span className={`ak-ficha ak-skill${chica ? ' chica' : ''}`} aria-hidden>
+    <IconoChispa />
   </span>
 )
 
@@ -50,7 +49,6 @@ function Segmentos<T extends string>({ valor, opciones, onCambio, etiqueta }: { 
 export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
   const [pestana, setPestana] = useState<'biblioteca' | 'activacion'>('biblioteca')
   const [busca, setBusca] = useState('')
-  const [filtroTipo, setFiltroTipo] = useState<FiltroTipo>('todos')
   const [filtroAmbito, setFiltroAmbito] = useState<FiltroAmbito>('todos')
   const [buscaDestino, setBuscaDestino] = useState('')
   const [buscaActivos, setBuscaActivos] = useState('')
@@ -102,8 +100,7 @@ export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
 
   const nombreProyecto = (id?: string): string => datos.proyectos.find((p) => p.id === id)?.nombre ?? 'proyecto eliminado'
   const recursos = biblioteca.recursos
-  const nAgentes = recursos.filter((r) => r.tipo === 'agente').length
-  const nSkills = recursos.length - nAgentes
+  const nSkills = recursos.length
   const nCompartidos = recursos.filter((r) => r.ambito === 'compartido').length
 
   // En cuántos grupos y proyectos está activo cada recurso compartido
@@ -124,12 +121,11 @@ export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
   // ------------------------------------------------------------ biblioteca
   const palabras = sinAcentos(busca).split(/\s+/).filter(Boolean)
   const filtrados = recursos.filter(
-    (r) => (filtroTipo === 'todos' || r.tipo === filtroTipo) && (filtroAmbito === 'todos' || r.ambito === filtroAmbito) && coincide(r, palabras)
+    (r) => (filtroAmbito === 'todos' || r.ambito === filtroAmbito) && coincide(r, palabras)
   )
-  const hayFiltro = palabras.length > 0 || filtroTipo !== 'todos' || filtroAmbito !== 'todos'
+  const hayFiltro = palabras.length > 0 || filtroAmbito !== 'todos'
   const limpiarFiltros = (): void => {
     setBusca('')
-    setFiltroTipo('todos')
     setFiltroAmbito('todos')
   }
 
@@ -151,7 +147,7 @@ export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
           <Ficha tipo={r.tipo} />
           <div className="ak-tarjeta-tit">
             <strong className="mono" title={r.nombre}>{r.nombre}</strong>
-            <span className="ak-tipo">{r.tipo === 'agente' ? 'Subagente' : 'Skill'}</span>
+            <span className="ak-tipo">Skill</span>
           </div>
           <div className="ak-acciones" onClick={(e) => e.stopPropagation()}>
             <button className="icono" title="Editar" aria-label={`Editar ${r.nombre}`} onClick={editar}>
@@ -162,17 +158,11 @@ export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
             </button>
           </div>
         </header>
-        <p className={`ak-desc${r.descripcion ? '' : ' vacia'}`}>{r.descripcion || 'Sin descripción: añade cuándo debe usarlo Claude.'}</p>
+        <p className={`ak-desc${r.descripcion ? '' : ' vacia'}`}>{r.descripcion || 'Sin descripción: añade cuándo debe usarla Claude.'}</p>
         <footer className="ak-meta">
           <span className={`ak-ambito ${r.ambito}`} title={r.ambito === 'proyecto' ? 'Solo se carga en este proyecto' : 'Se activa por grupo o proyecto'}>
             {r.ambito === 'compartido' ? 'Compartido' : nombreProyecto(r.proyectoId)}
           </span>
-          {r.tipo === 'agente' && r.modelo && <span className="chip">{r.modelo}</span>}
-          {r.tipo === 'agente' && (
-            <span className="chip" title={r.herramientas?.length ? r.herramientas.join(', ') : 'Todas las herramientas de la sesión'}>
-              {r.herramientas?.length ? plural(r.herramientas.length, 'herramienta', 'herramientas') : 'Todas las herramientas'}
-            </span>
-          )}
           <span className={`ak-uso${u || r.ambito === 'proyecto' ? ' on' : ''}`}>
             <i aria-hidden /> {activo}
           </span>
@@ -184,22 +174,22 @@ export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
   const nueva = (tipo: TipoRecurso) => (
     <button key={`nueva-${tipo}`} className="ak-tarjeta ak-nueva" onClick={() => setModal({ tipo })}>
       <span className="ak-nueva-mas"><IconoMas /></span>
-      <strong>{tipo === 'agente' ? 'Nuevo subagente' : 'Nueva skill'}</strong>
-      <span>{tipo === 'agente' ? 'Un especialista al que Claude delega' : 'Instrucciones que Claude carga al necesitarlas'}</span>
+      <strong>Nueva skill</strong>
+      <span>Instrucciones que Claude carga al necesitarlas</span>
     </button>
   )
 
   const seccionBiblioteca = (tipo: TipoRecurso) => {
     const lista = filtrados.filter((r) => r.tipo === tipo)
     const todos = recursos.filter((r) => r.tipo === tipo)
-    if (hayFiltro && lista.length === 0 && filtroTipo === 'todos') return null
+    if (hayFiltro && lista.length === 0) return null
     return (
       <section className="ak-seccion" key={tipo}>
         <div className="ak-seccion-cab">
           <Ficha tipo={tipo} chica />
-          <h3>{tipo === 'agente' ? 'Subagentes' : 'Skills'}</h3>
+          <h3>Skills</h3>
           <span className="contador">{hayFiltro ? `${lista.length} de ${todos.length}` : todos.length}</span>
-          <p>{tipo === 'agente' ? 'Especialistas (revisor, tester…) a los que Claude delega una tarea completa.' : 'Instrucciones que Claude carga solo cuando la tarea las necesita.'}</p>
+          <p>Instrucciones (convenciones, procedimientos, formatos) que Claude carga solo cuando la tarea las necesita.</p>
         </div>
         {todos.length === 0 && !hayFiltro ? (
           <div className="ak-rejilla">{nueva(tipo)}</div>
@@ -226,22 +216,12 @@ export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
             onKeyDown={(e) => e.key === 'Escape' && (setBusca(''), e.currentTarget.blur())}
-            placeholder="Buscar por nombre, descripción, modelo o contenido…"
+            placeholder="Buscar por nombre, descripción o contenido…"
             aria-label="Buscar en la biblioteca"
             spellCheck={false}
           />
           {!busca && <kbd className="ak-atajo">/</kbd>}
         </div>
-        <Segmentos
-          etiqueta="Tipo"
-          valor={filtroTipo}
-          onCambio={setFiltroTipo}
-          opciones={[
-            { v: 'todos', t: <>Todos <span className="contador">{recursos.length}</span></> },
-            { v: 'agente', t: <>Subagentes <span className="contador">{nAgentes}</span></> },
-            { v: 'skill', t: <>Skills <span className="contador">{nSkills}</span></> }
-          ]}
-        />
         <Segmentos
           etiqueta="Ámbito"
           valor={filtroAmbito}
@@ -261,15 +241,12 @@ export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
       {recursos.length === 0 ? (
         <div className="ak-inicio">
           <EstadoVacio
-            icono={<IconoAgente />}
-            titulo="Tu biblioteca está vacía"
-            texto="Crea subagentes y skills una vez y actívalos en los grupos o proyectos donde los quieras."
+            icono={<IconoChispa />}
+            titulo="Aún no tienes skills"
+            texto="Crea una skill una vez y actívala en los grupos o proyectos donde la quieras. Los subagentes no se configuran: Claude crea los suyos cuando los necesita."
             accion={
               <div className="ak-inicio-acc">
-                <button className="primario" onClick={() => setModal({ tipo: 'agente' })}>
-                  <IconoMas /> Subagente
-                </button>
-                <button onClick={() => setModal({ tipo: 'skill' })}>
+                <button className="primario" onClick={() => setModal({ tipo: 'skill' })}>
                   <IconoMas /> Skill
                 </button>
               </div>
@@ -278,9 +255,8 @@ export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
         </div>
       ) : (
         <>
-          {filtroTipo !== 'skill' && seccionBiblioteca('agente')}
-          {filtroTipo !== 'agente' && seccionBiblioteca('skill')}
-          {hayFiltro && filtrados.length === 0 && filtroTipo === 'todos' && (
+          {seccionBiblioteca('skill')}
+          {hayFiltro && filtrados.length === 0 && (
             <EstadoVacio
               icono={<IconoBuscar />}
               titulo="Sin coincidencias"
@@ -313,7 +289,7 @@ export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
   const cuentaDestino = (d: Destino): number => (d.tipo === 'grupo' ? biblioteca.activaciones.grupos[d.id] : biblioteca.activaciones.proyectos[d.id])?.length ?? 0
 
   const panelActivacion = () => {
-    if (!destino) return <EstadoVacio icono={<IconoCarpeta />} titulo="Agrega proyectos" texto="Los subagentes y skills se activan por grupo o por proyecto." />
+    if (!destino) return <EstadoVacio icono={<IconoCarpeta />} titulo="Agrega proyectos" texto="Las skills se activan por grupo o por proyecto." />
     const proyecto = destino.tipo === 'proyecto' ? datos.proyectos.find((p) => p.id === destino.id) : undefined
     const grupo = datos.grupos.find((g) => g.id === (destino.tipo === 'grupo' ? destino.id : proyecto?.grupo))
     const compartidos = recursos.filter((r) => r.ambito === 'compartido')
@@ -321,8 +297,7 @@ export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
     const enProyecto = new Set((proyecto && biblioteca.activaciones.proyectos[proyecto.id]) || [])
     const individuales = proyecto ? recursos.filter((r) => r.ambito === 'proyecto' && r.proyectoId === proyecto.id) : []
     const resumen = proyecto ? activosDe(biblioteca, proyecto) : compartidos.filter((r) => enGrupo.has(r.id)).map((recurso) => ({ recurso }))
-    const cargaAgentes = resumen.filter((a) => a.recurso.tipo === 'agente').length
-    const cargaSkills = resumen.length - cargaAgentes
+    const cargaSkills = resumen.length
     const pal = sinAcentos(buscaActivos).split(/\s+/).filter(Boolean)
     const sugerencias = sugeridos.flatMap((x) => {
       const recurso = compartidos.find((r) => r.id === x.recursoId)
@@ -364,7 +339,7 @@ export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
         <section className="ak-bloque" key={tipo}>
           <div className="ak-bloque-cab">
             <Ficha tipo={tipo} chica />
-            <h4>{tipo === 'agente' ? 'Subagentes compartidos' : 'Skills compartidas'}</h4>
+            <h4>Skills compartidas</h4>
             <span className="contador">{todos.length}</span>
             <span className="ag-espacio" />
             {editables.length > 0 && (
@@ -380,9 +355,9 @@ export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
           </div>
           {todos.length === 0 ? (
             <div className="ak-bloque-vacio">
-              No hay {tipo === 'agente' ? 'subagentes' : 'skills'} compartidos.{' '}
+              No hay skills compartidas.{' '}
               <button className="ini-enlace" onClick={() => setModal({ tipo })}>
-                Crear {tipo === 'agente' ? 'uno' : 'una'}
+                Crear una
               </button>
             </div>
           ) : lista.length === 0 ? (
@@ -409,7 +384,6 @@ export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
             Aplicar a otros…
           </button>
           <div className="ak-carga" title={destino.tipo === 'grupo' ? 'Lo que se carga en cada proyecto del grupo' : 'Lo que se carga al abrir Claude en este proyecto'}>
-            <span><b>{cargaAgentes}</b> {cargaAgentes === 1 ? 'subagente' : 'subagentes'}</span>
             <span><b>{cargaSkills}</b> {cargaSkills === 1 ? 'skill' : 'skills'}</span>
           </div>
         </header>
@@ -451,12 +425,11 @@ export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
             <input type="search" value={buscaActivos} onChange={(e) => setBuscaActivos(e.target.value)} placeholder="Filtrar…" aria-label="Filtrar recursos" spellCheck={false} />
           </div>
         )}
-        {bloque('agente')}
         {bloque('skill')}
         {proyecto && individuales.length > 0 && (
           <section className="ak-bloque">
             <div className="ak-bloque-cab">
-              <Ficha tipo="agente" chica />
+              <Ficha chica />
               <h4>Solo de este proyecto</h4>
               <span className="contador">{individuales.length}</span>
             </div>
@@ -563,32 +536,25 @@ export function ConfigAgentes({ datos, biblioteca, onBiblioteca }: Props) {
     <div className="config ancha ak">
       <header className="ak-cab">
         <div className="ak-cab-txt">
-          <h2>Agentes y skills</h2>
+          <h2>Skills</h2>
           <p>
-            Se cargan <strong>solo al abrir Claude desde un proyecto</strong> (✦ → Claude Code) y en el Asistente. Una terminal normal, o escribir <code>claude</code> a mano, no los
-            lleva. No se escribe nada en el repositorio.
+            Se cargan <strong>solo al abrir Claude desde un proyecto</strong> (✦ → Claude Code) y en el Asistente. Una terminal normal, o escribir <code>claude</code> a mano, no las
+            lleva. No se escribe nada en el repositorio. Los subagentes no se configuran aquí: Claude crea los suyos cuando una tarea lo necesita.
           </p>
         </div>
         <div className="ak-cab-acc">
-          <button onClick={() => setModal({ tipo: 'skill' })}>
+          <button className="primario" onClick={() => setModal({ tipo: 'skill' })}>
             <IconoMas /> Skill
-          </button>
-          <button className="primario" onClick={() => setModal({ tipo: 'agente' })}>
-            <IconoMas /> Subagente
           </button>
         </div>
       </header>
 
       <div className="ak-kpis">
-        <button className="ak-kpi" onClick={() => (setPestana('biblioteca'), setFiltroTipo('agente'))}>
-          <Ficha tipo="agente" />
-          <span><b>{nAgentes}</b>Subagentes</span>
-        </button>
-        <button className="ak-kpi" onClick={() => (setPestana('biblioteca'), setFiltroTipo('skill'))}>
-          <Ficha tipo="skill" />
+        <button className="ak-kpi" onClick={() => (setPestana('biblioteca'), setFiltroAmbito('todos'))}>
+          <Ficha />
           <span><b>{nSkills}</b>Skills</span>
         </button>
-        <button className="ak-kpi" onClick={() => (setPestana('biblioteca'), setFiltroTipo('todos'), setFiltroAmbito('compartido'))}>
+        <button className="ak-kpi" onClick={() => (setPestana('biblioteca'), setFiltroAmbito('compartido'))}>
           <span className="ak-ficha ak-comp" aria-hidden><IconoRayo /></span>
           <span><b>{nCompartidos}</b>Compartidos</span>
         </button>

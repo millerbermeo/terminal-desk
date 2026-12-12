@@ -33,13 +33,13 @@ describe('navegadorCompartido (Playwright + Chrome DevTools en un solo navegador
     expect((await stat(salida)).isDirectory()).toBe(true)
   })
 
-  it('con DevTools apagado sigue usando la carpeta por conversación, sin puerto CDP', async () => {
+  it('con DevTools apagado sigue usando la carpeta por conversación y el puerto CDP (para guardar sesiones)', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'nav-'))
     const serie = conServidoresDeSerie({ servidores: { 'chrome-devtools': { comando: 'npx', args: [], env: {}, deshabilitado: true, riesgo: 'escritura' } } }).servidores
     const a = await navegadorCompartido(serie, 'c2', dir)
     expect(a.playwright!.cwd).toBe(join(dir, 'navegador', 'c2', 'salida'))
     const config = JSON.parse(await readFile(a.playwright!.args[a.playwright!.args.indexOf('--config') + 1]!, 'utf8'))
-    expect(config.browser).toBeUndefined()
+    expect(config.browser.launchOptions.args).toContain(`--remote-debugging-port=${puertoNavegador('c2')}`)
     expect(a['chrome-devtools']).toEqual(serie['chrome-devtools'])
   })
 

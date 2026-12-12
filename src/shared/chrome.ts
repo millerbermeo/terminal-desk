@@ -13,6 +13,22 @@ export const PROTOCOLO_CHROME = 1
 export const VIGENCIA_CODIGO_MS = 5 * 60_000
 export const INTENTOS_CODIGO = 5
 
+/**
+ * Emparejamiento automático por *native messaging*: Odesk registra en cada navegador un host nativo con este nombre que solo pueden
+ * usar las extensiones de `IDS_EXTENSION_CHROME` (lo garantiza el navegador). El host le da a la extensión el puerto y un secreto de
+ * esta ejecución de Odesk, y con eso se empareja sin código. Ver `main/chrome/nativo.ts`.
+ */
+export const HOST_NATIVO_CHROME = 'com.odesk.chrome'
+
+/**
+ * Ids de la extensión oficial. El primero sale de la `key` de `extension/manifest.json` (la versión descomprimida tiene ese id en
+ * cualquier carpeta). Si la Chrome Web Store le da otro id, se añade aquí.
+ */
+export const IDS_EXTENSION_CHROME: readonly string[] = ['dlmeppiljbddiieclgjlbnheoboijgoj']
+
+/** Página de la extensión en la Chrome Web Store (`null` mientras no esté publicada). */
+export const URL_TIENDA_CHROME: string | null = null
+
 export interface ExtensionEmparejada {
   id: string
   /** Navegador que la emparejó (p. ej. «Chrome 157 · Linux»). */
@@ -51,6 +67,10 @@ export interface EstadoChrome {
   sitios: string[]
   /** Carpeta de la extensión en este equipo (para «Cargar descomprimida» en chrome://extensions). */
   carpetaExtension: string
+  /** Navegadores en los que está registrado el host nativo (emparejamiento automático). */
+  nativo: string[]
+  /** Página de la extensión en la Chrome Web Store, si ya está publicada. */
+  tienda?: string
   /** Mensaje del último problema del puente (puerto ocupado…). */
   error?: string
 }
@@ -63,6 +83,7 @@ export interface OperacionesChrome {
   olvidar: { entrada: { id?: string }; salida: EstadoChrome }
   quitarSitio: { entrada: { origen: string }; salida: EstadoChrome }
   abrirCarpeta: { entrada: void; salida: EstadoChrome }
+  abrirTienda: { entrada: void; salida: EstadoChrome }
 }
 export type NombreOperacionChrome = keyof OperacionesChrome
 

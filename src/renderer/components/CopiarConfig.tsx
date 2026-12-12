@@ -12,7 +12,7 @@ interface Props {
 }
 
 /**
- * Copia la configuración de agentes y skills de OTRO proyecto al destino elegido: activa aquí los compartidos que allí están activos
+ * Copia la configuración de skills de OTRO proyecto al destino elegido: activa aquí los compartidos que allí están activos
  * (por proyecto o por su grupo) y, si se pide, copia los archivos `.claude/agents|skills` del repo. Solo suma: nunca desactiva ni pisa.
  */
 export function CopiarConfig({ datos, biblioteca, destino, onBiblioteca, onCerrar }: Props) {
@@ -112,7 +112,7 @@ export function CopiarConfig({ datos, biblioteca, destino, onBiblioteca, onCerra
                   <span className="ak-fila-txt">
                     <strong>Copiar también los archivos de .claude/ del repo</strong>
                     <span>
-                      {archivos.length ? `${archivos.length} (agentes y skills propios del proyecto). Lo que ya exista no se pisa.` : 'El proyecto de origen no trae agentes ni skills en .claude/'}
+                      {archivos.length ? `${archivos.length} (skills propias del proyecto). Lo que ya exista no se pisa.` : 'El proyecto de origen no trae skills en .claude/skills'}
                     </span>
                   </span>
                 </label>

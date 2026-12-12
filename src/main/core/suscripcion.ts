@@ -45,7 +45,21 @@ export function entornoSuscripcion(carpeta?: string): NodeJS.ProcessEnv {
   delete env.ELECTRON_RUN_AS_NODE
   // Otra cuenta = otra carpeta de configuración: el CLI guarda ahí su propio inicio de sesión y sus sesiones.
   if (carpeta) env.CLAUDE_CONFIG_DIR = carpeta
+  const modelo = modeloSubagentes(env)
+  if (modelo) env.CLAUDE_CODE_SUBAGENT_MODEL ??= modelo
   return env
+}
+
+const MODELOS_SUBAGENTE = new Set(['inherit', 'sonnet', 'opus', 'haiku'])
+/**
+ * Modelo de los subagentes que el Asistente crea con `Agent` (`CLAUDE_CODE_SUBAGENT_MODEL`). Sin esto, general-purpose hereda el de la
+ * sesión (a menudo Opus) y un encargo sencillo sale caro y lento; Sonnet programa bien y cuesta menos. `ODESK_MODELO_AGENTES` lo cambia
+ * (`inherit` = heredar: no se fija nada).
+ */
+export function modeloSubagentes(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const m = env.ODESK_MODELO_AGENTES?.trim() ?? ''
+  const elegido = m && MODELOS_SUBAGENTE.has(m) ? m : 'sonnet'
+  return elegido === 'inherit' ? undefined : elegido
 }
 
 let rutaCache: string | undefined
@@ -262,10 +276,14 @@ export interface McpExterno {
   riesgo: 'lectura' | 'escritura' | 'ejecucion'
 }
 
-/** Subagentes que trae el CLI de serie: el Asistente solo delega en los del proyecto (los de su plugin), no en estos. */
-export const SUBAGENTES_INTEGRADOS = ['Explore', 'general-purpose', 'Plan', 'claude-code-guide', 'statusline-setup', 'claude', 'web-fetch'].map((n) => `Agent(${n})`)
+/**
+ * Subagentes de serie del CLI que el Asistente NO usa. Quedan libres `general-purpose` (el modelo escribe él mismo el encargo: así crea
+ * sus propios subagentes) y `Explore` (búsqueda de solo lectura). Los demás no aportan aquí (Plan: el plan lo hace el propio modelo con
+ * TodoWrite; web-fetch: ya tiene WebFetch) y cada uno alarga la descripción de `Agent` en todas las llamadas.
+ */
+export const SUBAGENTES_INTEGRADOS = ['Plan', 'claude-code-guide', 'statusline-setup', 'claude', 'web-fetch'].map((n) => `Agent(${n})`)
 
-/** Añade el bloqueo de los subagentes integrados a la lista `--disallowedTools` (que en modo autónomo ya existe y va al final). */
+/** Añade el bloqueo de esos subagentes a la lista `--disallowedTools` (que en modo autónomo ya existe y va al final). */
 export const sinSubagentesIntegrados = (permisos: string[]): string[] => [...permisos, ...(permisos.includes('--disallowedTools') ? [] : ['--disallowedTools']), ...SUBAGENTES_INTEGRADOS]
 
 export function permisosCli(autonomia: ModoAutonomia, verificaciones: string[], conHerramientas = false, externos: McpExterno[] = []): string[] {
@@ -321,8 +339,8 @@ export interface OpcionesEjecucion {
   prefijoPrompt?: string
   /** Id del mensaje del usuario (se manda al CLI como `uuid`): con él se pueden deshacer los cambios de archivos hasta ese mensaje. */
   mensajeId?: string
-  /** Agentes o skills que tiene el proyecto: solo con ellos se ofrecen las herramientas `Agent` y `Skill` (cada una pesa en el contexto). */
-  recursos?: { agentes: boolean; skills: boolean }
+  /** Si el proyecto tiene skills: solo entonces se ofrece `Skill` (pesa en el contexto). `Agent` va siempre. */
+  recursos?: { skills: boolean }
   /** Esfuerzo de razonamiento (`--effort`). */
   esfuerzo?: Esfuerzo
   /** Recibe el mando sobre el proceso del CLI en cuanto se lanza (preguntas laterales, interrupciones). */
@@ -509,18 +527,18 @@ export interface SalidaEjecucion {
 /**
  * Herramientas propias del CLI que se ofrecen al Asistente. Cada herramienta que el CLI describe pesa en el contexto de TODAS las
  * llamadas: el conjunto por defecto (con Agent, Skill, Task, notebooks, cron, worktrees… y 22 k tokens más «diferidos») deja 24,7 k
- * tokens antes de escribir nada; esta lista, 11,4 k (medido con `get_context_usage`). `Agent` (+1,2 k) solo si el proyecto tiene
- * agentes y `Skill` (+0,8 k sin las skills del CLI) solo si tiene skills. `ODESK_HERRAMIENTAS=todas` vuelve al conjunto completo;
+ * tokens antes de escribir nada; esta lista, 11,4 k (medido con `get_context_usage`). `Agent` (+1,2 k) va siempre: con él el modelo crea
+ * sus propios subagentes cuando los necesita. `Skill` (+0,8 k sin las skills del CLI) solo si el proyecto tiene skills. `ODESK_HERRAMIENTAS=todas` vuelve al conjunto completo;
  * con una lista separada por comas, usa esa. `ToolSearch` hace que el CLI cargue las herramientas MCP bajo demanda (solo sus nombres en
  * cada llamada): sin ella en la lista, las 67 del servidor «odesk» (+ Playwright) iban enteras en cada llamada, +17 k tokens.
  */
-export const HERRAMIENTAS_BASE = ['Read', 'Glob', 'Grep', 'Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch', 'AskUserQuestion', 'TodoWrite', 'ToolSearch']
+export const HERRAMIENTAS_BASE = ['Read', 'Glob', 'Grep', 'Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch', 'AskUserQuestion', 'TodoWrite', 'ToolSearch', 'Agent']
 
-export function herramientasCli(recursos: { agentes: boolean; skills: boolean } = { agentes: false, skills: false }, env: NodeJS.ProcessEnv = process.env): string[] | undefined {
+export function herramientasCli(recursos: { skills: boolean } = { skills: false }, env: NodeJS.ProcessEnv = process.env): string[] | undefined {
   const v = env.ODESK_HERRAMIENTAS?.trim()
   if (v === 'todas') return undefined
   if (v) return v.split(',').map((s) => s.trim()).filter(Boolean)
-  return [...HERRAMIENTAS_BASE, ...(recursos.agentes ? ['Agent'] : []), ...(recursos.skills ? ['Skill'] : [])]
+  return [...HERRAMIENTAS_BASE, ...(recursos.skills ? ['Skill'] : [])]
 }
 
 /** Esfuerzo de razonamiento del CLI (`--effort`): menos esfuerzo = menos tokens de pensamiento. */

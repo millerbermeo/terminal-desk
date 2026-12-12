@@ -6,7 +6,7 @@ import { ChromeIA, type DecisionSitio } from '../src/main/chrome-ia'
 
 /** Extensión falsa: pestañas en memoria y respuestas del mundo aislado según la función de `window.__odesk` llamada. */
 function montar(o: { url?: string; desc?: string; decision?: DecisionSitio; confirma?: boolean; activo?: boolean; conectado?: boolean } = {}) {
-  const datos: DatosChrome = { activo: o.activo ?? true, extensiones: [], sitios: [] }
+  const datos: DatosChrome = { activo: o.activo ?? true, extensiones: [], sitios: [], vetadas: [] }
   const pestanas = [{ id: 5, url: o.url ?? 'https://banco.example', titulo: 'Banco', cargando: false, activa: true }]
   const pedidos: { op: string; datos: Record<string, unknown> }[] = []
   const puente = {

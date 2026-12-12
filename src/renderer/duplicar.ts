@@ -95,6 +95,7 @@ interface CeldaConProceso extends CeldaPestanas {
   cwd?: string
   proveedorId?: string
   proyectoId?: string
+  sesiones?: Record<string, string>
 }
 
 /** Lo que viaja de una celda a otra ventana (y de vuelta): sus datos, sus pestañas duplicadas y cuál estaba a la vista. */
@@ -108,6 +109,33 @@ export function aPayload(t: CeldaConProceso) {
     proyectoId: t.proyectoId,
     vista: t.vista,
     ...(t.extras?.length ? { extras: t.extras } : {}),
-    ...(t.extraActiva ? { extraActiva: t.extraActiva } : {})
+    ...(t.extraActiva ? { extraActiva: t.extraActiva } : {}),
+    // la conversación de cada asistente de la celda viaja con ella (si no, la otra ventana empezaría una nueva)
+    ...(Object.keys(t.sesiones ?? {}).length ? { sesiones: t.sesiones } : {})
   }
+}
+
+interface CeldaConFuera extends CeldaPestanas {
+  ptyId?: string
+  fuera?: string[]
+  sesiones?: Record<string, string>
+}
+
+/**
+ * Una pestaña suelta vuelve a su celda: deja de estar «fuera», recupera su proceso (si es terminal) o su conversación (si es
+ * asistente) y queda a la vista. `pestana`: el tipo si es la original, el id si es duplicada.
+ */
+export function reintegrarPestana<T extends CeldaConFuera>(t: T, s: { pestana: string; tipo: TipoCelda }, r: { ptyId?: string; sesiones?: Record<string, string> }): T {
+  const resto = (t.fuera ?? []).filter((k) => k !== s.pestana)
+  const { fuera: _fuera, ...sinFuera } = t
+  let c = (resto.length ? { ...sinFuera, fuera: resto } : sinFuera) as T
+  const original = s.pestana === s.tipo
+  if (s.tipo === 'terminal' && r.ptyId) {
+    c = original ? { ...c, ptyId: r.ptyId } : { ...c, extras: c.extras?.map((x) => (x.id === s.pestana ? { ...x, ptyId: r.ptyId } : x)) }
+  }
+  const sesion = r.sesiones?.base
+  if (s.tipo === 'asistente' && sesion) c = { ...c, sesiones: { ...c.sesiones, [original ? 'base' : s.pestana]: sesion } }
+  if (!original) return { ...c, vista: s.tipo, extraActiva: s.pestana }
+  const { extraActiva: _activa, ...sinActiva } = c
+  return { ...sinActiva, vista: s.tipo } as T
 }

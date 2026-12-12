@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import * as pty from 'node-pty'
 import type { OpcionesTerminal } from '@shared/ipc'
+import { integracionShell } from './integracion-shell'
 
 const LIMITE_HISTORIAL = 512 * 1024 // caracteres por terminal
 
@@ -26,18 +27,24 @@ export class GestorTerminales {
   // Lo último que mostró cada terminal: sirve para repintarla si pasa a otra ventana.
   private historial = new Map<string, { trozos: string[]; largo: number; fin: number }>()
 
-  constructor(private cb: Callbacks) {}
+  /** `integracion`: carpeta donde escribir los guiones de integración con el shell (sin ella, el shell arranca como siempre). */
+  constructor(
+    private cb: Callbacks,
+    private opciones: { integracion?: string } = {}
+  ) {}
 
   crear({ cwd, cols, rows }: OpcionesTerminal, extra?: { comando: string; env: Record<string, string> }): string {
     const id = randomUUID()
-    const { shell, args } = shellPorDefecto()
+    const { shell, args: argsBase } = shellPorDefecto()
+    const integracion = this.opciones.integracion ? integracionShell(shell, this.opciones.integracion) : null
+    const args = integracion?.args ?? argsBase
     const dir = cwd && existsSync(cwd) ? cwd : homedir()
     const proc = pty.spawn(shell, args, {
       name: 'xterm-256color',
       cols: Math.max(cols, 2),
       rows: Math.max(rows, 1),
       cwd: dir,
-      env: { ...process.env, ...extra?.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' } as Record<string, string>
+      env: { ...process.env, ...integracion?.env, ...extra?.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'OdeskCode' } as Record<string, string>
     })
     this.terminales.set(id, proc)
     this.shells.set(id, basename(shell).toLowerCase().replace(/\.exe$/, ''))

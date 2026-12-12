@@ -54,7 +54,7 @@ export const HERRAMIENTAS_APP: readonly DefHerramientaTareas[] = [
   {
     nombre: 'terminal_abrir',
     descripcion:
-      'Abre una terminal NUEVA en la celda del proyecto (visible para el usuario). Con claude: true arranca Claude Code con los agentes y skills del proyecto. Devuelve su id; para ejecutar algo usa terminal_escribir y para ver el resultado terminal_esperar (espera a que termine) o terminal_leer.',
+      'Abre una terminal NUEVA en la celda del proyecto (visible para el usuario). Con claude: true arranca Claude Code con las skills del proyecto. Devuelve su id; para ejecutar algo usa terminal_escribir y para ver el resultado terminal_esperar (espera a que termine) o terminal_leer.',
     esquema: { type: 'object', properties: { proyecto_id: PROYECTO, claude: b('Arrancar Claude Code en ella'), titulo: t('Título de la pestaña (opcional)') } },
     riesgo: 'escritura'
   },
@@ -322,20 +322,20 @@ export const HERRAMIENTAS_APP: readonly DefHerramientaTareas[] = [
     esquema: { type: 'object', properties: { proyecto_id: t('Proyecto (si se omite, uno global)'), nombre: t('Nombre del comando') }, required: ['nombre'] },
     riesgo: 'escritura'
   },
-  // ── Agentes y skills de Claude Code (biblioteca de la cuenta) ──
+  // ── Skills de Claude Code (biblioteca de la cuenta; los nombres `agentes_*` se mantienen por compatibilidad) ──
   {
     nombre: 'agentes_listar',
-    descripcion: 'Biblioteca de agentes y skills de Claude Code de la cuenta: nombre, tipo, descripción, ámbito y en qué proyectos o grupos están activos. Con proyecto_id, cuáles se cargan en ese proyecto.',
+    descripcion: 'Biblioteca de skills de Claude Code de la cuenta: nombre, descripción, ámbito y en qué proyectos o grupos están activas. Con proyecto_id, cuáles se cargan en ese proyecto.',
     esquema: { type: 'object', properties: { proyecto_id: t('Proyecto (opcional)') } },
     riesgo: 'lectura'
   },
   {
     nombre: 'agente_activar',
-    descripcion: 'Activa o desactiva un agente o skill COMPARTIDO de la biblioteca en un proyecto o en un grupo (los de ámbito proyecto ya van siempre con su proyecto).',
+    descripcion: 'Activa o desactiva una skill COMPARTIDA de la biblioteca en un proyecto o en un grupo (las de ámbito proyecto ya van siempre con su proyecto).',
     esquema: {
       type: 'object',
       properties: {
-        recurso_id: t('Id del agente o skill (agentes_listar)'),
+        recurso_id: t('Id de la skill (agentes_listar)'),
         destino: { type: 'string', enum: ['proyecto', 'grupo'], description: 'Dónde activarlo' },
         destino_id: t('Id del proyecto o del grupo (si destino=proyecto y se omite, el de esta conversación)'),
         activo: b('true para activar, false para desactivar')

@@ -62,6 +62,26 @@ describe('Harness', () => {
     expect(new Set(eventos.map((e) => e.ejecucionId)).size).toBe(1)
     expect(eventos.filter((e) => e.tipo === 'fin').map((e) => [e.agente, e.profundidad])).toEqual([['hijo', 1], ['padre', 0]])
   })
+  it('con subagentes libres, el modelo crea el suyo: encargo propio y acceso de lectura por defecto', async () => {
+    const llm = new LlmFalso([
+      usar('d', 'delegar', { tarea: 'busca las rutas de X', nombre: 'Buscar Rutas' }),
+      texto('rutas: a, b'),
+      usar('e', 'delegar', { tarea: 'arregla X', acceso: 'escritura' }),
+      texto('arreglado'),
+      texto('final')
+    ])
+    const agente = new Agente({ nombre: 'padre', descripcion: '', sistema: 'sp', subagentesLibres: { lectura: ['leer'] } })
+    const eventos: EventoAgente[] = []
+    const r = await montar(llm, { aprobar: true }).ejecutar(agente, { prompt: 'p', cwd: '.', alEvento: (e) => eventos.push(e) })
+    expect(r.texto).toBe('final')
+    const delegar = llm.peticiones[0]!.herramientas.find((h) => h.nombre === 'delegar')!
+    expect(Object.keys((delegar.esquema as { properties: object }).properties)).toEqual(['tarea', 'acceso', 'nombre'])
+    // Lectura: solo las herramientas de lectura; escritura: las mismas que el padre (aquí todas las del registro). Ninguno re-delega.
+    expect(llm.peticiones[1]!.herramientas.map((h) => h.nombre)).toEqual(['leer'])
+    expect(llm.peticiones[3]!.herramientas.map((h) => h.nombre).sort()).toEqual(['borrar', 'leer'])
+    expect(llm.peticiones[1]!.mensajes).toHaveLength(1)
+    expect(eventos.filter((e) => e.tipo === 'fin').map((e) => e.agente)).toEqual(['buscar-rutas', 'subagente', 'padre'])
+  })
   it('no ofrece delegar más allá de la profundidad máxima', async () => {
     const llm = new LlmFalso([texto('x')])
     const registro = new RegistroHerramientas()

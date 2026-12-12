@@ -1,7 +1,7 @@
 import type { AccionIa } from '@shared/control-app'
 import type { AvisoExterno, EstadoRemoto } from '@shared/remoto'
 import type { AvisoEnVivo } from '@shared/core/en-vivo'
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { EstadoArranque, TerminalArranque } from '@shared/arranque'
 import type { DatosCompilacion, EventoCompilaciones } from '@shared/compilaciones'
 import type { EventoVideos } from '@shared/videos'
@@ -10,9 +10,9 @@ import type { EventoChat } from '@shared/chat'
 import type { CambioArchivo } from '@shared/archivos'
 import type { EventoAgente } from '@shared/core/agente'
 import type { ResumenUso } from '@shared/core/uso'
-import type { EstadoNavegador } from '@shared/navegador'
+import type { EstadoNavegador, OrdenBarra } from '@shared/navegador'
 import type { EstadoZoom } from '@shared/zoom'
-import { Canales, CanalesArchivos as CA, type ApiCentro, type CambioConexion, type DatosTerminal, type PayloadVentana, type SalidaTerminal } from '@shared/ipc'
+import { Canales, CanalesArchivos as CA, type ApiCentro, type CambioConexion, type DatosTerminal, type PayloadVentana, type PestanaSuelta, type SalidaTerminal } from '@shared/ipc'
 
 function suscribir<T>(canal: string, cb: (e: T) => void): () => void {
   const handler = (_: unknown, e: T): void => cb(e)
@@ -37,6 +37,11 @@ const api: ApiCentro = {
     mostrar: (id, ruta) => ipcRenderer.invoke(CA.mostrar, id, ruta),
     abrirVscode: (id) => ipcRenderer.invoke(CA.abrirVscode, id),
     estadoGit: (id) => ipcRenderer.invoke(CA.estadoGit, id),
+    buscarTexto: (id, consulta, opciones) => ipcRenderer.invoke(CA.buscarTexto, id, consulta, opciones),
+    reemplazarTexto: (id, consulta, opciones, reemplazo, rutas) => ipcRenderer.invoke(CA.reemplazarTexto, id, consulta, opciones, reemplazo, rutas),
+    contenidoGit: (id, ruta) => ipcRenderer.invoke(CA.contenidoGit, id, ruta),
+    rama: (id) => ipcRenderer.invoke(CA.rama, id),
+    leerImagen: (id, ruta) => ipcRenderer.invoke(CA.leerImagen, id, ruta),
     vigilar: (id, carpetas) => ipcRenderer.invoke(CA.vigilar, id, carpetas),
     onCambio: (cb) => suscribir<CambioArchivo>(CA.cambio, cb)
   },
@@ -90,6 +95,7 @@ const api: ApiCentro = {
     sesionTranscripcion: (id, turnos, proyectoId) => ipcRenderer.invoke(Canales.coreSesionTranscripcion, id, turnos, proyectoId),
     sesionBorrar: (id) => ipcRenderer.invoke(Canales.coreSesionBorrar, id),
     navegadorSesion: (id, vaciar) => ipcRenderer.invoke(Canales.coreNavegadorSesion, id, vaciar),
+    navegadorSesiones: (accion) => ipcRenderer.invoke(Canales.coreNavegadorSesiones, accion ?? 'estado'),
     memoriaListar: (proyectoId) => ipcRenderer.invoke(Canales.coreMemoriaListar, proyectoId),
     memoriaGuardar: (entrada, proyectoId) => ipcRenderer.invoke(Canales.coreMemoriaGuardar, entrada, proyectoId),
     memoriaEliminar: (id, proyectoId) => ipcRenderer.invoke(Canales.coreMemoriaEliminar, id, proyectoId),
@@ -183,6 +189,7 @@ const api: ApiCentro = {
     accion: (id, accion) => ipcRenderer.invoke(Canales.navegadorAccion, id, accion),
     obtener: (id) => ipcRenderer.invoke(Canales.navegadorObtener, id),
     onEstado: (cb) => suscribir<EstadoNavegador>(Canales.navegadorEstado, cb),
+    onOrden: (cb) => suscribir<OrdenBarra>(Canales.navegadorOrden, cb),
     puertos: () => ipcRenderer.invoke(Canales.navegadorPuertos),
     externo: (url) => ipcRenderer.invoke(Canales.navegadorExterno, url)
   },
@@ -213,7 +220,9 @@ const api: ApiCentro = {
     separar: (payload, pos) => ipcRenderer.send(Canales.ventanaSeparar, payload, pos),
     tomar: (token) => ipcRenderer.invoke(Canales.ventanaTomar, token),
     devolver: (payload) => ipcRenderer.send(Canales.ventanaDevolver, payload),
-    onRecibir: (cb) => suscribir<PayloadVentana>(Canales.ventanaRecibir, cb)
+    onRecibir: (cb) => suscribir<PayloadVentana>(Canales.ventanaRecibir, cb),
+    cerrarHijas: (cierre) => ipcRenderer.send(Canales.ventanaCerrarHijas, cierre),
+    onHijaPerdida: (cb) => suscribir<PestanaSuelta & { ventanaId: string }>(Canales.ventanaHijaPerdida, cb)
   },
   proveedores: {
     listar: () => ipcRenderer.invoke(Canales.proveedoresListar),
@@ -243,6 +252,13 @@ const api: ApiCentro = {
     fijar: (clave, cambios) => ipcRenderer.invoke(Canales.ajustesFijar, clave, cambios)
   },
   terminal: {
+    rutaDeArchivo: (archivo) => {
+      try {
+        return webUtils.getPathForFile(archivo)
+      } catch {
+        return ''
+      }
+    },
     crear: (opciones) => ipcRenderer.invoke(Canales.terminalCrear, opciones),
     adjuntar: (ptyId, cols, rows) => ipcRenderer.invoke(Canales.terminalAdjuntar, ptyId, cols, rows),
     escribir: (id, datos) => ipcRenderer.send(Canales.terminalEscribir, id, datos),

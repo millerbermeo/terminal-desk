@@ -34,17 +34,18 @@ export interface ProveedorEstado extends Proveedor {
   disponible: boolean // el ejecutable se encontró en el PATH
 }
 
-/** Recursos de Claude Code que la app inyecta al abrir una terminal con Claude. */
-export type TipoRecurso = 'agente' | 'skill'
+/**
+ * Recursos de Claude Code que la app inyecta al abrir una terminal con Claude: solo skills. Los agentes configurables se quitaron
+ * (los subagentes los crea el propio Claude con `Agent` cuando los necesita).
+ */
+export type TipoRecurso = 'skill'
 
 export interface Recurso {
   id: string
   tipo: TipoRecurso
-  nombre: string // se usa como nombre del subagente / skill (en kebab-case)
-  descripcion: string // cuándo debe usarlo Claude
-  contenido: string // prompt del subagente / instrucciones de la skill (markdown)
-  herramientas?: string[] // solo agentes; vacío = todas
-  modelo?: string // solo agentes; vacío = hereda el de la sesión
+  nombre: string // se usa como nombre de la skill (en kebab-case)
+  descripcion: string // cuándo debe usarla Claude
+  contenido: string // instrucciones de la skill (markdown)
   ambito: 'compartido' | 'proyecto'
   proyectoId?: string // si ámbito = proyecto
 }

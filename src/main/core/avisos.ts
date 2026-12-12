@@ -75,11 +75,24 @@ export const GUIA_CREDENCIALES = [
   '- Leer `.env`, variables de entorno o secretos (locales o de producción: vercel/heroku/kubectl/aws…) y credenciales_obtener está permitido, pero el usuario tiene que escribir la contraseña del equipo cada vez: hazlo solo si de verdad lo necesitas, junta lo que necesites en un solo acceso y, si lo deniega, no lo intentes por otra vía.'
 ].join('\n')
 
-// Delegar en un subagente (herramienta Agent/Task) bloquea el turno hasta que termina: no hay aviso aparte cuando acaba.
-export const AVISO_SUBAGENTES =
-  '## Delegar en subagentes\nLa herramienta para delegar (Agent/Task) es síncrona: cuando responde, el subagente ya terminó y su resultado completo está en el tool_result. ' +
+const sincrono = (herramienta: string): string =>
+  `La herramienta ${herramienta} es síncrona: cuando responde, el subagente ya terminó y su resultado completo está en el tool_result. ` +
   'No existe ningún aviso posterior ni notificación en segundo plano para este chat. Por eso, nunca termines tu turno con algo como «te aviso cuando termine» o «en cuanto termine te cuento»: ' +
   'en el mismo turno en que recibes el tool_result, resume de inmediato todos los hallazgos relevantes (texto completo, no solo que «se hizo»). Si vas a tardar, dilo antes de delegar, no después.'
+
+/**
+ * Subagentes: no hay agentes configurados por la app; el modelo crea los suyos con `Agent` (general-purpose o Explore) cuando le
+ * conviene, escribiendo él el encargo. Aquí va cuándo merece la pena (un subagente arranca sin contexto y relee) y que es síncrono:
+ * no hay aviso aparte cuando acaba.
+ */
+export const AVISO_SUBAGENTES =
+  '## Subagentes\nPuedes crear tus propios subagentes con la herramienta Agent cuando te convenga: Explore para buscar y leer mucho código sin llenar tu contexto, general-purpose para una subtarea autocontenida (también varias a la vez, en paralelo, si son independientes). ' +
+  'Úsalos solo si la tarea tiene cuerpo: una búsqueda amplia por muchos archivos, o trabajo que se puede repartir. Lo pequeño (leer uno o dos archivos, un cambio corto, una pregunta) hazlo tú: un subagente empieza sin contexto y vuelve a leerlo todo. ' +
+  'No ve esta conversación: escribe en el encargo todo lo que necesita (qué hacer, rutas exactas, criterios, qué devolver) y pide un resultado breve y concreto. Cuando responda, usa su resultado: no repitas su trabajo ni releas lo que ya revisó. ' +
+  sincrono('Agent')
+
+/** Modo API: la herramienta es `delegar` (su descripción ya dice cuándo crear un subagente); aquí solo que es síncrona. */
+export const AVISO_SUBAGENTES_API = `## Subagentes\n${sincrono('delegar')}`
 
 /** Dónde deja sus archivos Playwright (`salida`) y cómo usarlo junto a Chrome DevTools (comparten navegador); vacío sin Playwright. */
 export function guiaNavegador(servidores: string[], salida?: string): string {
@@ -87,9 +100,13 @@ export function guiaNavegador(servidores: string[], salida?: string): string {
   const archivos = salida
     ? `Las capturas, snapshots y logs de Playwright se guardan en ${salida} (temporal, solo de esta conversación; se borra con ella). Al hacer capturas no pongas carpetas en filename (solo un nombre como «inicio.png») ni las guardes en el proyecto salvo que el usuario lo pida.`
     : ''
-  if (!servidores.includes('chrome-devtools')) return archivos
+  // Texto fijo (no nombra sitios): guardar una sesión no cambia el prompt de sistema.
+  const sesiones =
+    'El navegador de Playwright puede arrancar con sesiones (cookies) guardadas en conversaciones anteriores: si una página ya muestra la cuenta iniciada, úsala. No inicies sesión con credenciales de producción del usuario sin que lo pida.'
+  if (!servidores.includes('chrome-devtools')) return [archivos, sesiones].filter(Boolean).join('\n')
   return [
     archivos,
+    sesiones,
     'Navegador para pruebas: Playwright (mcp__playwright__*) y Chrome DevTools (mcp__chrome-devtools__*) controlan EL MISMO navegador.',
     '- Abre y maneja la página con Playwright (browser_navigate, clics, formularios, capturas). DevTools solo se conecta cuando ya hay una página abierta por Playwright.',
     '- Para diagnosticar usa DevTools sobre esa página (list_pages da el pageId): list_console_messages (errores y logs), list_network_requests / get_network_request (peticiones, respuestas, códigos), take_snapshot / evaluate_script (DOM), performance_start_trace (rendimiento).',
@@ -100,9 +117,8 @@ export function guiaNavegador(servidores: string[], salida?: string): string {
     .join('\n')
 }
 
-/** Un agente o skill disponible en la conversación, con la descripción que dice cuándo usarlo. */
+/** Una skill disponible en la conversación, con la descripción que dice cuándo usarla. */
 export interface RecursoGuia {
-  tipo: 'agente' | 'skill'
   nombre: string
   descripcion: string
 }
@@ -115,38 +131,23 @@ const unaLinea = (t: string, max: number): string => {
 }
 
 /**
- * Cuándo usar los agentes y skills propios del proyecto (solo si los tiene). El CLI ya describe cada uno dentro de sus herramientas,
- * pero ahí son un dato más y el modelo acababa haciendo él mismo lo que era la especialidad de un agente, o cargando una skill a
- * destiempo. Aquí va la regla de decisión y, si se conocen, los recursos uno por uno con su «cuándo» (`lista`): el modelo compara
- * cada petición contra esa tabla antes de empezar. También acota el gasto: una skill se carga una vez por conversación y lo que ya
- * hizo un agente no se repite. El texto solo cambia cuando cambian los recursos (y entonces el plugin ya relanza el proceso).
+ * Cuándo cargar las skills propias del proyecto (solo si las tiene). El CLI ya describe cada una dentro de `Skill`, pero ahí son un
+ * dato más y el modelo las cargaba a destiempo o no las cargaba. Aquí va la regla de decisión y, si se conocen, las skills una por
+ * una con su «cuándo» (`lista`): el modelo compara cada petición contra esa tabla antes de empezar. Una skill se carga una vez por
+ * conversación. El texto solo cambia cuando cambian las skills (y entonces el plugin ya relanza el proceso).
  */
-export function guiaRecursos(r: { agentes: boolean; skills: boolean; lista?: readonly RecursoGuia[] }): string {
-  if (!r.agentes && !r.skills) return ''
-  const que = r.agentes && r.skills ? 'agentes (herramienta Agent) y skills (herramienta Skill)' : r.agentes ? 'agentes (herramienta Agent)' : 'skills (herramienta Skill)'
+export function guiaRecursos(r: { skills: boolean; lista?: readonly RecursoGuia[] }): string {
+  if (!r.skills) return ''
   const fila = (x: RecursoGuia): string => `- ${x.nombre}: ${unaLinea(x.descripcion, MAX_DESCRIPCION_GUIA) || '(sin descripción: mira la que da la herramienta)'}`
-  const tabla = (tipo: RecursoGuia['tipo'], titulo: string): string => {
-    const filas = (r.lista ?? []).filter((x) => x.tipo === tipo)
-    if (!filas.length) return ''
-    const resto = filas.length - MAX_RECURSOS_GUIA
-    return [titulo, ...filas.slice(0, MAX_RECURSOS_GUIA).map(fila), ...(resto > 0 ? [`- (y ${resto} más: están en la descripción de la herramienta)`] : [])].join('\n')
-  }
+  const filas = r.lista ?? []
+  const resto = filas.length - MAX_RECURSOS_GUIA
   return [
-    `## Agentes y skills del proyecto\nEste proyecto tiene ${que} propios. Antes de empezar cada petición, compárala con ${r.lista?.length ? 'esta lista' : 'sus descripciones'} y decide tú, sin esperar a que te lo pidan:`,
-    r.skills ? tabla('skill', 'Skills (cuándo cargar cada una):') : '',
-    r.agentes ? tabla('agente', 'Agentes (cuándo delegar en cada uno):') : '',
+    `## Skills del proyecto\nEste proyecto tiene skills propias (herramienta Skill). Antes de empezar cada petición, compárala con ${filas.length ? 'esta lista' : 'sus descripciones'} y decide tú, sin esperar a que te lo pidan:`,
+    ...(filas.length ? ['Skills (cuándo cargar cada una):', ...filas.slice(0, MAX_RECURSOS_GUIA).map(fila), ...(resto > 0 ? [`- (y ${resto} más: están en la descripción de la herramienta)`] : [])] : []),
     'Reglas:',
-    r.skills
-      ? '- Skill: si lo que vas a hacer cae en lo que describe una skill (una convención, un formato, un procedimiento del proyecto), cárgala ANTES de hacerlo y síguela. Una sola vez por conversación: si ya la cargaste, sus instrucciones siguen en el contexto; no la vuelvas a cargar.'
-      : '',
-    r.agentes
-      ? '- Agente: si lo que se pide ES la especialidad de un agente (revisar, auditar, analizar, probar…), delégalo en él aunque sea un solo archivo: lo que se pide es su criterio. No delegues lo que solo se le parece (preguntar qué hace un código, un cambio pequeño, leer algo para ti mismo): eso lo haces tú, porque un agente empieza sin contexto y vuelve a leerlo todo. No ve esta conversación: dale en el encargo todo lo que necesita (qué hacer, archivos exactos, criterios) y pide un resultado breve y concreto, para que no explore el repositorio entero. Cuando responda, usa su resultado tal cual y resúmelo: no repitas su trabajo ni releas lo que ya revisó.'
-
-      : '',
-    r.agentes && r.skills ? '- Si coinciden una skill y un agente, carga la skill y delega: son compatibles.' : '',
-    '- Si el usuario nombra un agente o una skill, úsalo.',
-    '- Si ninguno encaja, no los uses: charla, preguntas triviales, cambios de una línea y pasos fuera de su especialidad los resuelves tú directamente (delegar o cargar una skill ahí solo gasta contexto).'
-  ]
-    .filter(Boolean)
-    .join('\n')
+    '- Si lo que vas a hacer cae en lo que describe una skill (una convención, un formato, un procedimiento del proyecto), cárgala ANTES de hacerlo y síguela.',
+    '- Una sola vez por conversación: si ya la cargaste, sus instrucciones siguen en el contexto; no la vuelvas a cargar.',
+    '- Si el usuario nombra una skill, úsala.',
+    '- Si ninguna encaja, no cargues ninguna: charla, preguntas triviales y cambios de una línea los resuelves tú directamente.'
+  ].join('\n')
 }

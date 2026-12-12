@@ -1,0 +1,179 @@
+/* Editor de archivos tipo VS Code (`editor/PanelArchivos.tsx`): barra de actividad, vistas laterales, columnas, migas de pan,
+   paleta, buscar en el proyecto, control de código, diff y vistas previas. Va después de `estilos.css` (que tiene lo básico). */
+
+/* ---- barra de actividad ---- */
+.ed-actividad { flex: none; width: 40px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; background: var(--bg-sidebar); border-right: 1px solid var(--borde); }
+.ed-act-boton {
+  position: relative; width: 34px; height: 34px; padding: 0; display: grid; place-items: center;
+  background: transparent; border: none; border-radius: 8px; color: var(--texto-tenue); font-size: 15px;
+}
+.ed-act-boton svg { width: 18px; height: 18px; }
+.ed-act-boton:hover { color: var(--texto); background: var(--bg-hover); }
+.ed-act-boton.activo { color: var(--texto); }
+.ed-act-boton.activo::before { content: ''; position: absolute; left: -3px; top: 7px; bottom: 7px; width: 2px; border-radius: 2px; background: var(--acento); }
+.ed-act-insignia {
+  position: absolute; right: 1px; bottom: 2px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px;
+  background: var(--acento-fuerte); color: #fff; font-size: 9px; font-weight: 700; line-height: 15px; text-align: center;
+}
+
+/* ---- barra lateral ---- */
+.ed-arbol.oculto { display: none; }
+.ed-arbol { width: 250px; }
+.ed-lateral-vista { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ed-lateral-vista[hidden] { display: none; }
+.ed-ir-archivo {
+  flex: none; margin: 6px 8px 2px; height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 8px;
+  font-size: 12px; color: var(--texto-tenue); background: var(--bg-hundido); border: 1px solid var(--borde); border-radius: 6px; text-align: left;
+}
+.ed-ir-archivo:hover { color: var(--texto-suave); border-color: var(--borde-fuerte); }
+.ed-ir-archivo svg { width: 13px; height: 13px; }
+.ed-ir-archivo kbd { margin-left: auto; font-size: 10px; color: var(--texto-tenue); }
+.ed-soltar > .ed-fila, .ed-arbol-lista.ed-soltar { background: var(--acento-suave); box-shadow: inset 0 0 0 1px var(--acento-borde); }
+.ed-fila[draggable='true']:active { cursor: grabbing; }
+
+/* ---- columnas (grupos) ---- */
+.ed-grupos { flex: 1; min-height: 0; display: flex; }
+.ed-grupo { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.ed-grupos.dividido .ed-grupo + .ed-grupo { border-left: 1px solid var(--borde); }
+.ed-grupos.dividido .ed-grupo:not(.foco) .ed-pestana.activa { border-top-color: var(--borde-fuerte); }
+.ed-pestana.previa .ed-pestana-nombre { font-style: italic; }
+.ed-pestana-ico { font-size: 9.5px; font-weight: 700; }
+.ed-pestanas-acciones { display: flex; align-items: center; gap: 1px; padding: 0 4px; align-self: center; position: sticky; right: 0; background: var(--bg-sidebar); }
+.ed-pestanas-acciones .icono { width: 24px; height: 24px; padding: 0; font-size: 12px; display: grid; place-items: center; }
+.ed-pestanas-acciones .icono svg { width: 14px; height: 14px; }
+.ed-pestanas-acciones .ed-historial { margin: 0; border: none; }
+
+/* ---- migas de pan ---- */
+.ed-migas { flex: none; display: flex; align-items: center; gap: 0; padding: 2px 10px; overflow-x: auto; white-space: nowrap; font-size: 11.5px; color: var(--texto-tenue); border-bottom: 1px solid var(--borde-tenue); scrollbar-width: none; }
+.ed-miga { display: inline-flex; align-items: center; }
+.ed-miga button { background: none; border: none; padding: 1px 4px; color: inherit; font-size: inherit; display: inline-flex; gap: 4px; align-items: center; border-radius: 4px; }
+.ed-miga button:hover { color: var(--texto); background: var(--bg-hover); }
+.ed-miga:last-child button { color: var(--texto-suave); }
+.ed-miga .ed-ins { font-size: 9px; }
+.ed-miga-sep { opacity: 0.6; padding: 0 1px; }
+
+/* ---- barra de estado ---- */
+.ed-estado { gap: 2px 4px; padding: 0 6px; min-height: 22px; }
+.ed-estado-item { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px !important; background: none; border: none; color: inherit; font-size: 11px !important; border-radius: 4px; white-space: nowrap; }
+button.ed-estado-item:hover { background: var(--bg-hover); color: var(--texto); }
+.ed-estado-item svg { width: 12px; height: 12px; }
+.ed-estado-texto { padding: 0 6px; }
+
+/* ---- margen de git y minimapa ---- */
+.ed-codigo .cm-git-margen { background: var(--bg); }
+.ed-codigo .cm-minimap-gutter { border-left: 1px solid var(--borde-tenue); }
+
+/* ---- paleta ---- */
+.ed-paleta-fondo { position: fixed; inset: 0; z-index: 900; display: flex; justify-content: center; align-items: flex-start; padding-top: 10vh; background: rgba(0, 0, 0, 0.18); }
+.ed-paleta {
+  width: min(620px, 92vw); max-height: 60vh; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--material-fino); backdrop-filter: var(--desenfoque-medio); border: 1px solid var(--borde-fuerte); border-radius: 10px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+.ed-paleta input { margin: 8px; height: 32px; padding: 0 10px; font-size: 13px; }
+.ed-paleta-lista { list-style: none; margin: 0; padding: 0 6px 6px; overflow-y: auto; }
+.ed-paleta-lista li { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 2px 8px; border-radius: 6px; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.ed-paleta-lista li.sel { background: var(--acento-suave); box-shadow: inset 0 0 0 1px var(--acento-borde); }
+.ed-paleta-titulo { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.ed-paleta-titulo mark { background: transparent; color: var(--acento); font-weight: 700; }
+.ed-paleta-detalle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--texto-tenue); font-size: 11.5px; }
+.ed-paleta-lista kbd { margin-left: auto; font-size: 10.5px; color: var(--texto-tenue); background: var(--bg-hundido); border: 1px solid var(--borde); border-radius: 4px; padding: 0 5px; }
+.ed-paleta-vacio { color: var(--texto-tenue); cursor: default !important; }
+
+/* ---- buscar en el proyecto ---- */
+.ed-buscarp { flex: 1; min-height: 0; display: flex; flex-direction: column; font-size: 12px; }
+.ed-buscarp-form { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px 4px 4px; }
+.ed-buscarp-fila { display: flex; align-items: center; gap: 2px; }
+.ed-buscarp-plegar { width: 18px; height: 26px; padding: 0 !important; font-size: 14px; transition: transform var(--rapido) ease-out; }
+.ed-buscarp-plegar.abierto { transform: rotate(90deg); }
+.ed-buscarp-hueco { width: 18px; flex: none; }
+.ed-buscarp-campo { flex: 1; min-width: 0; display: flex; align-items: center; gap: 1px; padding-right: 2px; background: var(--bg-hundido); border: 1px solid var(--borde); border-radius: 6px; }
+.ed-buscarp-campo:focus-within { border-color: rgba(129, 140, 248, 0.85); }
+.ed-buscarp-campo.sin { border-color: rgba(248, 113, 113, 0.6); }
+.ed-buscarp-campo input, .ed-buscarp-campo input:hover, .ed-buscarp-campo input:focus { flex: 1; min-width: 0; height: 24px; padding: 0 6px; font-size: 12px; background: transparent; border: none; box-shadow: none; outline: none; }
+.ed-buscarp-campo .ed-buscar-op { height: 20px; min-width: 22px; padding: 0 3px; font-size: 11px; font-family: var(--fuente-mono); }
+.ed-buscarp-detalles { align-self: flex-start; margin-left: 18px; padding: 0 4px; background: none; border: none; font-size: 11px; color: var(--texto-tenue); }
+.ed-buscarp-glob { margin-left: 18px; height: 24px; padding: 0 6px; font-size: 12px; }
+.ed-buscarp-resumen { flex: none; display: flex; align-items: center; gap: 4px; min-height: 22px; padding: 0 10px; color: var(--texto-tenue); font-size: 11.5px; }
+.ed-buscarp-resumen .error { color: var(--error); }
+.ed-buscarp-resumen .icono { margin-left: auto; padding: 0 4px; }
+.ed-buscarp-mensaje { flex: none; margin: 0 8px 4px; padding: 4px 8px; border-radius: 6px; background: var(--ok-suave); color: var(--texto-suave); font-size: 11.5px; }
+.ed-buscarp-lista, .ed-buscarp-lista ul { list-style: none; margin: 0; padding: 0; }
+.ed-buscarp-lista { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; }
+.ed-buscarp-archivo small { color: var(--texto-tenue); font-size: 11px; margin-left: 4px; }
+.ed-buscarp-cuenta { flex: none; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--bg-hover); color: var(--texto-suave); font-size: 10px; text-align: center; }
+.ed-buscarp-accion { display: none; width: 20px; height: 20px; padding: 0 !important; }
+.ed-buscarp-archivo:hover .ed-buscarp-accion { display: inline-grid; place-items: center; }
+.ed-buscarp-linea { padding-left: 34px !important; gap: 6px; height: 22px !important; }
+.ed-buscarp-texto { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; font-family: var(--fuente-mono); font-size: 11.5px; color: var(--texto-suave); }
+.ed-buscarp-texto mark { background: rgba(251, 191, 36, 0.28); color: var(--texto); border-radius: 2px; }
+.ed-buscarp-texto del { background: rgba(248, 113, 113, 0.25); color: var(--texto); text-decoration: line-through; }
+.ed-buscarp-texto ins { background: rgba(52, 211, 153, 0.25); color: var(--texto); text-decoration: none; }
+.ed-buscarp-num { flex: none; color: var(--texto-tenue); font-size: 10px; font-variant-numeric: tabular-nums; }
+
+/* ---- control de código ---- */
+.ed-git { flex: 1; min-height: 0; display: flex; flex-direction: column; font-size: 12px; }
+.ed-git-commit { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px; border-bottom: 1px solid var(--borde-tenue); }
+.ed-git-commit textarea { resize: vertical; min-height: 42px; font-size: 12px; padding: 6px 8px; }
+.ed-git-commit .primario { height: 26px; font-size: 12px; }
+.ed-git-aviso { font-size: 11.5px; color: var(--texto-suave); word-break: break-word; }
+.ed-git-listas { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; }
+.ed-git-listas h4 { display: flex; align-items: center; gap: 6px; margin: 8px 10px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: var(--tr-micro); text-transform: uppercase; color: var(--texto-tenue); }
+.ed-git-listas h4 span { padding: 0 5px; border-radius: 8px; background: var(--bg-hover); font-size: 10px; }
+.ed-git-listas h4 .icono { margin-left: auto; padding: 0 5px; }
+.ed-git-listas ul { list-style: none; margin: 0; padding: 0; }
+.ed-git-fila small { color: var(--texto-tenue); font-size: 11px; margin-left: 4px; }
+.ed-git-acciones { display: none; gap: 1px; }
+.ed-git-fila:hover .ed-git-acciones { display: inline-flex; }
+.ed-git-acciones .icono { width: 20px; height: 20px; padding: 0; }
+.ed-git-vacio { padding: 8px 12px; color: var(--texto-tenue); font-size: 11.5px; }
+
+/* ---- diff y vistas previas ---- */
+.ed-diff { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ed-diff-cab { flex: none; display: grid; grid-template-columns: 1fr 1fr; font-size: 11px; color: var(--texto-tenue); border-bottom: 1px solid var(--borde-tenue); }
+.ed-diff-cab span { padding: 3px 12px; }
+.ed-diff-cab span + span { border-left: 1px solid var(--borde-tenue); }
+.ed-diff-cuerpo { flex: 1; min-height: 0; overflow: auto; }
+.ed-diff-cuerpo .cm-mergeView { height: 100%; }
+.ed-diff-cuerpo .cm-editor { background: var(--bg); }
+.ed-diff-cuerpo .cm-changedLine, .ed-diff-cuerpo .cm-merge-b .cm-changedLine { background: rgba(52, 211, 153, 0.1); }
+.ed-diff-cuerpo .cm-merge-a .cm-changedLine { background: rgba(248, 113, 113, 0.1); }
+.ed-diff-cuerpo .cm-merge-a .cm-changedText { background: rgba(248, 113, 113, 0.3); }
+.ed-diff-cuerpo .cm-merge-b .cm-changedText { background: rgba(52, 211, 153, 0.3); }
+.ed-diff-cuerpo .cm-collapsedLines { background: var(--bg-sutil); color: var(--texto-tenue); font-size: 11px; }
+.ed-previa { flex: 1; min-height: 0; overflow: auto; }
+.ed-previa-md { padding: 18px 28px 40px; }
+.ed-previa-doc { max-width: 860px; margin: 0 auto; font-size: 13.5px; line-height: 1.6; }
+.ed-previa-img { display: flex; flex-direction: column; overflow: hidden; }
+.ed-previa-lienzo {
+  flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 16px;
+  background-color: #14151a; background-image: linear-gradient(45deg, #1c1d23 25%, transparent 25%), linear-gradient(-45deg, #1c1d23 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1c1d23 75%), linear-gradient(-45deg, transparent 75%, #1c1d23 75%);
+  background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+.ed-previa-lienzo img { image-rendering: auto; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4); }
+.ed-previa-pie { flex: none; display: flex; align-items: center; gap: 10px; padding: 3px 10px; font-size: 11px; color: var(--texto-tenue); border-top: 1px solid var(--borde-tenue); }
+.ed-previa-pie button { padding: 0 8px; font-size: 11px; height: 20px; }
+.ed-previa-pie button.on { background: var(--acento-suave); border-color: var(--acento-borde); }
+.ed-previa-nota { margin: auto; padding: 16px; color: var(--texto-tenue); font-size: 12px; }
+
+/* ---- panel estrecho: la barra lateral es un cajón sobre el editor (junto a la barra de actividad) ---- */
+@container ed (max-width: 560px) {
+  .ed-arbol { left: 40px !important; width: min(280px, calc(100% - 48px)) !important; }
+  .ed-arbol { transition: opacity var(--rapido) var(--ease), transform var(--rapido) var(--ease), visibility 0s; }
+  /* Oculto sin desplazarlo a la izquierda: si no, taparía la barra de actividad. */
+  .ed-arbol.oculto { display: flex; transform: translateX(-10px) !important; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--rapido) var(--ease), transform var(--rapido) var(--ease), visibility 0s var(--rapido); }
+  .ed-arbol.abierto { transform: none !important; opacity: 1; visibility: visible; }
+  .ed-grupos.dividido { flex-direction: column; }
+  .ed-grupos.dividido .ed-grupo + .ed-grupo { border-left: none; border-top: 1px solid var(--borde); }
+  .ed-migas { display: none; }
+}
+@container ed (max-width: 360px) {
+  .ed-actividad { width: 32px; }
+  .ed-act-boton { width: 28px; height: 28px; }
+  .ed-arbol { left: 32px !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ed-buscarp-plegar, .ed-arbol, .ed-arbol.oculto { transition: none; }
+}
+.ed:focus { outline: none; }
+.ed-grupo .ed-pestanas { scrollbar-width: none; }
+.ed-grupo .ed-pestanas::-webkit-scrollbar { display: none; }

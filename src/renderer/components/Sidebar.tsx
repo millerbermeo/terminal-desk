@@ -7,7 +7,7 @@ import { useChat } from '../chat/almacen'
 import { resumenActivas, useCompilaciones } from '../compilaciones/almacen'
 import { resumenVideosActivos, useVideos } from '../videos/almacen'
 import { IconoMartillo } from '../compilaciones/Iconos'
-import { IconoCarpeta, IconoAbrirTodas, IconoAgente, IconoChevron, IconoChispa, IconoEngranaje, IconoApi, IconoBuscar, IconoChat, IconoGitHub, IconoCelular, IconoGlobo, IconoInicio, IconoLibro, IconoMas, IconoNota, IconoNube, IconoPanelLateral, IconoRama, IconoRayo, IconoTareas, IconoTeclado, IconoUsuario } from './Iconos'
+import { IconoCarpeta, IconoAbrirTodas, IconoChevron, IconoChispa, IconoEngranaje, IconoApi, IconoBuscar, IconoChat, IconoGitHub, IconoCelular, IconoGlobo, IconoInicio, IconoLibro, IconoMas, IconoNota, IconoNube, IconoPanelLateral, IconoRama, IconoRayo, IconoTareas, IconoTeclado, IconoUsuario } from './Iconos'
 
 interface Props {
   datos: DatosProyectos
@@ -89,7 +89,7 @@ const NAV: { grupo: string; items: ItemNav[] }[] = [
     items: [
       { vista: 'github', icono: <IconoGitHub />, texto: 'GitHub', titulo: 'Tu cuenta de GitHub: perfil, permisos, organizaciones, repositorios y lo pendiente' },
       { vista: 'remoto', icono: <IconoCelular />, texto: 'Control desde el celular', titulo: 'Vincular la app móvil para manejar este equipo y su Asistente desde el celular' },
-      { vista: 'agentes', icono: <IconoAgente />, texto: 'Agentes y skills' },
+      { vista: 'agentes', icono: <IconoChispa />, texto: 'Skills', titulo: 'Skills de Claude Code por grupo o proyecto (los subagentes los crea Claude solo)' },
       { vista: 'proveedores', icono: <IconoChispa />, texto: 'Proveedores de IA' },
       { vista: 'config', icono: <IconoEngranaje />, texto: 'Configurar proyectos' },
       { vista: 'guia', icono: <IconoLibro />, texto: 'Guía de la app', titulo: 'Qué trae la app, para qué sirve cada herramienta y cómo se usa' },

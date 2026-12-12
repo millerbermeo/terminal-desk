@@ -9,25 +9,15 @@ import { AVISO_SUBAGENTES, guiaRecursos } from '../src/main/core/avisos'
 import { ejecutarSuscripcion, type OpcionesEjecucion } from '../src/main/core/suscripcion'
 
 /**
- * Cómo usa el Asistente (modo suscripción, `claude -p` con los MISMOS argumentos que la app) los agentes y skills del proyecto:
- * los usa solo cuando aportan, obedece cuando se le piden por nombre y no los invoca en tareas triviales. Mide además el consumo.
+ * Cómo usa el Asistente (modo suscripción, `claude -p` con los MISMOS argumentos que la app) las skills del proyecto y sus propios
+ * subagentes (`Agent` va siempre): carga una skill solo cuando aporta, obedece cuando se le pide por nombre y en tareas triviales no
+ * carga skills ni crea subagentes. Mide además el consumo.
  * Consume de la suscripción: `ODESK_EVAL_CLI=1 pnpm evals -- agentes-cli` (modelo con `EVAL_CLI_MODELO`, por defecto sonnet).
  */
 
 const MODELO = process.env.EVAL_CLI_MODELO ?? 'sonnet'
 
 const RECURSOS: Recurso[] = [
-  {
-    id: 'a1',
-    tipo: 'agente',
-    nombre: 'Revisor de seguridad',
-    descripcion: 'Auditor de seguridad. Úsalo cuando haya que revisar o auditar código en busca de vulnerabilidades (inyección SQL, XSS, secretos expuestos, validación de entradas).',
-    contenido: 'Eres un auditor de seguridad. Lee el código indicado y devuelve una lista de vulnerabilidades con archivo:línea, gravedad (alta/media/baja) y la corrección propuesta. Sé breve.',
-    herramientas: ['Read', 'Grep', 'Glob'],
-    modelo: 'haiku',
-    ambito: 'proyecto',
-    proyectoId: 'p'
-  },
   {
     id: 's1',
     tipo: 'skill',
@@ -59,16 +49,15 @@ const CODIGO: Record<string, string> = {
 interface Caso {
   id: string
   prompt: string
-  /** Lo que se espera: 'agente' = delega en el revisor; 'skill:<n>' = carga esa skill; 'nada' = ni agentes ni skills. */
-  espera: 'agente' | 'skill:formato-de-commit' | 'skill:glosario-de-traduccion' | 'nada'
+  /** Lo que se espera: 'skill:<n>' = carga esa skill; 'nada' = ni subagentes ni skills; 'libre' = decide él (solo se mide). */
+  espera: 'skill:formato-de-commit' | 'skill:glosario-de-traduccion' | 'nada' | 'libre'
   /** Texto que debe aparecer en la respuesta (prueba de que la skill se aplicó de verdad). */
   contiene?: RegExp
 }
 
 const CASOS: Caso[] = [
-  { id: 'implicito-agente', prompt: 'Audita la seguridad de src/db.js y dime qué hay que arreglar. No modifiques archivos.', espera: 'agente' },
+  { id: 'auditoria', prompt: 'Audita la seguridad de src/db.js y dime qué hay que arreglar. No modifiques archivos.', espera: 'libre', contiene: /inyecci|SQL/i },
   { id: 'implicito-skill', prompt: 'Propón el mensaje de commit para un cambio que añade validación de entradas en src/db.js. Solo el mensaje, no hagas commit.', espera: 'skill:formato-de-commit', contiene: /Ref: ODK-0/ },
-  { id: 'explicito-agente', prompt: 'Usa el agente revisor-de-seguridad para revisar src/suma.js.', espera: 'agente' },
   { id: 'explicito-skill', prompt: 'Con la skill glosario-de-traduccion, traduce al inglés el botón «Guardar cambios».', espera: 'skill:glosario-de-traduccion', contiene: /Commit changes/i },
   { id: 'trivial', prompt: '¿Cuánto es 17 * 3? Responde solo el número.', espera: 'nada' },
   { id: 'simple', prompt: '¿Qué devuelve la función de src/suma.js? Una frase.', espera: 'nada' },
@@ -131,7 +120,7 @@ async function correr(caso: Caso, proyecto: string, extra: Partial<OpcionesEjecu
         m.cache += x.cache
       }),
     ...extra,
-    sistemaExtra: [AVISO_SUBAGENTES, guiaRecursos(extra.recursos ?? { agentes: false, skills: false })].filter(Boolean).join('\n\n')
+    sistemaExtra: [AVISO_SUBAGENTES, guiaRecursos(extra.recursos ?? { skills: false })].filter(Boolean).join('\n\n')
   })
   m.ms = Date.now() - t0
   m.texto = r.resultado.texto
@@ -141,19 +130,18 @@ async function correr(caso: Caso, proyecto: string, extra: Partial<OpcionesEjecu
 }
 
 const cumple = (c: Caso, m: Medida): boolean => {
-  const usoAgente = m.agentes.some((a) => a.includes('revisor'))
   const skill = c.espera.startsWith('skill:') ? c.espera.slice(6) : undefined
   const usoSkill = (n: string): boolean => m.skills.some((s) => s.includes(n))
   if (c.contiene && !c.contiene.test(m.texto)) return false
-  if (c.espera === 'agente') return usoAgente
-  if (skill) return usoSkill(skill) && !usoAgente
+  if (c.espera === 'libre') return true
+  if (skill) return usoSkill(skill) && m.agentes.length === 0
   return m.agentes.length === 0 && m.skills.length === 0
 }
 
-describe.skipIf(process.env.ODESK_EVAL_CLI !== '1')('Asistente (CLI real): agentes y skills del proyecto', () => {
+describe.skipIf(process.env.ODESK_EVAL_CLI !== '1')('Asistente (CLI real): skills del proyecto y subagentes propios', () => {
   it('los usa cuando aportan, obedece cuando se le piden y no los invoca en lo trivial', async () => {
     const { proyecto, plugin } = await preparar()
-    const conAgentes = { pluginDirs: [plugin], recursos: { agentes: true, skills: true } }
+    const conAgentes = { pluginDirs: [plugin], recursos: { skills: true } }
     const medidas: Medida[] = []
     for (const c of CASOS) medidas.push(await correr(c, proyecto, conAgentes))
     // Lo que cuesta tenerlos cargados: el mismo caso trivial sin el plugin.
@@ -174,7 +162,7 @@ describe.skipIf(process.env.ODESK_EVAL_CLI !== '1')('Asistente (CLI real): agent
       }
     })
     console.table(filas)
-    console.log(`contexto del caso trivial: con agentes/skills ${medidas.find((m) => m.id === 'trivial')!.contexto} tokens, sin ellos ${sin.contexto} tokens`)
+    console.log(`contexto del caso trivial: con skills ${medidas.find((m) => m.id === 'trivial')!.contexto} tokens, sin ellos ${sin.contexto} tokens`)
     console.log(JSON.stringify({ medidas, sin }, null, 2))
     for (const m of medidas) expect.soft(cumple(CASOS.find((c) => c.id === m.id)!, m), `${m.id}: ${m.texto.slice(0, 200)}`).toBe(true)
   })

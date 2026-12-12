@@ -7,6 +7,11 @@ export interface AgenteDef {
   /** Nombres de herramientas permitidas; undefined = todas las del registro. */
   herramientas?: readonly string[]
   subagentes?: readonly AgenteDef[]
+  /**
+   * Subagentes que crea el propio modelo: `delegar` no ofrece una lista fija, sino que el modelo escribe el encargo y elige si el hijo
+   * solo lee (`lectura`: esas herramientas) o también escribe (las mismas que el padre). Se ignora si hay `subagentes`.
+   */
+  subagentesLibres?: { lectura: readonly string[]; maxPasos?: number }
   maxPasos?: number
 }
 

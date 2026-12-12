@@ -20,7 +20,7 @@ Electron · Vite · React · TypeScript · xterm.js · node-pty
 
 - **Terminales reales** (xterm.js + node-pty) organizadas por proyecto y grupo, con rejilla en árbol de divisiones (como tmux/VSCode), pestañas por grupo y ventanas separables sin reiniciar los procesos.
 - **Proveedores de IA**: lanza Claude Code, Codex, Gemini, Ollama… dentro de la terminal de un proyecto con un clic (✦).
-- **Agentes y skills de Claude Code**: biblioteca compartida o por proyecto, activable por grupo; se inyecta como plugin sin tocar el repositorio.
+- **Skills de Claude Code**: biblioteca compartida o por proyecto, activable por grupo; se inyecta como plugin sin tocar el repositorio. Los subagentes no se configuran: Claude crea los suyos cuando los necesita.
 - **Caveman integrado**: toda terminal de Claude Code y el Asistente cargan [Caveman](https://github.com/JuliusBrussee/caveman) (respuestas comprimidas, ~75 % menos tokens) con cualquier cuenta; la app lo descarga de GitHub a `~/.odesk-agent/caveman/` y lo actualiza sola (al arrancar y cada 6 h). Requiere `git` y `node` en el PATH; `ODESK_SIN_CAVEMAN=1` lo desactiva.
 - **Asistente integrado**: núcleo de agentes propio sobre la API de Anthropic, con subagentes, herramientas, cliente MCP, memoria corta y larga, flujos en git worktrees, guardrails, confirmación humana, permisos persistentes, comandos con `/`, trazas y evals.
 - **Tareas por grupos y proyectos** (tablero, lista, resumen y actividad) que la IA también lee y cambia con las mismas reglas: criterios de aceptación, dependencias, estados configurables e historial de quién hizo qué.
@@ -151,14 +151,14 @@ Un proveedor es un CLI que corre dentro de una terminal. Se gestionan en **Prove
 - «No detectado» = el ejecutable no está en el PATH de la app; puede funcionar igual si tu shell lo carga.
 - `env` se guarda en texto plano: si ya iniciaste sesión en el CLI no hace falta poner claves.
 
-### Agentes y skills (Claude Code)
+### Skills (Claude Code)
 
-Pantalla **Agentes y skills**, guardada en `~/.odesk-agent/agentes.json`.
+Pantalla **Skills**, guardada en la cuenta (servidor). Los agentes configurables se quitaron: el Asistente crea sus propios subagentes con la herramienta `Agent` (general-purpose o Explore, con Sonnet; `ODESK_MODELO_AGENTES` lo cambia) cuando una tarea lo necesita. Los agentes que la cuenta tuviera guardados siguen en el servidor, pero ya no se muestran ni se cargan.
 
 - **Compartidos:** se definen una vez y se activan por **grupo** o por **proyecto** (lo del grupo se suma a lo del proyecto).
 - **Individuales:** pertenecen a un proyecto y siempre se cargan en él.
 - **Cuándo se aplican:** solo al abrir una terminal con Claude desde un proyecto (✦ → Claude Code). Una terminal normal, o escribir `claude` a mano, no los lleva.
-- **Cómo:** la app genera un plugin en `~/.odesk-agent/sesiones/` y arranca `claude --plugin-dir <carpeta>`. No se escribe nada en el repositorio. Los subagentes aparecen como `centro:<nombre>`; las carpetas generadas se borran a los 14 días.
+- **Cómo:** la app genera un plugin en `~/.odesk-agent/sesiones/` y arranca `claude --plugin-dir <carpeta>`. No se escribe nada en el repositorio. Las skills aparecen como `centro:<nombre>`; las carpetas generadas se borran a los 14 días.
 - Los cambios afectan a las terminales que abras después, no a las sesiones ya abiertas.
 
 ### Pestañas, ventanas y rejilla
@@ -174,6 +174,11 @@ Pantalla **Agentes y skills**, guardada en `~/.odesk-agent/agentes.json`.
 | Copiar / Pegar | `Ctrl+Shift+C` / `Ctrl+Shift+V` |
 | Copiar o interrumpir | `Ctrl+C` copia si hay selección; si no, envía SIGINT |
 | Menú contextual | Clic derecho (Copiar, Pegar, Seleccionar todo, Limpiar). Con programas que usan el ratón (vim, tmux, htop) usa `Mayús`+clic derecho |
+| Buscar en la salida | `Ctrl+Shift+F` (`Enter`/`Mayús+Enter` siguiente/anterior, `Esc` cierra) |
+| Comando anterior / siguiente | `Ctrl+↑` / `Ctrl+↓` |
+| Tamaño de letra (todas las terminales) | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` |
+
+**Terminal profesional** (bash y zsh, como la integración de shell de VS Code): marca verde/roja por comando, código y duración de los que fallan con «Explicar con IA» (manda comando y salida al Asistente con las credenciales tapadas), rutas del proyecto clicables (un clic abre el archivo en el editor), confirmación al pegar varias líneas o algo peligroso, aviso del sistema cuando termina un comando de ≥30 s en una terminal que no estás mirando, arrastrar archivos para escribir su ruta, y en el menú contextual copiar o guardar la salida. Usa tu `~/.bashrc`/`~/.zshrc` de siempre; `ODESK_SIN_INTEGRACION_SHELL=1` lo desactiva.
 
 ### Asistente
 

@@ -15,6 +15,7 @@ import type { ComandoUsuario } from '@shared/core/comandos'
 import type { CuentaSuscripcion, EstadoCuenta, ProveedorModelo } from '@shared/core/cuenta'
 import type { ModoAutonomia, NuevaRegla } from '@shared/core/permisos'
 import type { ResumenTraza, Traza } from '@shared/core/traza'
+import { claveEnvio, GuardiaDuplicados, TEXTO_DUPLICADO } from '@shared/core/duplicados'
 import type { BloqueContenido, DecisionHumana, EstadoFlujo, EjecucionIniciada, EventoAgente, InfoServidorMcp, InfoWorktree, Mensaje, ResultadoPublicar, SolicitudAgente } from '@shared/core/agente'
 import type { NuevaEntradaMemoria } from '@shared/core/memoria'
 import { Canales } from '@shared/ipc'
@@ -59,7 +60,9 @@ import { ejecutarArgv } from './tools/integradas/terminal'
 import { MODELOS_POR_DEFECTO, Router } from './router/router'
 import { CompresorContexto } from './context/compresion'
 import { MonitorContexto } from './context/monitor'
-import { leerConfigMcp, navegadorCompartido } from './mcp/config'
+import { leerConfigMcp, navegadorCompartido, puertoNavegador } from './mcp/config'
+import { SesionesNavegador } from './mcp/sesiones-navegador'
+import type { AccionSesionesNavegador, ResumenSesionesNavegador } from '@shared/navegador'
 import { borrarNavegadorSesion, limpiarNavegadores, tamanoNavegadorSesion, vaciarNavegadorSesion } from './mcp/navegador-sesion'
 import { validarId } from './memory/almacen'
 import { herramientasMemoria } from './memory/herramientas'
@@ -84,10 +87,11 @@ import { Sincronizador } from '../servidor/sincronizador'
 import { ServicioGitHub } from '../github/servicio'
 import { ejecutarOperacionTareas } from './tareas/operaciones'
 import { archivoMcpTareas, servidoresExternos } from './tareas/mcp-config'
+import { marcaAutonomo } from './tareas/marca-autonomo'
 import { cerrarSesion, consultarCli, ejecutarSuscripcion, ESFUERZOS, estadoCuenta, estadoSesion, iniciarSesion, listarModelosCli, Preferencias, rebobinarArchivos, SesionesCli, type ControlProceso, type ResultadoRebobinado, type SalidaEjecucion } from './suscripcion'
 import { ejecutarEnProceso, ProcesosCli } from './proceso-cli'
 import { planClaudeMd } from './claude-md'
-import { AVISO_SUBAGENTES, GUIA_ACCIONES, GUIA_COPIABLE, GUIA_CREDENCIALES, GUIA_RESPUESTAS, GUIA_TRABAJO, guiaNavegador, guiaRecursos } from './avisos'
+import { AVISO_SUBAGENTES, AVISO_SUBAGENTES_API, GUIA_ACCIONES, GUIA_COPIABLE, GUIA_CREDENCIALES, GUIA_RESPUESTAS, GUIA_TRABAJO, guiaNavegador, guiaRecursos } from './avisos'
 import { registrarIntegradas } from './tools/integradas'
 import { RegistroHerramientas } from './tools/registro'
 import { tituloDeRespuesta } from './titulo'
@@ -184,8 +188,13 @@ export class Nucleo {
   readonly sesiones = new MemoriaCortoPlazo(join(DIR, 'conversaciones'), (id, nuevo) => {
     if (nuevo) this.sync.encolar(nuevo.proyectoId, 'chat', id, nuevo as unknown as Record<string, unknown>, Date.parse(nuevo.actualizada) || Date.now())
     // Borrada (a mano o por la poda): sus capturas y demás archivos del navegador se van con ella.
-    else void borrarNavegadorSesion(id)
+    else {
+      void borrarNavegadorSesion(id)
+      this.sesionesNavegador.olvidar(id)
+    }
   })
+  /** Cookies del navegador de Playwright de la IA guardadas entre conversaciones (`mcp/sesiones-navegador.ts`). */
+  readonly sesionesNavegador = new SesionesNavegador()
   readonly memoria = new MemoriaLargoPlazo(join(DIR, 'memoria'))
   /** Conversaciones que trabajan a la vez en un mismo proyecto: qué hace cada una, para que no se pisen (`coordinacion.ts`). */
   readonly coordinacion = new CoordinadorTrabajo()
@@ -224,7 +233,7 @@ export class Nucleo {
   private compilacionesIA?: ControlNavegador
   private videosIA?: ControlNavegador
   private appIA?: ControlAppOdesk
-  private confirmarIA?: (pregunta: string, cliente?: string) => Promise<boolean>
+  private confirmarIA?: (pregunta: string, cliente?: string, clase?: string) => Promise<boolean>
   readonly cuentas = new Cuentas(join(DIR, 'cuentas.json'), join(DIR, 'cuentas'))
   readonly tareas = new ServicioTareas(new AlmacenJson<DocumentoTareas>(join(DIR, 'tareas'), 0o600, (_id, nuevo, previo) => this.sync.tareasCambiadas(nuevo, previo)), {
     proyectos: () => leerProyectos(),
@@ -249,6 +258,8 @@ export class Nucleo {
   private readonly activas = new Map<string, AbortController>()
   /** Ejecución en marcha (o en cola) de cada conversación de la suscripción: la siguiente espera a que termine. */
   private readonly turnosSesion = new Map<string, Promise<unknown>>()
+  /** Envíos recientes: el mismo mensaje repetido en unos segundos (doble clic, doble toque) no se ejecuta dos veces. */
+  private readonly duplicados = new GuardiaDuplicados()
   /**
    * Procesos del CLI que siguen vivos entre mensajes (como la extensión de VS Code): sin re-arranque por mensaje, y con interrupción,
    * pregunta lateral, uso real del contexto y deshacer archivos sobre el mismo proceso. `ODESK_PROCESO_POR_TURNO=1` vuelve a uno por mensaje.
@@ -287,7 +298,7 @@ export class Nucleo {
       compilaciones: () => this.compilacionesIA,
       videos: () => this.videosIA,
       app: () => this.appIA,
-      confirmar: (pregunta, cliente) => (this.confirmarIA ? this.confirmarIA(pregunta, cliente) : Promise.resolve(false))
+      confirmar: (pregunta, cliente, clase) => (this.confirmarIA ? this.confirmarIA(pregunta, cliente, clase) : Promise.resolve(false))
     })
     for (const h of herramientasOdesk(this.ejecutarHerramienta)) this.registro.registrar(h)
   }
@@ -318,7 +329,7 @@ export class Nucleo {
   }
 
   /** La propia aplicación (proyectos, terminales, servicios…) y cómo preguntar a la persona antes de lo destructivo. */
-  conectarApp(control: ControlAppOdesk, confirmar: (pregunta: string, cliente?: string) => Promise<boolean>): void {
+  conectarApp(control: ControlAppOdesk, confirmar: (pregunta: string, cliente?: string, clase?: string) => Promise<boolean>): void {
     this.appIA = control
     this.confirmarIA = confirmar
   }
@@ -326,7 +337,8 @@ export class Nucleo {
   async iniciarMcp(): Promise<InfoServidorMcp[]> {
     try {
       const config = await leerConfigMcp()
-      return await this.mcp.iniciar({ servidores: await navegadorCompartido(config.servidores, 'nucleo-api') })
+      const estado = await this.sesionesNavegador.rutaParaNavegador().catch(() => undefined)
+      return await this.mcp.iniciar({ servidores: await navegadorCompartido(config.servidores, 'nucleo-api', undefined, estado) })
     } catch (err) {
       console.error('MCP no iniciado:', err)
       return [{ nombre: 'mcp.json', estado: 'error', herramientas: 0, error: (err as Error).message }]
@@ -364,6 +376,25 @@ export class Nucleo {
 
   /** Lanza una ejecución y devuelve sus ids; el progreso se entrega por `alEvento`. */
   async ejecutar(sol: SolicitudAgente, alEvento: (e: EventoAgente) => void): Promise<EjecucionIniciada> {
+    // Doble clic o doble toque: el mismo mensaje a la misma conversación en unos segundos se rechaza (si no, se ejecutaría dos veces).
+    // Se anota antes de cualquier `await`, para que dos llamadas casi a la vez no pasen las dos.
+    const claveDup = claveEnvio(sol)
+    if (!this.duplicados.tomar(claveDup)) throw new Error(TEXTO_DUPLICADO)
+    // Al terminar, el mismo mensaje vuelve a valer (pedir otra vez lo mismo tras la respuesta es legítimo).
+    const avisar = alEvento
+    alEvento = (e) => {
+      if ((e.tipo === 'fin' && !e.profundidad) || e.tipo === 'flujo_fin' || e.tipo === 'comando_salida') this.duplicados.soltar(claveDup)
+      avisar(e)
+    }
+    try {
+      return await this.ejecutarSinDuplicar(sol, alEvento)
+    } catch (err) {
+      this.duplicados.soltar(claveDup) // no llegó a lanzarse: reintentarlo no es un repetido
+      throw err
+    }
+  }
+
+  private async ejecutarSinDuplicar(sol: SolicitudAgente, alEvento: (e: EventoAgente) => void): Promise<EjecucionIniciada> {
     const datos = await leerProyectos()
     const proyecto = sol.proyectoId ? datos.proyectos.find((p) => p.id === sol.proyectoId) : undefined
     if (sol.proyectoId && !proyecto) throw new Error('Proyecto no encontrado')
@@ -526,7 +557,7 @@ export class Nucleo {
     const tareas = proyecto ? await this.tareas.contextoParaIA(proyecto.id, proyecto.nombre, prompt).catch(() => '') : ''
     const gitCtx = proyecto ? (({ estado, guia }) => [estado, guia].filter(Boolean).join('\n'))(await this.contextoGit(proyecto.ruta)) : ''
     const credsCtx = proyecto ? GUIA_CREDENCIALES : ''
-    return [GUIA_RESPUESTAS, GUIA_COPIABLE, GUIA_ACCIONES, memoria, tareas, gitCtx, credsCtx, conAdjuntos ? AVISO_ADJUNTOS : '', AVISO_SUBAGENTES].filter(Boolean).join('\n\n').trim()
+    return [GUIA_RESPUESTAS, GUIA_COPIABLE, GUIA_ACCIONES, memoria, tareas, gitCtx, credsCtx, conAdjuntos ? AVISO_ADJUNTOS : '', AVISO_SUBAGENTES_API].filter(Boolean).join('\n\n').trim()
   }
 
   private planEnCurso: Promise<void> | undefined
@@ -684,8 +715,10 @@ export class Nucleo {
         // Playwright de serie y los servidores de mcp.json también llegan al CLI (antes solo existían en modo API).
         // Playwright y Chrome DevTools comparten el navegador de esta conversación (puerto CDP estable por conversación).
         const sueltos = servidoresExternos((await leerConfigMcp().catch(() => ({ servidores: {} }))).servidores)
-        const externos = await navegadorCompartido(sueltos, sesionId).catch(() => sueltos)
-        const mcpTareas = await archivoMcpTareas(proyecto?.id, externos).catch(() => undefined)
+        const estadoNavegador = await this.sesionesNavegador.rutaParaNavegador().catch(() => undefined)
+        const externos = await navegadorCompartido(sueltos, sesionId, undefined, estadoNavegador).catch(() => sueltos)
+        // En «Autónomo», el MCP `odesk` lleva la marca: lo que en Odesk se confirmaría (cerrar terminales, parar servicios…) pasa solo.
+        const mcpTareas = await archivoMcpTareas(proyecto?.id, externos, autonomia === 'autonomo' ? marcaAutonomo() : undefined).catch(() => undefined)
         const { dir: pluginProyecto, recursos } = await pluginAgentesAsistente(proyecto?.id, proyecto?.ruta)
         const pluginDirs = [pluginProyecto, await pluginCavemanLigero(), await pluginGuardia()].filter((d): d is string => Boolean(d))
         // Dentro de un grupo, el Asistente puede leer y editar también las carpetas de los demás proyectos del grupo.
@@ -1000,6 +1033,8 @@ export class Nucleo {
         this.activas.delete(id)
         this.vivas.delete(id)
         this.soltarCoordinacion(id)
+        // Guarda los inicios de sesión que hizo la IA (o la persona en esa ventana) para las próximas conversaciones.
+        void this.sesionesNavegador.capturar(sesionId, puertoNavegador(sesionId))
       }
     })()
     const libre = ejecucion.catch(() => undefined)
@@ -1509,6 +1544,13 @@ export class Nucleo {
     return vaciarNavegadorSesion(validarId(id))
   }
 
+  /** Sesiones guardadas del navegador de la IA: ver, borrar o apagar. */
+  navegadorSesiones(accion: AccionSesionesNavegador): Promise<ResumenSesionesNavegador> {
+    if (accion === 'borrar') return this.sesionesNavegador.borrar()
+    if (accion === 'activar' || accion === 'desactivar') return this.sesionesNavegador.fijarActivo(accion === 'activar')
+    return this.sesionesNavegador.resumen()
+  }
+
   /** Al arrancar y cada 6 h: quita lo del navegador de conversaciones que ya no existen y vacía lo viejo (`navegador-sesion.ts`). Nunca lanza. */
   async limpiarNavegadores(): Promise<void> {
     const vivas = new Set((await this.sesiones.listar().catch(() => [])).map((s) => s.id))
@@ -1822,6 +1864,9 @@ export function registrarIpcCore(nucleo: Nucleo): { programadas: ServicioProgram
   ipcMain.handle(Canales.coreContextoUso, (_e, sesionId: string) => nucleo.contextoUso(validarId(String(sesionId))))
   ipcMain.handle(Canales.coreRebobinar, (_e, sesionId: string, mensajeId: string, soloVer: boolean) => nucleo.rebobinar(validarId(String(sesionId)), String(mensajeId), soloVer === true))
   ipcMain.handle(Canales.coreSesionBorrar, (_e, id: string) => nucleo.borrarSesion(String(id)))
+  ipcMain.handle(Canales.coreNavegadorSesiones, (_e, accion: unknown) =>
+    nucleo.navegadorSesiones(accion === 'borrar' || accion === 'activar' || accion === 'desactivar' ? accion : 'estado')
+  )
   ipcMain.handle(Canales.coreNavegadorSesion, (_e, id: string, vaciar?: boolean) => (vaciar ? nucleo.navegadorSesionVaciar(String(id)) : nucleo.navegadorSesionTamano(String(id))))
   ipcMain.handle(Canales.coreMemoriaListar, (_e, proyectoId?: string) => nucleo.memoria.listar(proyectoId || undefined))
   ipcMain.handle(Canales.coreMemoriaGuardar, (_e, entrada: NuevaEntradaMemoria, proyectoId?: string) =>

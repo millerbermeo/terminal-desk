@@ -4,6 +4,7 @@ import type { EstadoRemoto } from '@shared/remoto'
 import type { OperacionProgramadas } from '@shared/programadas'
 import type { Nucleo } from '../core'
 import type { GestorArchivos } from '../archivos'
+import { opcionesBusqueda } from '@shared/busqueda-proyecto'
 
 type E = Record<string, unknown>
 type Operador = (op: string, entrada: E) => Promise<unknown>
@@ -55,7 +56,7 @@ export interface DepsModulosRemotos {
     activar(d: DestinoActivacion, id: string, activo: boolean): Promise<unknown>
     sugerir(id: string): Promise<unknown>
     carpeta(id: string): Promise<unknown>
-    copiar(s: { origenId: string; destinoId: string; items: { tipo: 'agente' | 'skill'; clave: string }[]; sobrescribir: boolean }): Promise<unknown>
+    copiar(s: { origenId: string; destinoId: string; items: { tipo: 'skill'; clave: string }[]; sobrescribir: boolean }): Promise<unknown>
   }
   proveedores: {
     listar(): Promise<Proveedor[]>
@@ -171,6 +172,8 @@ export function crearModulosRemotos(d: DepsModulosRemotos): (modulo: string, op:
         return n.traspasarContexto(id(e.id))
       case 'contextoUso':
         return n.contextoUso(id(e.sesionId))
+      case 'navegadorSesiones':
+        return n.navegadorSesiones(e.accion === 'borrar' || e.accion === 'activar' || e.accion === 'desactivar' ? e.accion : 'estado')
       case 'navegadorSesion':
         return e.vaciar === true ? n.navegadorSesionVaciar(id(e.id)) : n.navegadorSesionTamano(id(e.id))
       case 'ajustesLeer':
@@ -208,6 +211,14 @@ export function crearModulosRemotos(d: DepsModulosRemotos): (modulo: string, op:
         return g.duplicar(p, id(e.ruta))
       case 'estadoGit':
         return g.estadoGit(p)
+      case 'buscarTexto':
+        return g.buscarTexto(p, t(e.consulta, 2000), opcionesBusqueda(e.opciones))
+      case 'reemplazarTexto':
+        return g.reemplazarTexto(p, t(e.consulta, 2000), opcionesBusqueda(e.opciones), t(e.reemplazo, 20_000), Array.isArray(e.rutas) ? e.rutas.map(String).slice(0, 5000) : [])
+      case 'contenidoGit':
+        return g.contenidoGit(p, id(e.ruta))
+      case 'rama':
+        return g.rama(p)
       default:
         throw new Error(`Operación desconocida: ${op}`)
     }
@@ -257,7 +268,8 @@ export function crearModulosRemotos(d: DepsModulosRemotos): (modulo: string, op:
       case 'carpeta':
         return a.carpeta(id(e.proyectoId))
       case 'copiar': {
-        const items = Array.isArray(e.items) ? (e.items as { tipo?: unknown; clave?: unknown }[]).map((i) => ({ tipo: i.tipo === 'skill' ? ('skill' as const) : ('agente' as const), clave: t(i.clave, 200) })) : []
+        // Solo skills: un elemento de otro tipo (agentes de versiones anteriores del móvil) se descarta.
+        const items = Array.isArray(e.items) ? (e.items as { tipo?: unknown; clave?: unknown }[]).filter((i) => i.tipo === 'skill').map((i) => ({ tipo: 'skill' as const, clave: t(i.clave, 200) })) : []
         return a.copiar({ origenId: id(e.origenId), destinoId: id(e.destinoId), items, sobrescribir: e.sobrescribir === true })
       }
       default:

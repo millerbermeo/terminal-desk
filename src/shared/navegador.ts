@@ -1,6 +1,40 @@
 /** Navegador integrado: tipos y lógica pura (la comparten main, renderer y tests). */
 
+/** Una pestaña de una ventana del navegador integrado. */
+export interface PestanaNavegador {
+  id: number
+  url: string
+  titulo: string
+  cargando: boolean
+  /** Icono del sitio como `data:` (la interfaz no carga imágenes de otros orígenes). */
+  favicon?: string
+  /** Suena audio en ella. */
+  audio?: boolean
+  silenciada?: boolean
+  error?: string
+}
+
+export interface DescargaNavegador {
+  id: number
+  nombre: string
+  /** Ruta donde se guarda (solo para mostrarla; las acciones van por id). */
+  ruta: string
+  url: string
+  recibidos: number
+  /** 0 = tamaño desconocido. */
+  total: number
+  estado: 'en_curso' | 'pausada' | 'completada' | 'cancelada' | 'fallida'
+  inicio: number
+}
+
+export interface BusquedaPagina {
+  texto: string
+  actual: number
+  total: number
+}
+
 export interface EstadoNavegador {
+  /** De la pestaña activa (lo mismo que había antes de las pestañas). */
   url: string
   titulo: string
   cargando: boolean
@@ -10,11 +44,39 @@ export interface EstadoNavegador {
   error?: string
   /** La ventana la maneja la IA: última acción que hizo (se ve en la barra). */
   ia?: string
+  pestanas?: PestanaNavegador[]
+  activa?: number
+  /** Zoom de la pestaña activa (1 = 100 %). */
+  zoom?: number
+  busqueda?: BusquedaPagina
+  /** Descargas de este arranque (todas las ventanas), las más nuevas primero. */
+  descargas?: DescargaNavegador[]
+  /** La página está oculta y la interfaz muestra un panel (inicio, historial, descargas…). */
+  panel?: boolean
 }
+
+/** Órdenes que llegan a la barra desde un atajo pulsado con el foco en la página. */
+export type OrdenBarra = 'direccion' | 'buscar' | 'historial' | 'descargas' | 'marcador' | 'marcadores'
 
 export type AccionNavegador =
   | { tipo: 'ir'; url: string }
-  | { tipo: 'atras' | 'adelante' | 'recargar' | 'detener' | 'devtools' | 'externo' | 'cerrar' }
+  | { tipo: 'atras' | 'adelante' | 'recargar' | 'detener' | 'devtools' | 'externo' | 'cerrar' | 'imprimir' | 'reabrir' | 'recargar-forzado' }
+  /** Imagen (JPEG `data:`) de la página activa: fondo de los paneles mientras la página está oculta. */
+  | { tipo: 'captura' }
+  /** Borra cookies, almacenamiento y caché del navegador integrado (todas las ventanas). */
+  | { tipo: 'borrar-datos' }
+  | { tipo: 'pestana-nueva'; url?: string; alFondo?: boolean }
+  | { tipo: 'pestana-activar'; pestana: number }
+  | { tipo: 'pestana-siguiente'; paso: 1 | -1 }
+  | { tipo: 'pestana-cerrar' | 'pestana-duplicar' | 'pestana-silenciar'; pestana?: number }
+  | { tipo: 'pestana-mover'; pestana: number; a: number }
+  | { tipo: 'zoom'; valor: 'mas' | 'menos' | 'normal' }
+  | { tipo: 'buscar'; texto: string; atras?: boolean }
+  | { tipo: 'buscar-cerrar' }
+  | { tipo: 'panel'; visible: boolean }
+  /** Alto real (px) de la cabecera de la interfaz: la página va justo debajo. */
+  | { tipo: 'alto'; px: number }
+  | { tipo: 'descarga'; descarga: number; op: 'abrir' | 'carpeta' | 'cancelar' | 'pausar' | 'reanudar' | 'quitar' }
 
 export interface ServidorLocal {
   puerto: number
@@ -23,8 +85,149 @@ export interface ServidorLocal {
   titulo?: string
 }
 
-/** Alto (px) de la barra de direcciones: la vista web ocupa el resto de la ventana. */
-export const ALTO_BARRA_NAVEGADOR = 52
+/** Alto inicial (px) de la cabecera (pestañas + barra de direcciones) hasta que la interfaz informa del real. */
+export const ALTO_BARRA_NAVEGADOR = 84
+export const MIN_ALTO_BARRA = 40
+export const MAX_ALTO_BARRA = 240
+/** Pestañas por ventana (cada una es un proceso de página). */
+export const MAX_PESTANAS = 24
+
+/** Niveles de zoom como en Chrome. */
+export const NIVELES_ZOOM: readonly number[] = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]
+
+export function siguienteZoom(actual: number, valor: 'mas' | 'menos' | 'normal'): number {
+  if (valor === 'normal') return 1
+  const i = NIVELES_ZOOM.findIndex((z) => Math.abs(z - actual) < 0.005)
+  if (i >= 0) return NIVELES_ZOOM[Math.min(Math.max(i + (valor === 'mas' ? 1 : -1), 0), NIVELES_ZOOM.length - 1)]!
+  const lista = valor === 'mas' ? NIVELES_ZOOM.filter((z) => z > actual) : NIVELES_ZOOM.filter((z) => z < actual).reverse()
+  return lista[0] ?? actual
+}
+
+/** Qué pestaña queda activa al cerrar la de índice `i` (la de la derecha; si era la última, la de la izquierda). */
+export function indiceTrasCerrar(total: number, i: number): number {
+  if (total <= 1) return -1
+  return i < total - 1 ? i : i - 1
+}
+
+/** Mueve un elemento de `de` a `a` (índices acotados). Devuelve una lista nueva. */
+export function moverEnLista<T>(lista: readonly T[], de: number, a: number): T[] {
+  const r = [...lista]
+  if (de < 0 || de >= r.length) return r
+  const [x] = r.splice(de, 1)
+  r.splice(Math.min(Math.max(a, 0), r.length), 0, x!)
+  return r
+}
+
+/** Nombre libre en la carpeta: «a.zip», «a (1).zip», «a (2).zip»… Quita lo que no puede ir en un nombre de archivo. */
+export function nombreDescarga(sugerido: string, existe: (nombre: string) => boolean): string {
+  // eslint-disable-next-line no-control-regex -- quitar caracteres de control del nombre es justo lo que se quiere
+  const limpio = (sugerido || 'descarga').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '').trim().slice(0, 180) || 'descarga'
+  if (!existe(limpio)) return limpio
+  const punto = limpio.lastIndexOf('.')
+  const [base, ext] = punto > 0 ? [limpio.slice(0, punto), limpio.slice(punto)] : [limpio, '']
+  for (let n = 1; n < 1000; n++) {
+    const c = `${base} (${n})${ext}`
+    if (!existe(c)) return c
+  }
+  return `${base} (${Date.now()})${ext}`
+}
+
+export type Buscador = 'google' | 'duckduckgo' | 'bing'
+
+export const BUSCADORES: Record<Buscador, { nombre: string; url: (q: string) => string }> = {
+  google: { nombre: 'Google', url: (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}` },
+  duckduckgo: { nombre: 'DuckDuckGo', url: (q) => `https://duckduckgo.com/?q=${encodeURIComponent(q)}` },
+  bing: { nombre: 'Bing', url: (q) => `https://www.bing.com/search?q=${encodeURIComponent(q)}` }
+}
+
+/** Lo escrito en la barra: una dirección si lo parece; si no, una búsqueda. Un esquema peligroso nunca se busca: es un error. */
+export function direccionOBusqueda(texto: string, buscador: Buscador = 'google'): { url: string; busqueda?: boolean } | { error: string } {
+  const t = (texto ?? '').trim()
+  if (!t) return { error: 'Escribe una dirección o lo que quieras buscar.' }
+  if (ESQUEMA_PELIGROSO.test(t)) return { error: 'Solo se admiten direcciones http y https.' }
+  // Una palabra suelta («react») se busca, salvo un puerto o localhost (para un host de la red local, escribe «http://nombre»).
+  const palabra = !/[./:]/.test(t) && !/^\d{1,5}$/.test(t) && t.toLowerCase() !== 'localhost'
+  const n = normalizarUrl(t)
+  if ('url' in n && !palabra) return n
+  if (palabra || /\s/.test(t) || ('error' in n && n.error.startsWith('No parece'))) return { url: (BUSCADORES[buscador] ?? BUSCADORES.google).url(t), busqueda: true }
+  return n
+}
+
+/** Una visita del historial del navegador integrado. */
+export interface Visita {
+  url: string
+  titulo: string
+  /** Última vez (ms). */
+  ultima: number
+  veces: number
+}
+
+export const MAX_HISTORIAL = 5000
+
+/** Anota una visita (la misma URL se agrupa: sube arriba, suma una vez y conserva el título si el nuevo viene vacío). */
+export function anotarVisita(historial: readonly Visita[], url: string, titulo: string, ahora: number): Visita[] {
+  if (!/^https?:\/\//i.test(url)) return [...historial]
+  const previa = historial.find((v) => v.url === url)
+  const nueva: Visita = { url, titulo: titulo || previa?.titulo || '', ultima: ahora, veces: (previa?.veces ?? 0) + 1 }
+  return [nueva, ...historial.filter((v) => v.url !== url)].slice(0, MAX_HISTORIAL)
+}
+
+/** Cambia el título de la visita de esa URL (llega después de la navegación) sin contar otra visita. */
+export function tituloVisita(historial: readonly Visita[], url: string, titulo: string): Visita[] {
+  if (!titulo) return [...historial]
+  return historial.map((v) => (v.url === url && v.titulo !== titulo ? { ...v, titulo } : v))
+}
+
+const sinAcentos = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+const sinEsquema = (u: string): string => u.replace(/^https?:\/\/(www\.)?/i, '')
+
+export interface Marcador {
+  url: string
+  titulo: string
+}
+
+export interface Sugerencia {
+  url: string
+  titulo: string
+  tipo: 'marcador' | 'historial'
+}
+
+/**
+ * Sugerencias para lo que se escribe en la barra: marcadores y visitas cuyo título o dirección contienen todas las palabras.
+ * Primero lo que EMPIEZA por lo escrito (para completar la dirección), luego marcadores, luego lo más visitado y reciente.
+ */
+export function sugerencias(texto: string, marcadores: readonly Marcador[], historial: readonly Visita[], max = 8, ahora = Date.now()): Sugerencia[] {
+  const q = sinAcentos(texto.trim())
+  if (!q) return []
+  const palabras = q.split(/\s+/)
+  const casa = (url: string, titulo: string): boolean => {
+    const h = sinAcentos(`${titulo} ${url}`)
+    return palabras.every((p) => h.includes(p))
+  }
+  const puntos = (url: string, tipo: Sugerencia['tipo'], v?: Visita): number => {
+    const empieza = sinAcentos(sinEsquema(url)).startsWith(q) ? 1000 : 0
+    const dias = v ? (ahora - v.ultima) / 86_400_000 : 30
+    return empieza + (tipo === 'marcador' ? 300 : 0) + Math.min(v?.veces ?? 0, 50) * 4 - Math.min(dias, 90)
+  }
+  const vistas = new Map<string, Sugerencia & { p: number }>()
+  for (const m of marcadores) if (casa(m.url, m.titulo)) vistas.set(m.url, { ...m, tipo: 'marcador', p: puntos(m.url, 'marcador', historial.find((v) => v.url === m.url)) })
+  for (const v of historial) if (!vistas.has(v.url) && casa(v.url, v.titulo)) vistas.set(v.url, { url: v.url, titulo: v.titulo, tipo: 'historial', p: puntos(v.url, 'historial', v) })
+  return [...vistas.values()]
+    .sort((a, b) => b.p - a.p)
+    .slice(0, max)
+    .map(({ p: _p, ...s }) => s)
+}
+
+/** Agrupa el historial por día (para el panel): «Hoy», «Ayer» o la fecha. */
+export function diaDeVisita(ms: number, ahora: number): string {
+  const d = new Date(ms)
+  const hoy = new Date(ahora)
+  const inicio = (x: Date): number => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const dias = Math.round((inicio(hoy) - inicio(d)) / 86_400_000)
+  if (dias === 0) return 'Hoy'
+  if (dias === 1) return 'Ayer'
+  return d.toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long', ...(d.getFullYear() !== hoy.getFullYear() ? { year: 'numeric' } : {}) })
+}
 
 /** Puertos donde suelen escuchar los servidores de desarrollo (Vite, Next, CRA, Angular, Astro, Django, Rails…). */
 export const PUERTOS_COMUNES: readonly number[] = [3000, 3001, 3002, 4000, 4200, 4321, 5000, 5173, 5174, 5500, 8000, 8080, 8081, 8888, 9000]
@@ -148,3 +351,14 @@ export function analizarTecla(spec: string): TeclaCdp {
     modificadores
   }
 }
+
+/** Sesiones (cookies) guardadas del navegador de Playwright de la IA, compartidas entre conversaciones. */
+export interface ResumenSesionesNavegador {
+  /** Apagado = cada conversación empieza sin sesiones y no se guarda nada. */
+  activo: boolean
+  /** Sitios con alguna cookie guardada (sin `www.`). */
+  sitios: string[]
+  cookies: number
+}
+
+export type AccionSesionesNavegador = 'estado' | 'borrar' | 'activar' | 'desactivar'

@@ -27,7 +27,15 @@ export interface ContextoOdesk {
   proyectoId?: string | undefined
   /** Quién llama (nombre del cliente MCP: «claude-code», «Claude Desktop»…), para la pregunta de confirmación. */
   cliente?: string | undefined
+  /** Una conversación del Asistente en «Autónomo» (marca verificada por main): no se pregunta salvo `SIEMPRE_CONFIRMAN`. */
+  autonomo?: boolean | undefined
 }
+
+/**
+ * Lo que se pregunta aunque la conversación esté en «Autónomo»: hablar en nombre de la persona con otra gente. (Gastar créditos de
+ * EAS, borrar artefactos, ejecutar JS o pagar en Chrome y mandar texto a un servicio externo de voz van por su propio confirmador.)
+ */
+const SIEMPRE_CONFIRMAN = new Set(['chat_enviar'])
 
 export type EjecutorOdesk = (nombre: string, entrada: unknown, ctx?: ContextoOdesk) => Promise<ResultadoHerramienta>
 
@@ -57,8 +65,11 @@ export interface ServiciosOdesk {
   videos?: () => ControlNavegador | undefined
   /** La propia aplicación (proyectos, terminales, servicios, Asistente, ajustes, historial): solo con la app abierta. */
   app?: () => ControlAppOdesk | undefined
-  /** Pregunta a la persona en Odesk antes de lo que cierra, para, quita o restaura. Sin ella, eso se deniega. */
-  confirmar?: (pregunta: string, cliente?: string) => Promise<boolean>
+  /**
+   * Pregunta a la persona en Odesk antes de lo que cierra, para, quita o restaura. Sin ella, eso se deniega. Con `clase`, la persona
+   * puede «Permitir en esta sesión»: las siguientes de la misma clase y el mismo cliente pasan sin preguntar hasta cerrar Odesk.
+   */
+  confirmar?: (pregunta: string, cliente?: string, clase?: string) => Promise<boolean>
 }
 
 /** Lo que el ejecutor necesita del controlador de la app (`main/control-app.ts`). */
@@ -137,7 +148,16 @@ async function ejecutarGit(s: ServiciosOdesk, nombre: string, e: Entrada, proyec
       const mensaje = String(e.mensaje ?? '')
       const r = await repo.commit(mensaje).catch(async (err: Error) => {
         if (!err.message.startsWith(ERROR_SECRETOS)) throw err
-        const ok = s.confirmar ? await s.confirmar(`${err.message}\n\nEl agente quiere hacer commit igual. ¿Confirmas? Solo acepta si no es un secreto real.`, ctx.cliente).catch(() => false) : false
+        // «Permitir en esta sesión» solo si TODO lo detectado está en archivos de pruebas (contraseñas de ejemplo en specs, fixtures):
+        // una credencial en código normal se pregunta siempre.
+        const hallazgos = await repo.secretosPreparados().catch(() => [])
+        const soloPruebas = hallazgos.length > 0 && hallazgos.every((h) => !!h.archivo && esArchivoDePruebas(h.archivo))
+        // En «Autónomo», un valor de ejemplo en pruebas pasa solo; una credencial en código normal se pregunta siempre.
+        const ok = ctx.autonomo && soloPruebas
+          ? true
+          : s.confirmar
+          ? await s.confirmar(`${err.message}\n\nEl agente quiere hacer commit igual. ¿Confirmas? Solo acepta si no es un secreto real.`, ctx.cliente, soloPruebas ? 'git_commit:secretos-en-pruebas' : undefined).catch(() => false)
+          : false
         if (!ok) throw new Error(`${err.message}\nLa persona no confirmó el commit. No lo intentes de otra forma: quita la credencial del código (variable de entorno, archivo ignorado por git).`)
         return repo.commit(mensaje, false, true)
       })
@@ -295,7 +315,17 @@ const conRutaApk = (s: ServiciosOdesk, ctx: ContextoOdesk) => async (e: Entrada)
 
 /** Herramientas de la propia app: validar, pedir confirmación en Odesk si toca, y delegar en el controlador. */
 async function ejecutarApp(s: ServiciosOdesk, nombre: string, entrada: unknown, ctx: ContextoOdesk): Promise<ResultadoHerramienta> {
-  return ejecutarHerramientaApp(s.app?.(), nombre, entrada, ctx, (pregunta) => (s.confirmar ? s.confirmar(pregunta, ctx.cliente) : Promise.resolve(false)))
+  // Enviar un mensaje a otra persona se confirma siempre (cada mensaje es distinto); lo demás admite «Permitir en esta sesión».
+  const clase = nombre === 'chat_enviar' ? undefined : nombre
+  return ejecutarHerramientaApp(s.app?.(), nombre, entrada, ctx, (pregunta) =>
+    ctx.autonomo && !SIEMPRE_CONFIRMAN.has(nombre) ? Promise.resolve(true) : s.confirmar ? s.confirmar(pregunta, ctx.cliente, clase) : Promise.resolve(false)
+  )
+}
+
+/** Archivo de pruebas (specs, tests, fixtures, mocks): ahí una «contraseña» suele ser un valor de ejemplo. */
+export function esArchivoDePruebas(ruta: string): boolean {
+  const r = ruta.replace(/\\/g, '/')
+  return /(^|\/)(__tests__|__mocks__|tests?|specs?|e2e|fixtures?|mocks?)\//i.test(r) || /\.(spec|test|e2e-spec)\.[cm]?[jt]sx?$/i.test(r)
 }
 
 /**

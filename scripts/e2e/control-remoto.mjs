@@ -313,6 +313,8 @@ try {
   const textoTurno = turno.bloques.filter((b) => b.t === 'texto').map((b) => b.texto).join(' ')
   paso('recibe la respuesta del Asistente en vivo (cifrada)', fin?.datos.evento.estado === 'completado' && textoTurno.includes('hola desde el celular') && textoTurno.startsWith('hecho:'), JSON.stringify(turno).slice(0, 400))
   paso('los trozos en vivo llegaron (texto_delta)', A.recibidos.length >= 0 && A.sobresCrudos.length > 3)
+  const numeros = A.eventos((m) => m.canal === 'asistente' && m.datos.evento.ejecucionId === env.datos?.ejecucionId).map((e) => e.datos.n)
+  paso('los eventos llegan numerados 1, 2, 3… sin huecos ni repetidos (el celular detecta lo perdido)', numeros.length > 2 && numeros.every((n, i) => n === i + 1), JSON.stringify(numeros))
   const conv = await hasta(async () => {
     const r = await A.pedir('transcripcion', { sesionId: env.datos.sesionId })
     return r.ok && r.datos.turnos.length >= 1 && r
@@ -345,6 +347,10 @@ try {
   // la sesión se inició por la API: la interfaz sigue en el acceso hasta recargar (como al abrir la app ya con sesión)
   await cdp('Page.reload')
   const conInterfaz = await hasta(() => ev(`Boolean(document.querySelector('.sidebar'))`), 20000, 300)
+  // La contraseña del equipo se pide encima de todo, sin abrir el Asistente (pantalla de inicio, tras recargar: la toma de main).
+  const global = await hasta(() => ev(`(() => { const m = document.querySelector('.sudo-modal'); return m && m.textContent.includes('sudo ls /root') && ![...document.querySelectorAll('.ag-pestanas')].some((x) => x.offsetParent) ? 'si' : '' })()`), 10000, 300)
+  paso('la contraseña se pide en cualquier pantalla (sin abrir el chat)', global === 'si', await ev(`JSON.stringify({ modal: document.querySelectorAll('.sudo-modal').length, texto: document.querySelector('.sudo-modal')?.textContent?.slice(0, 120), chatVisible: [...document.querySelectorAll('.ag-pestanas')].some((x) => x.offsetParent) })`).catch(() => ''))
+  const capas = await ev(`document.querySelectorAll('.sudo-modal').length`)
   const abreAsistente = conInterfaz && (await clic('.sidebar button', 'Asistente'))
   const abreConversaciones = abreAsistente && (await clic('.ag-pestanas button', 'Conversaciones'))
   paso('abre Asistente → Conversaciones', Boolean(abreConversaciones), await ev(`document.body.innerText.slice(0, 300)`).catch(() => ''))
@@ -355,9 +361,12 @@ try {
   paso('…y al abrirla se ve en vivo (mensaje y estado)', Boolean(enVisor), String(enVisor).slice(0, 200))
   const panelAprobar = await hasta(() => ev(`document.body.innerText.includes('Se requieren permisos de administrador') && document.body.innerText.includes('sudo ls /root') ? 'si' : ''`), 5000)
   paso('…y la aprobación pendiente se puede responder desde ahí', panelAprobar === 'si')
+  paso('…con una sola ventana de contraseña (no una por sitio)', capas === 1 && (await ev(`document.querySelectorAll('.sudo-modal').length`)) === 1)
   if (process.env.E2E_CAPTURA) await dormir(1500), writeFileSync(process.env.E2E_CAPTURA, Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).result.data, 'base64')) // ver cómo queda la pestaña
   const ok = await A.pedir('responder', { solicitudId: sol?.datos.evento.solicitudId, aprobado: true, password: CLAVE_PC })
   paso('contraseña correcta → aprobada', ok.ok, JSON.stringify(ok))
+  const cerrada = await hasta(() => ev(`document.querySelector('.sudo-modal') ? '' : 'si'`), 10000, 300)
+  paso('respondida desde el celular, la ventana de contraseña del PC se cierra sola', cerrada === 'si')
   const finSudo = await A.esperar((m) => m.t === 'msg' && m.k === 'evt' && m.canal === 'asistente' && m.datos.evento.tipo === 'fin' && m.datos.evento.ejecucionId === envSudo.datos.ejecucionId, 30000)
   const permiso = volcado().find((x) => x.permiso)?.permiso
   paso('el CLI recibe el permiso con el comando reescrito a sudo -A', finSudo && permiso?.behavior === 'allow' && String(permiso.updatedInput?.command).includes('sudo -A'), JSON.stringify(permiso))
@@ -365,12 +374,22 @@ try {
   const visorFin = await hasta(() => ev(`(() => { const t = document.querySelector('.cv-visor')?.textContent ?? ''; return t.includes('sudo aprobado') && !t.includes('En vivo desde') ? t : '' })()`), 15000, 300)
   paso('al terminar, la vista muestra el resultado (una sola vez)', Boolean(visorFin) && visorFin.split('PIDE-SUDO').length === 2, String(visorFin).slice(0, 300))
 
+  // ───────── Doble toque en el celular: el mismo mensaje dos veces a la vez por el relevo se ejecuta una sola vez
+  const doble = await Promise.all([0, 1].map(() => A.pedir('enviar', { prompt: 'doble toque desde el celular', proyectoId: idTienda, sesionId: env.datos.sesionId })))
+  paso('doble toque: el PC acepta uno y rechaza el otro por repetido', doble.filter((r) => r.ok).length === 1 && doble.some((r) => !r.ok && String(r.error).includes('MENSAJE_DUPLICADO')), JSON.stringify(doble).slice(0, 400))
+  await hasta(async () => volcado().some((x) => String(x.usuario ?? '').includes('doble toque desde el celular')), 15000)
+  await dormir(1500)
+  paso('…y el CLI lo recibe una sola vez', volcado().filter((x) => String(x.usuario ?? '').includes('doble toque desde el celular')).length === 1)
+
   // ───────── Lo lanzado desde la interfaz del PC también se ve en el celular
   const desdePc = await ev(`window.api.core.ejecutar({prompt:'tarea lanzada en el PC', proyectoId:${JSON.stringify(idTienda)}})`)
   const iniPc = await A.esperar((m) => m.t === 'msg' && m.k === 'evt' && m.canal === 'ejecucion' && m.datos.ejecucion.ejecucionId === desdePc.ejecucionId, 15000)
   paso('el celular ve una ejecución lanzada desde el PC', iniPc?.datos.ejecucion.origen === 'escritorio' && iniPc.datos.ejecucion.prompt === 'tarea lanzada en el PC', JSON.stringify(iniPc ?? {}).slice(0, 300))
   const finPc = await A.esperar((m) => m.t === 'msg' && m.k === 'evt' && m.canal === 'asistente' && m.datos.evento.tipo === 'fin' && m.datos.evento.ejecucionId === desdePc.ejecucionId, 30000)
   paso('…y su final', finPc?.datos.evento.estado === 'completado')
+  const numerosPc = A.eventos((m) => m.canal === 'asistente' && m.datos.evento.ejecucionId === desdePc.ejecucionId).map((e) => e.datos.n)
+  const semilla = iniPc?.datos.ejecucion.seq ?? 0
+  paso('lo lanzado en el PC también llega numerado y encaja tras su instantánea', numerosPc.length > 0 && numerosPc.every((n, i) => n === (numerosPc[0] ?? 0) + i) && (numerosPc[0] ?? 0) <= semilla + 1, JSON.stringify({ semilla, numerosPc }))
   const pcEnVivas = (await ev('window.api.core.vivas()')).ejecuciones.find((v) => v.ejecucionId === desdePc.ejecucionId)
   paso('«Conversaciones» del PC también sigue lo lanzado en el propio PC', pcEnVivas?.origen === 'escritorio' && pcEnVivas.estado === 'completado' && pcEnVivas.prompt === 'tarea lanzada en el PC', JSON.stringify(pcEnVivas ?? {}).slice(0, 200))
 

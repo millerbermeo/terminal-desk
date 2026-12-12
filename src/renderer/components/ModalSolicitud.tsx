@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { responderSolicitud, useSolicitudes, type Solicitud } from '../agente/solicitudes'
+import type { EventoAgente } from '@shared/core/agente'
+import { quitarSolicitud, responderSolicitud, sembrarSolicitud, useSolicitudes, type Solicitud } from '../agente/solicitudes'
+import { useEnVivo } from '../agente/en-vivo'
 
 interface Props {
   solicitud: Solicitud
@@ -270,9 +272,12 @@ function PanelConfirmacion({ solicitud: s, pendientes, onResponder }: Props) {
   )
 }
 
-/** Atiende, dentro del chat, la primera confirmación pendiente de las ejecuciones de ese chat. */
+/**
+ * Atiende, dentro del chat, la primera confirmación pendiente de las ejecuciones de ese chat. Las que piden la contraseña del
+ * equipo (`sudo`) no: esas las pinta `ContrasenaGlobal`, esté la persona donde esté.
+ */
 export function SolicitudesChat({ ejecuciones }: { ejecuciones: (string | undefined)[] }) {
-  const propias = useSolicitudes().filter((x) => ejecuciones.includes(x.ejecucionId))
+  const propias = useSolicitudes().filter((x) => !x.sudo && ejecuciones.includes(x.ejecucionId))
   const s = propias[0]
   if (!s) return null
   return (
@@ -282,6 +287,64 @@ export function SolicitudesChat({ ejecuciones }: { ejecuciones: (string | undefi
       onResponder={(aprobado, comentario, recordar, siempre, respuestas) =>
         responderSolicitud(s, { aprobado, ...(comentario ? { comentario } : {}), ...(recordar ? { recordar: true } : {}), ...(siempre ? { siempre: true } : {}), ...(respuestas ? { respuestas } : {}) })
       }
+    />
+  )
+}
+
+/** Solicitudes de contraseña ya avisadas con una notificación del sistema (una vez cada una, también entre montajes). */
+const avisadas = new Set<string>()
+
+/**
+ * La contraseña del equipo (`sudo` y acceso a credenciales) se pide encima de todo, en cualquier pantalla de Odesk: no hace
+ * falta estar en el chat que la pidió. Va una vez por ventana (`App` y `VentanaSeparada`); cada solicitud llega solo a la
+ * ventana del chat que la lanzó. Con la ventana sin foco avisa además con una notificación del sistema (clic = traerla al frente).
+ */
+export function ContrasenaGlobal() {
+  const todas = useSolicitudes()
+  const pendientes = todas.filter((x) => x.sudo)
+  const s = pendientes[0]
+
+  // También las que esta ventana no vio llegar (se recargó, o la ejecución es de otra ventana o del celular): main sigue todas
+  // las ejecuciones (`MonitorEnVivo`) y sabe cuáles esperan contraseña y cuáles ya se respondieron en cualquier sitio.
+  const vivas = useEnVivo()
+  const { esperando, cerradas } = useMemo(() => {
+    const esperando: Extract<EventoAgente, { tipo: 'solicitud_humana' }>[] = []
+    const cerradas = new Set<string>() // respondidas en otro sitio o de ejecuciones que ya terminaron
+    for (const v of vivas) {
+      for (const id of v.resueltas ?? []) cerradas.add(id)
+      for (const e of v.eventos) {
+        if (e.tipo !== 'solicitud_humana' || !e.sudo) continue
+        if (v.estado !== 'en_curso' || v.resueltas?.includes(e.solicitudId)) cerradas.add(e.solicitudId)
+        else esperando.push(e)
+      }
+    }
+    return { esperando, cerradas }
+  }, [vivas])
+  useEffect(() => {
+    for (const e of esperando) sembrarSolicitud(e)
+  }, [esperando])
+  useEffect(() => {
+    for (const x of todas) if (x.sudo && cerradas.has(x.solicitudId)) quitarSolicitud(x.solicitudId)
+  }, [todas, cerradas])
+
+  useEffect(() => {
+    if (!s || avisadas.has(s.solicitudId)) return
+    avisadas.add(s.solicitudId)
+    if (document.hasFocus()) return
+    void window.api.notificaciones
+      .mostrar({
+        titulo: s.credenciales ? 'Odesk necesita tu contraseña (credenciales)' : 'Odesk necesita tu contraseña (sudo)',
+        cuerpo: `${s.destino ? `${s.destino}: ` : ''}${s.contenido}`.slice(0, 200),
+        clave: 'contrasena'
+      })
+      .catch(() => undefined)
+  }, [s])
+  if (!s) return null
+  return (
+    <PanelSudo
+      solicitud={s}
+      pendientes={pendientes.length}
+      onResponder={(aprobado) => responderSolicitud(s, { aprobado })}
     />
   )
 }

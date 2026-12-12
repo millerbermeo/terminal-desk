@@ -4,7 +4,8 @@ import type { AvisoEnVivo, InstantaneaEnVivo } from './core/en-vivo'
 import type { DecisionHumana, EjecucionIniciada, EventoAgente, InfoServidorMcp, InfoWorktree, ResultadoPublicar, SolicitudAgente } from './core/agente'
 import type { InfoSuite, InformeEval, ResultadoEvals } from './core/evals'
 import type { ResumenTraza, Traza } from './core/traza'
-import type { CambioArchivo, EntradaArchivo, MarcaGit, ResultadoGuardar, ResultadoLeer } from './archivos'
+import type { CambioArchivo, EntradaArchivo, MarcaGit, ResultadoGuardar, ResultadoImagen, ResultadoLeer } from './archivos'
+import type { OpcionesBusquedaProyecto, ResultadoBusquedaProyecto, ResultadoReemplazoProyecto } from './busqueda-proyecto'
 import type { Adjunto } from './core/adjuntos'
 import type { ComandoUsuario } from './core/comandos'
 import type { NuevaRegla, ReglaPermiso } from './core/permisos'
@@ -25,7 +26,7 @@ import type { EstadoChrome, NombreOperacionChrome, OperacionesChrome } from './c
 import type { EventoChat, NombreOperacionChat, OperacionesChat } from './chat'
 import type { NombreOperacionGitHub, OperacionesGitHub } from './github'
 import type { NombreOperacionHistorial, OperacionesHistorial } from './historial'
-import type { AccionNavegador, EstadoNavegador, ServidorLocal } from './navegador'
+import type { AccionNavegador, AccionSesionesNavegador, EstadoNavegador, OrdenBarra, ResumenSesionesNavegador, ServidorLocal } from './navegador'
 import type { ResumenSesion, SesionGuardada, TurnoGuardado } from './core/sesion'
 import type { OperacionProgramadas, TareaProgramada } from './programadas'
 import type { EntradaMemoria, NuevaEntradaMemoria } from './core/memoria'
@@ -82,6 +83,8 @@ export const Canales = {
   ventanaTomar: 'ventana:tomar',
   ventanaDevolver: 'ventana:devolver',
   ventanaRecibir: 'ventana:recibir',
+  ventanaCerrarHijas: 'ventana:cerrar-hijas',
+  ventanaHijaPerdida: 'ventana:hija-perdida',
   zoomCambio: 'zoom:cambio',
   coreEjecutar: 'core:ejecutar',
   coreCancelar: 'core:cancelar',
@@ -151,6 +154,7 @@ export const Canales = {
   navegadorAccion: 'navegador:accion',
   navegadorObtener: 'navegador:obtener',
   navegadorEstado: 'navegador:estado',
+  navegadorOrden: 'navegador:orden',
   navegadorPuertos: 'navegador:puertos',
   navegadorExterno: 'navegador:externo',
   tareasCambio: 'tareas:cambio',
@@ -182,6 +186,7 @@ export const Canales = {
   coreSesionTranscripcion: 'core:sesion-transcripcion',
   coreSesionBorrar: 'core:sesion-borrar',
   coreNavegadorSesion: 'core:navegador-sesion',
+  coreNavegadorSesiones: 'core:navegador-sesiones',
   coreMemoriaListar: 'core:memoria-listar',
   coreMemoriaGuardar: 'core:memoria-guardar',
   coreMemoriaEliminar: 'core:memoria-eliminar',
@@ -203,6 +208,11 @@ export const CanalesArchivos = {
   mostrar: 'archivos:mostrar',
   abrirVscode: 'archivos:abrir-vscode',
   estadoGit: 'archivos:estado-git',
+  buscarTexto: 'archivos:buscar-texto',
+  reemplazarTexto: 'archivos:reemplazar-texto',
+  contenidoGit: 'archivos:contenido-git',
+  rama: 'archivos:rama',
+  leerImagen: 'archivos:leer-imagen',
   vigilar: 'archivos:vigilar',
   cambio: 'archivos:cambio'
 } as const
@@ -273,7 +283,32 @@ export interface PayloadVentana {
   ventanaId: string // id de la pestaña de origen (clave del grupo)
   nombre: string
   modo: 'rejilla' | 'pestanas'
-  terminales: { id: string; titulo: string; ptyId: string; cwd?: string; proveedorId?: string; proyectoId?: string; vista?: TipoCelda; extras?: PestanaExtra[]; extraActiva?: string }[]
+  terminales: { id: string; titulo: string; ptyId?: string; cwd?: string; proveedorId?: string; proyectoId?: string; vista?: TipoCelda; extras?: PestanaExtra[]; extraActiva?: string; sesiones?: Record<string, string> }[]
+  /** Solo se separó una celda: título de la ventana (el `nombre` sigue siendo el de la pestaña a la que vuelve). */
+  titulo?: string
+  /** Posición que tenía la celda en su pestaña: al devolverla vuelve a ese sitio. */
+  posicion?: number
+  /** Se separó una celda o una pestaña suya (no la pestaña entera): si se cierra su padre en la principal, se cierra con él. */
+  hija?: boolean
+  /** Solo una pestaña de una celda (Terminal, Asistente o Archivos): vuelve a esa celda, a su sitio. */
+  suelta?: PestanaSuelta
+  /** Tamaño inicial de la ventana (el que tenía en pantalla); después se ajusta libremente. */
+  tam?: { ancho: number; alto: number }
+}
+
+/** Pestaña de una celda abierta sola en otra ventana. `pestana`: el tipo si es la original, el id de la duplicada si no. */
+export interface PestanaSuelta {
+  celda: string
+  pestana: string
+  tipo: TipoCelda
+  n?: number
+  tituloCelda: string
+}
+
+/** Qué ventanas hijas cerrar porque se cerró su padre en la principal (una pestaña o unas celdas). */
+export interface CierreHijas {
+  ventanaId?: string
+  celdas?: string[]
 }
 
 export type ResultadoRecurso = { ok: true; biblioteca: BibliotecaAgentes } | { ok: false; mensaje: string }
@@ -350,6 +385,16 @@ export interface ApiCentro {
     /** Abre la carpeta del proyecto en una ventana nueva de VS Code (`code`, `code-insiders` o `codium`). */
     abrirVscode(proyectoId: string): Promise<{ ok: boolean; mensaje?: string }>
     estadoGit(proyectoId: string): Promise<Record<string, MarcaGit>>
+    /** Busca en todos los archivos de texto del proyecto (respeta `.gitignore`; tope de 2000 coincidencias). */
+    buscarTexto(proyectoId: string, consulta: string, opciones: OpcionesBusquedaProyecto): Promise<ResultadoBusquedaProyecto>
+    /** Reemplaza en esos archivos y los guarda (cada uno queda en el historial local). */
+    reemplazarTexto(proyectoId: string, consulta: string, opciones: OpcionesBusquedaProyecto, reemplazo: string, rutas: string[]): Promise<ResultadoReemplazoProyecto>
+    /** Contenido del archivo en `HEAD`; null si no está versionado o no es un repositorio. */
+    contenidoGit(proyectoId: string, ruta: string): Promise<string | null>
+    /** Rama actual; null si no es un repositorio. */
+    rama(proyectoId: string): Promise<string | null>
+    /** Imagen como data URL (tope 10 MB) para la vista previa. */
+    leerImagen(proyectoId: string, ruta: string): Promise<ResultadoImagen>
     /** Carpetas cuyos cambios en disco se quieren recibir (sustituye a las anteriores de este proyecto en esta ventana). */
     vigilar(proyectoId: string, carpetas: string[]): Promise<void>
     onCambio(cb: (c: CambioArchivo) => void): () => void
@@ -437,6 +482,8 @@ export interface ApiCentro {
     sesionBorrar(sesionId: string): Promise<void>
     /** Bytes de capturas/archivos del navegador de Playwright de la conversación; con `vaciar`, los borra y devuelve lo liberado. */
     navegadorSesion(sesionId: string, vaciar?: boolean): Promise<number>
+    /** Sesiones (cookies) guardadas del navegador de Playwright de la IA, comunes a todas las conversaciones. */
+    navegadorSesiones(accion?: AccionSesionesNavegador): Promise<ResumenSesionesNavegador>
     /** Memoria de largo plazo: proyectoId vacío = global (todos los proyectos). */
     memoriaListar(proyectoId?: string): Promise<EntradaMemoria[]>
     memoriaGuardar(entrada: NuevaEntradaMemoria, proyectoId?: string): Promise<EntradaMemoria[]>
@@ -549,9 +596,12 @@ export interface ApiCentro {
   /** Navegador integrado: una ventana con barra de direcciones y vista web aislada, para probar lo que se desarrolla. */
   navegador: {
     abrir(url: string): Promise<number>
-    accion(id: number, accion: AccionNavegador): Promise<void>
+    /** `captura` devuelve la imagen de la página; el resto, nada. */
+    accion(id: number, accion: AccionNavegador): Promise<string | undefined>
     obtener(id: number): Promise<EstadoNavegador>
     onEstado(cb: (e: EstadoNavegador) => void): () => void
+    /** Atajos pulsados con el foco en la página que necesitan la cabecera (Ctrl+L, Ctrl+F, Ctrl+H…). */
+    onOrden(cb: (o: OrdenBarra) => void): () => void
     /** Servidores de desarrollo que están escuchando ahora mismo en esta máquina. */
     puertos(): Promise<ServidorLocal[]>
     /** Abre la dirección en el navegador del sistema. */
@@ -596,6 +646,10 @@ export interface ApiCentro {
     devolver(payload: PayloadVentana): void
     /** En la ventana principal: llegan terminales devueltas desde una ventana separada. */
     onRecibir(cb: (payload: PayloadVentana) => void): () => void
+    /** Desde la principal: se cerró una pestaña o una celda; sus ventanas hijas se cierran también (y sus procesos terminan). */
+    cerrarHijas(cierre: CierreHijas): void
+    /** En la principal: una ventana con una pestaña suelta se cerró sin devolverla (se colgó): la pestaña vuelve a su celda vacía. */
+    onHijaPerdida(cb: (suelta: PestanaSuelta & { ventanaId: string }) => void): () => void
   }
   proveedores: {
     listar(): Promise<ProveedorEstado[]>
@@ -653,6 +707,8 @@ export interface ApiCentro {
     registrarComando(comando: string): void
     onDatos(cb: (e: DatosTerminal) => void): () => void
     onSalida(cb: (e: SalidaTerminal) => void): () => void
+    /** Ruta en disco de un archivo arrastrado a la terminal (`webUtils.getPathForFile`; vacía si no viene del disco). No es IPC. */
+    rutaDeArchivo(archivo: File): string
   }
 }
 

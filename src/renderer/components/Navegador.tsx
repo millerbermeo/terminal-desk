@@ -4,9 +4,9 @@ import { mensajeDe } from '../tareas/useTareas'
 import { EstadoVacio } from './EstadoVacio'
 import { IconoGlobo, IconoReiniciar, IconoEstrella } from './Iconos'
 import { cadaVisible } from '../sondeo'
+import { alternarMarcador, useMarcadores } from '../navegador/almacen'
 
 const CLAVE_RECIENTES = 'navegador:recientes'
-const CLAVE_FAVORITOS = 'navegador:favoritos'
 const MAX_RECIENTES = 8
 
 const leer = (clave: string): string[] => {
@@ -32,7 +32,9 @@ export function Navegador({ visible }: { visible: boolean }) {
   const [buscando, setBuscando] = useState(false)
   const [error, setError] = useState('')
   const [recientes, setRecientes] = useState<string[]>(() => leer(CLAVE_RECIENTES))
-  const [favoritos, setFavoritos] = useState<string[]>(() => leer(CLAVE_FAVORITOS))
+  // Los mismos marcadores que la barra de marcadores de las ventanas del navegador.
+  const marcadores = useMarcadores()
+  const favoritos = marcadores.map((m) => m.url)
 
   const buscar = useCallback(async (): Promise<void> => {
     setBuscando(true)
@@ -68,11 +70,7 @@ export function Navegador({ visible }: { visible: boolean }) {
       setError(mensajeDe(e))
     }
   }
-  const alternarFavorito = (url: string): void => {
-    const nuevos = favoritos.includes(url) ? favoritos.filter((f) => f !== url) : [url, ...favoritos].slice(0, 20)
-    setFavoritos(nuevos)
-    guardar(CLAVE_FAVORITOS, nuevos)
-  }
+  const alternarFavorito = (url: string, titulo = ''): void => void alternarMarcador(url, titulo)
 
   const fila = (url: string, titulo?: string, extra?: React.ReactNode) => (
     <div className="cfg-proyecto vc-rama-fila nav-fila" key={url}>
@@ -82,7 +80,7 @@ export function Navegador({ visible }: { visible: boolean }) {
       {!titulo && <span className="rec-desc" />}
       {extra}
       <span className="vc-acciones visibles">
-        <button className="icono" onClick={() => alternarFavorito(url)} title={favoritos.includes(url) ? 'Quitar de favoritos' : 'Añadir a favoritos'} aria-label="Favorito">
+        <button className="icono" onClick={() => alternarFavorito(url, titulo)} title={favoritos.includes(url) ? 'Quitar de marcadores' : 'Añadir a marcadores'} aria-label="Favorito">
           <IconoEstrella llena={favoritos.includes(url)} />
         </button>
         <button onClick={() => void abrir(url, true)} title="Abrir en el navegador del sistema">
@@ -141,10 +139,10 @@ export function Navegador({ visible }: { visible: boolean }) {
           <section className="cfg-grupo">
             <div className="cfg-grupo-cab">
               <h3>
-                Favoritos <small>{favoritos.length}</small>
+                Marcadores <small>{favoritos.length}</small>
               </h3>
             </div>
-            {favoritos.map((u) => fila(u))}
+            {marcadores.map((m) => fila(m.url, m.titulo || undefined))}
           </section>
         )}
         {recientes.length > 0 && (

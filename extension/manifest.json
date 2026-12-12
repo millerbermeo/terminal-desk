@@ -5,12 +5,9 @@
   "version": "1.0.0",
   "description": "Deja que el Asistente de Odesk Code (y los asistentes conectados a Odesk) use tu Chrome: solo en las pestañas del grupo «Odesk» y en los sitios que autorices.",
   "minimum_chrome_version": "116",
-  "permissions": ["debugger", "tabs", "tabGroups", "storage", "alarms"],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArigbJEH9j05OuILo7a4N1eXLJvXklVTtEct0n2rrs04aPGFanfJNgVR1Y0p8xkDcpGh+U0QvzRCZ9d/EaD7I2XYuUY7fHnTfEqU/AjnEeiKe9+Y0/9S6YSpkCpGmAtZ2W4VzxDmt1pt9GUfzoPH16Is+QAZsBNYknTDov0pq9hvXfDMLpEy84MHHxHk8sn1V67ziEpuD7l1VIUhFVyP9f9mAx8Ga84nQdRFfldS8qXFPETj8/GlWid4Oa6nUZVhl9O3KgnNsqjajcQziQC5y0a8KB9EIgDUazfcbIGhDq2F4XulhInoCz7+FVUSXjxNUNOHZOagj9qpCO0AKk4rSPwIDAQAB",
+  "permissions": ["debugger", "tabs", "tabGroups", "storage", "alarms", "nativeMessaging"],
   "background": { "service_worker": "background.js", "type": "module" },
-  "action": {
-    "default_title": "Odesk Code",
-    "default_popup": "popup.html",
-    "default_icon": { "16": "iconos/icono-16.png", "32": "iconos/icono-32.png", "48": "iconos/icono-48.png", "128": "iconos/icono-128.png" }
-  },
+  "action": { "default_title": "Odesk Code", "default_popup": "popup.html", "default_icon": { "16": "iconos/icono-16.png", "32": "iconos/icono-32.png", "48": "iconos/icono-48.png", "128": "iconos/icono-128.png" } },
   "icons": { "16": "iconos/icono-16.png", "32": "iconos/icono-32.png", "48": "iconos/icono-48.png", "128": "iconos/icono-128.png" }
 }

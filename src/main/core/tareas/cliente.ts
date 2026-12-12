@@ -92,6 +92,8 @@ export interface PeticionTareas {
   proyectoId?: string
   /** Nombre del cliente MCP que llama (para la pregunta de confirmación en Odesk). */
   cliente?: string
+  /** `ODESK_AUTONOMO` del servidor MCP: la conversación que llama está en «Autónomo» (main la comprueba con `esMarcaAutonomo`). */
+  autonomo?: string
 }
 
 export type RespuestaTareas = { id: string } & ResultadoHerramienta
@@ -114,11 +116,12 @@ export async function llamarTareas(
   proyectoId?: string,
   esperaMs = 60_000,
   cliente?: string,
-  reintentarMs = REINTENTO_MS
+  reintentarMs = REINTENTO_MS,
+  autonomo?: string
 ): Promise<ResultadoHerramienta> {
   const limite = Date.now() + Math.min(reintentarMs, esperaMs)
   for (;;) {
-    const r = await intentarLlamada(dir, herramienta, entrada, proyectoId, esperaMs, cliente)
+    const r = await intentarLlamada(dir, herramienta, entrada, proyectoId, esperaMs, cliente, autonomo)
     if (r.tipo === 'respuesta') return r.resultado
     const app = await estadoApp(dir)
     if (app.estado === 'cerrada') return { texto: MENSAJE_APP_CERRADA, error: true }
@@ -128,7 +131,7 @@ export async function llamarTareas(
   }
 }
 
-async function intentarLlamada(dir: string, herramienta: string, entrada: unknown, proyectoId: string | undefined, esperaMs: number, cliente: string | undefined): Promise<Intento> {
+async function intentarLlamada(dir: string, herramienta: string, entrada: unknown, proyectoId: string | undefined, esperaMs: number, cliente: string | undefined, autonomo?: string): Promise<Intento> {
   let token: string
   try {
     token = (await readFile(archivoTokenTareas(dir), 'utf8')).trim()
@@ -158,7 +161,7 @@ async function intentarLlamada(dir: string, herramienta: string, entrada: unknow
     socket.on('close', () => (conectado ? responder({ texto: 'Odesk Code cerró la conexión sin responder.', error: true }) : terminar({ tipo: 'sin-conexion' })))
     socket.on('connect', () => {
       conectado = true
-      const p: PeticionTareas = { id, token, herramienta, entrada, ...(proyectoId ? { proyectoId } : {}), ...(cliente ? { cliente } : {}) }
+      const p: PeticionTareas = { id, token, herramienta, entrada, ...(proyectoId ? { proyectoId } : {}), ...(cliente ? { cliente } : {}), ...(autonomo ? { autonomo } : {}) }
       socket.write(JSON.stringify(p) + '\n')
     })
     socket.on('data', (d) => {

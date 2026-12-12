@@ -202,12 +202,61 @@ export function aplicarEvento(t: TurnoRemoto, ev: EventoRemoto): TurnoRemoto {
     case 'aviso':
       return { ...t, bloques: [...t.bloques, { t: 'aviso', texto: ev.texto }] }
     case 'fin': {
+      // El `fin` de un subagente no termina el turno: el agente principal sigue trabajando.
+      if (ev.profundidad) return t
       const bloques = t.bloques.map((b) => (b.t === 'herramienta' && b.estado === 'en_curso' ? { ...b, estado: 'error' as const } : b.t === 'solicitud' ? { ...b, resuelta: true } : b))
       const conParcial = t.parcial.trim() ? [...bloques, { t: 'texto' as const, texto: t.parcial }] : bloques
       return { ...t, bloques: conParcial, parcial: '', estado: ev.estado, ...(ev.error ? { error: ev.error } : {}) }
     }
   }
 }
+
+/**
+ * Cómo encaja el evento número `n` de una ejecución con lo que ya se tiene (último aplicado: `ultimo`):
+ * - `aplicar`: es el siguiente (o el escritorio no numera: versión antigua).
+ * - `repetido`: ya está en el estado (llegó antes o venía en una instantánea): se descarta.
+ * - `hueco`: faltan eventos (corte, segundo plano, suscripción tardía): se aplica igual y hay que pedir el estado completo.
+ */
+export function encajeSecuencia(ultimo: number | undefined, n: number | undefined): 'aplicar' | 'repetido' | 'hueco' {
+  if (n === undefined) return 'aplicar'
+  if (ultimo === undefined) return n <= 1 ? 'aplicar' : 'hueco'
+  if (n <= ultimo) return 'repetido'
+  return n === ultimo + 1 ? 'aplicar' : 'hueco'
+}
+
+/**
+ * Si la transcripción guardada ya contiene el turno de una ejecución en vivo. Por id de ejecución o de mensaje; el prompt solo
+ * sirve si ninguno de los dos lo tiene (comparar por texto confundía dos «continúa» seguidos y mostraba como final la respuesta
+ * anterior).
+ */
+export function turnoYaGuardado(guardados: readonly TurnoRemoto[], vivo: TurnoRemoto): boolean {
+  return guardados.some((g) => {
+    if (g.estado === 'en_curso') return false
+    if (g.ejecucionId && vivo.ejecucionId) return g.ejecucionId === vivo.ejecucionId
+    if (g.mensajeId && vivo.mensajeId) return g.mensajeId === vivo.mensajeId
+    return g.prompt === vivo.prompt
+  })
+}
+
+/**
+ * Lo que se pinta de una conversación: lo guardado y, detrás, lo que sigue en vivo, sin duplicar. Un turno en curso se ve en vivo
+ * (aunque ya hubiera una copia guardada a medias); uno terminado y ya guardado se ve desde lo guardado.
+ */
+export function unirTurnos<T extends { turno: TurnoRemoto }>(guardados: readonly TurnoRemoto[], vivos: readonly T[]): { guardados: TurnoRemoto[]; vivos: T[] } {
+  const enCurso = vivos.filter((v) => v.turno.estado === 'en_curso').map((v) => v.turno)
+  const esEnCurso = (g: TurnoRemoto): boolean =>
+    enCurso.some((v) => (g.ejecucionId && v.ejecucionId === g.ejecucionId) || (g.mensajeId && v.mensajeId === g.mensajeId))
+  return {
+    guardados: guardados.filter((g) => !esEnCurso(g)),
+    vivos: vivos.filter((v) => v.turno.estado === 'en_curso' || !turnoYaGuardado(guardados, v.turno))
+  }
+}
+
+/**
+ * Clave estable de un turno en una lista: la misma para su versión en vivo y la guardada (el escritorio guarda los turnos sin su
+ * evento `inicio`, así que lo guardado no trae `ejecucionId` pero sí `mensajeId`). Sin ninguno de los dos, `respaldo`.
+ */
+export const claveTurno = (t: TurnoRemoto, respaldo: string): string => t.mensajeId ?? t.ejecucionId ?? respaldo
 
 /** Marca una solicitud como resuelta en el turno. */
 export function resolverSolicitud(t: TurnoRemoto, solicitudId: string): TurnoRemoto {
@@ -223,4 +272,83 @@ export function turnoDesdeGuardado(g: { prompt: string; estado: string; error?: 
   }
   t = aplicarEvento(t, { ejecucionId: t.ejecucionId ?? '', tipo: 'fin', estado: g.estado, ...(g.error ? { error: g.error } : {}) })
   return t
+}
+
+/** Bytes en UTF-8 de un texto (sin depender de `Buffer` ni `TextEncoder`: este archivo también corre en la app móvil). */
+export function bytesUtf8(s: string): number {
+  let n = 0
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c < 0x80) n += 1
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      n += 4
+      i++
+    } else n += 3
+  }
+  return n
+}
+
+const pesoTurno = (t: TurnoRemoto): number => bytesUtf8(JSON.stringify(t))
+
+/**
+ * Deja un turno por debajo de `maxBytes` para mandarlo al celular: primero acorta los resultados de las herramientas, después
+ * quita los pasos de herramientas más antiguos (con un aviso de cuántos) y, si aún no cabe, acorta los textos. Lo que ve la persona
+ * (las respuestas) es lo último que se toca.
+ */
+export function aligerarTurno(t: TurnoRemoto, maxBytes: number): TurnoRemoto {
+  if (pesoTurno(t) <= maxBytes) return t
+  let r: TurnoRemoto = { ...t, bloques: t.bloques.map((b) => (b.t === 'herramienta' && b.resultado && b.resultado.length > 300 ? { ...b, resultado: recortar(b.resultado, 300) } : b)) }
+  if (pesoTurno(r) <= maxBytes) return r
+  const herramientas = r.bloques.filter((b) => b.t === 'herramienta').length
+  for (let quedan = Math.min(herramientas, 60); quedan >= 0 && pesoTurno(r) > maxBytes; quedan = quedan > 10 ? Math.floor(quedan / 2) : quedan - 1) {
+    let saltar = herramientas - quedan
+    const omitidos = saltar
+    const bloques = t.bloques.filter((b) => !(b.t === 'herramienta' && saltar-- > 0)).map((b) => (b.t === 'herramienta' && b.resultado && b.resultado.length > 300 ? { ...b, resultado: recortar(b.resultado, 300) } : b))
+    r = { ...r, bloques: omitidos > 0 ? [{ t: 'aviso', texto: `${omitidos} pasos anteriores no se muestran en el celular (la conversación es muy larga).` }, ...bloques] : bloques }
+  }
+  for (let max = 8000; pesoTurno(r) > maxBytes && max >= 500; max = Math.floor(max / 2))
+    r = { ...r, prompt: recortar(r.prompt, max), parcial: recortar(r.parcial, max), bloques: r.bloques.map((b) => (b.t === 'texto' || b.t === 'aviso' ? { ...b, texto: recortar(b.texto, max) } : b.t === 'solicitud' ? { ...b, contenido: recortar(b.contenido, max) } : b)) }
+  return r
+}
+
+/** Una página de la transcripción para el celular: los turnos y su posición (índice en la transcripción guardada). */
+export interface PaginaTurnos {
+  turnos: TurnoRemoto[]
+  indices: number[]
+  /** Hay turnos más antiguos: se piden con `antes` = este número. */
+  antes?: number
+}
+
+/**
+ * Elige qué turnos mandar al celular sin pasar de `maxBytes` (el sobre cifrado tiene un tope). `lista` lleva cada turno con su
+ * índice en la transcripción guardada (estable: los turnos solo se añaden; los descartados se saltan pero no cambian los índices).
+ * - `antes`: los más recientes con índice menor que ese (cargar anteriores).
+ * - `desde`: todos desde ese índice hasta el final, si caben (refrescar sin dejar huecos con lo ya cargado); si no caben, la última página.
+ * - Sin ninguno: la última página.
+ * Siempre al menos un turno (aligerado si hace falta).
+ */
+export function paginarTurnos(lista: { i: number; t: TurnoRemoto }[], o: { antes?: number; desde?: number; maxBytes: number; maxTurnos: number }): PaginaTurnos {
+  const porTurno = Math.floor(o.maxBytes / 2)
+  const candidatos = o.antes !== undefined ? lista.filter((x) => x.i < o.antes!) : lista
+  if (o.desde !== undefined && o.antes === undefined) {
+    const todos = lista.filter((x) => x.i >= o.desde!).map((x) => ({ i: x.i, t: aligerarTurno(x.t, porTurno) }))
+    const total = todos.reduce((s, x) => s + pesoTurno(x.t) + 1, 0)
+    if (todos.length <= Math.max(o.maxTurnos, 1) * 4 && total <= o.maxBytes) {
+      const previos = lista.filter((x) => x.i < o.desde!)
+      return { turnos: todos.map((x) => x.t), indices: todos.map((x) => x.i), ...(previos.length ? { antes: todos[0]?.i ?? o.desde } : {}) }
+    }
+  }
+  const elegidos: { i: number; t: TurnoRemoto }[] = []
+  let usados = 0
+  for (let k = candidatos.length - 1; k >= 0 && elegidos.length < o.maxTurnos; k--) {
+    const t = aligerarTurno(candidatos[k]!.t, porTurno)
+    const p = pesoTurno(t) + 1
+    if (elegidos.length && usados + p > o.maxBytes) break
+    elegidos.unshift({ i: candidatos[k]!.i, t })
+    usados += p
+  }
+  const primero = elegidos[0]?.i
+  const quedan = primero !== undefined && candidatos.some((x) => x.i < primero)
+  return { turnos: elegidos.map((x) => x.t), indices: elegidos.map((x) => x.i), ...(quedan ? { antes: primero } : {}) }
 }

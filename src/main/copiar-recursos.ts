@@ -6,7 +6,7 @@ import { leerProyectos } from './proyectos'
 
 const MAX_CABECERA = 8000
 
-/** `description` de la cabecera (frontmatter) de un agente o skill; vacío si no tiene o no se puede leer. */
+/** `description` de la cabecera (frontmatter) de una skill; vacío si no tiene o no se puede leer. */
 async function descripcionDe(archivo: string): Promise<string> {
   try {
     const texto = (await readFile(archivo, 'utf8')).slice(0, MAX_CABECERA)
@@ -26,31 +26,26 @@ async function descripcionDe(archivo: string): Promise<string> {
   }
 }
 
-/** Una clave es el nombre del archivo (agente) o de la carpeta (skill): nunca una ruta. */
+/** Una clave es el nombre de la carpeta de la skill: nunca una ruta. */
 const claveValida = (clave: string): boolean => !!clave && clave !== '.' && clave !== '..' && !/[\\/\0]/.test(clave)
 
-const rutaDe = (carpeta: string, tipo: TipoRecurso, clave: string): string =>
-  join(carpeta, '.claude', tipo === 'agente' ? 'agents' : 'skills', clave)
+const rutaDe = (carpeta: string, _tipo: TipoRecurso, clave: string): string => join(carpeta, '.claude', 'skills', clave)
 
-/** Agentes (`.claude/agents/*.md`) y skills (`.claude/skills/<n>/SKILL.md`) que trae una carpeta de proyecto. */
+/** Skills (`.claude/skills/<n>/SKILL.md`) que trae una carpeta de proyecto. Los `.claude/agents` del repo ya no se gestionan aquí. */
 export async function listarRecursosCarpeta(carpeta: string): Promise<RecursoCarpeta[]> {
   const entradas = (d: string) => readdir(d, { withFileTypes: true }).catch(() => [])
   const lista: RecursoCarpeta[] = []
-  for (const e of await entradas(join(carpeta, '.claude', 'agents'))) {
-    if (!e.isFile() || !e.name.endsWith('.md')) continue
-    lista.push({ tipo: 'agente', clave: e.name, nombre: e.name.slice(0, -3), descripcion: await descripcionDe(rutaDe(carpeta, 'agente', e.name)) })
-  }
   for (const e of await entradas(join(carpeta, '.claude', 'skills'))) {
     if (!e.isDirectory()) continue
     const archivo = join(rutaDe(carpeta, 'skill', e.name), 'SKILL.md')
     if (!(await stat(archivo).catch(() => undefined))) continue
     lista.push({ tipo: 'skill', clave: e.name, nombre: e.name, descripcion: await descripcionDe(archivo) })
   }
-  return lista.sort((a, b) => a.tipo.localeCompare(b.tipo) || a.nombre.localeCompare(b.nombre))
+  return lista.sort((a, b) => a.nombre.localeCompare(b.nombre))
 }
 
 /**
- * Copia agentes y skills de la carpeta de un proyecto a la de otro. Nunca pisa lo que ya existe salvo `sobrescribir`; los enlaces
+ * Copia skills de la carpeta de un proyecto a la de otro. Nunca pisa lo que ya existe salvo `sobrescribir`; los enlaces
  * simbólicos no se siguen (una skill no puede sacar archivos de fuera de su carpeta). Cada elemento informa su propio resultado.
  */
 export async function copiarRecursosCarpeta(origen: string, destino: string, items: SolicitudCopia['items'], sobrescribir: boolean): Promise<ResultadoCopia[]> {
@@ -62,7 +57,7 @@ export async function copiarRecursosCarpeta(origen: string, destino: string, ite
   for (const { tipo, clave } of items) {
     const base = { tipo, clave }
     try {
-      if (!claveValida(clave) || (tipo !== 'agente' && tipo !== 'skill')) throw new Error('Nombre no válido')
+      if (!claveValida(clave) || tipo !== 'skill') throw new Error('Nombre no válido')
       const desde = rutaDe(o, tipo, clave)
       const hasta = rutaDe(d, tipo, clave)
       const info = await lstat(desde).catch(() => undefined)
@@ -73,7 +68,7 @@ export async function copiarRecursosCarpeta(origen: string, destino: string, ite
           continue
         }
       }
-      await mkdir(join(d, '.claude', tipo === 'agente' ? 'agents' : 'skills'), { recursive: true })
+      await mkdir(join(d, '.claude', 'skills'), { recursive: true })
       await cp(desde, hasta, {
         recursive: true,
         force: sobrescribir,

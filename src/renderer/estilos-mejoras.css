@@ -717,3 +717,45 @@ body {
 .acc-form .cfg-acciones { justify-content: stretch; }
 .acc-form .cfg-acciones > button.primario { flex: 1 1 100%; }
 .modal-chico.acc-form { width: min(540px, 100%); }
+
+/* ── Terminal profesional: marcas de comandos, búsqueda, «Explicar con IA», soltar archivos ── */
+/* Marca de cada comando terminado (decoración de xterm en la línea del prompt, debajo del texto). */
+.terminal .terminal-marca { box-shadow: inset 3px 0 0 var(--marca, rgba(52, 211, 153, 0.55)); pointer-events: none; }
+.terminal .terminal-marca.error { --marca: #f87171; }
+/* Código y duración a la derecha de la línea del comando (solo si falló o tardó). */
+.terminal .terminal-etiqueta { display: flex; align-items: center; justify-content: flex-end; padding-right: 4px; font-size: 0.78em; white-space: nowrap; color: rgba(110, 231, 183, 0.75); pointer-events: none; }
+.terminal .terminal-etiqueta.error { color: #fca5a5; }
+.terminal-caja.soltando { outline: 2px dashed var(--acento); outline-offset: -6px; }
+.terminal-busca { position: absolute; top: 8px; right: 18px; z-index: 5; display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 10px; border-radius: 10px; background: rgba(24, 26, 34, 0.92); border: 1px solid rgba(255, 255, 255, 0.08); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); backdrop-filter: blur(12px); color: var(--texto-suave); }
+.terminal-busca > svg { width: 14px; height: 14px; flex: none; opacity: 0.7; }
+.terminal-busca input { width: 200px; background: transparent; border: none; outline: none; color: var(--texto); font: inherit; font-size: 13px; padding: 4px 2px; }
+.terminal-busca-cuenta { min-width: 64px; font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.terminal-busca-cuenta.nada { color: #fca5a5; }
+.terminal-busca-op { padding: 2px 6px; font-size: 12px; font-family: var(--fuente-mono, monospace); border-radius: 6px; background: transparent; border: 1px solid transparent; color: var(--texto-suave); }
+.terminal-busca-op.on { background: rgba(129, 140, 248, 0.2); border-color: rgba(129, 140, 248, 0.45); color: var(--texto); }
+.terminal-busca button.icono { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; }
+.terminal-fallo { position: absolute; right: 18px; bottom: 12px; z-index: 5; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 36px); padding: 6px 6px 6px 10px; border-radius: 10px; background: rgba(40, 20, 24, 0.92); border: 1px solid rgba(248, 113, 113, 0.35); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); backdrop-filter: blur(12px); font-size: 12.5px; color: #fecaca; animation: terminal-fallo-entra 180ms ease-out; }
+.terminal-fallo > svg { width: 15px; height: 15px; flex: none; color: #f87171; }
+.terminal-fallo > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-fallo button.primario { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font-size: 12.5px; white-space: nowrap; }
+.terminal-fallo button.primario svg { width: 13px; height: 13px; }
+.terminal-fallo button.icono { width: 24px; height: 24px; padding: 0; font-size: 16px; line-height: 1; color: var(--texto-suave); }
+@keyframes terminal-fallo-entra { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .terminal-fallo { animation: none; } }
+/* Confirmación al pegar: respeta los saltos de línea del texto pegado. */
+.confirmar.aviso .modal-texto { white-space: pre-line; overflow-wrap: anywhere; }
+
+/* Separar una pestaña de la celda (↗ al pasar por encima) y su aviso mientras está en otra ventana */
+.panel-vista .pestana-base { display: inline-flex; align-items: center; flex: none; border-radius: 6px; }
+.panel-vista .separar-pestana { display: none; height: 22px; padding: 0 5px; opacity: 0.65; background: transparent; box-shadow: none; }
+.panel-vista .separar-pestana svg { width: 12px; height: 12px; }
+.panel-vista .pestana-base:hover .separar-pestana,
+.panel-vista .pestana-extra:hover .separar-pestana,
+.panel-vista .separar-pestana:focus-visible { display: inline-flex; align-items: center; }
+.panel-vista .separar-pestana:hover:not(:disabled) { opacity: 1; color: var(--acento-claro); }
+.panel-vista .separar-pestana:disabled { opacity: 0.3; }
+.panel-vista .fuera > button[role='tab'] { opacity: 0.55; font-style: italic; }
+.panel-fuera { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--texto-suave, #9aa3b2); }
+.panel-fuera svg { width: 28px; height: 28px; opacity: 0.6; }
+.panel-fuera strong { color: var(--texto, #e6e9ef); font-weight: 600; }
+.panel-fuera span { max-width: 360px; font-size: 12.5px; line-height: 1.5; }

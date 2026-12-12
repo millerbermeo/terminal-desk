@@ -148,8 +148,8 @@ async function limpiar() {
 process.on('SIGINT', () => void limpiar().then(() => process.exit(1)))
 
 // ───────── cliente MCP externo: el mismo servidor «odesk» que se instala en Claude Desktop/Cursor (sin proyecto ligado)
-function clienteMcp() {
-  const p = spawn(ELECTRON, [join(APP, 'out', 'main', 'mcp-tareas.js')], { env: { ...entorno, ELECTRON_RUN_AS_NODE: '1', ODESK_DIR: DIR, HOME }, stdio: ['pipe', 'pipe', 'pipe'] })
+function clienteMcp(extra = {}) {
+  const p = spawn(ELECTRON, [join(APP, 'out', 'main', 'mcp-tareas.js')], { env: { ...entorno, ELECTRON_RUN_AS_NODE: '1', ODESK_DIR: DIR, HOME, ...extra }, stdio: ['pipe', 'pipe', 'pipe'] })
   hijos.push(p)
   let buf = '', id = 0
   const esperas = new Map()
@@ -236,6 +236,21 @@ try {
   fijarRespuesta('permitir')
   const cierra = await mcp.tool('terminal_cerrar', { terminal: t })
   paso('permitido: se cierra el proceso y la celda', !cierra.error && (await hasta(async () => (await xterms()) === 1, 8000)) && !(await mcp.json('terminal_listar')).some((x) => x.id === t), cierra.texto)
+  paso('«Permitir» (una vez) no se recuerda: el diálogo ofrece también «Permitir en esta sesión»', preguntas().at(-1)?.botones?.join('|') === 'Rechazar|Permitir en esta sesión|Permitir', JSON.stringify(preguntas().at(-1)))
+
+  // «Permitir en esta sesión»: la siguiente del mismo tipo y cliente ya no pregunta; otro tipo sí.
+  const t2 = (await mcp.json('terminal_abrir', { proyecto_id: idTienda })).terminal
+  const t3 = (await mcp.json('terminal_abrir', { proyecto_id: idTienda })).terminal
+  await hasta(async () => (await xterms()) === 3, 10000)
+  fijarRespuesta('sesion')
+  const n0 = preguntas().length
+  const cierra2 = await mcp.tool('terminal_cerrar', { terminal: t2 })
+  paso('«Permitir en esta sesión»: se pregunta una vez y se cierra', !cierra2.error && preguntas().length === n0 + 1, cierra2.texto)
+  fijarRespuesta('rechazar')
+  const cierra3 = await mcp.tool('terminal_cerrar', { terminal: t3 })
+  paso('la siguiente terminal_cerrar del mismo cliente ya no pregunta', !cierra3.error && preguntas().length === n0 + 1 && (await hasta(async () => (await xterms()) === 1, 8000)), cierra3.texto)
+  const otroTipo = await mcp.tool('servicios_detener', { proyecto_id: idTienda })
+  paso('otra clase de acción (servicios_detener) sigue preguntando', preguntas().length === n0 + 2 && otroTipo.error, otroTipo.texto)
 
   // ───────── servicios de arranque
   const P = await puertoLibre()
@@ -328,6 +343,7 @@ try {
   const sistema = args[args.indexOf('--append-system-prompt') + 1] ?? ''
   paso('y la guía de cómo usarlos juntos va en el prompt de sistema', /Chrome DevTools/.test(sistema) && /MISMO navegador/.test(sistema))
 
+
   const convs = await mcp.json('asistente_conversaciones', { proyecto_id: idTienda })
   const conv = convs[0]
   const leida = conv ? await mcp.json('asistente_leer', { conversacion: conv.id }) : undefined
@@ -354,6 +370,26 @@ try {
   await hasta(async () => /Quitar/.test(await ev(`${filaCursor}.textContent`)), 5000)
   await ev(`${filaCursor}.querySelector('button').click()`)
   paso('«Quitar» deja el archivo sin la entrada', await hasta(() => !JSON.parse(readFileSync(mcpCursor, 'utf8')).mcpServers?.odesk, 8000))
+
+  // «Autónomo»: el MCP «odesk» de esa conversación lleva la marca y lo que se confirmaría pasa solo; un cliente sin ella sigue preguntando.
+  const marca = cfg.odesk?.env?.ODESK_AUTONOMO
+  paso('una conversación en «Autónomo» lanza el MCP «odesk» con la marca', typeof marca === 'string' && marca.length === 32, JSON.stringify(cfg.odesk?.env ?? {}))
+  const mcpAuto = clienteMcp({ ODESK_AUTONOMO: marca ?? '', ODESK_PROYECTO_ID: idTienda })
+  await mcpAuto.pedir('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
+  fijarRespuesta('rechazar')
+  const ta = (await mcpAuto.json('terminal_abrir', { proyecto_id: idTienda })).terminal
+  const nA = preguntas().length
+  const cierraAuto = await mcpAuto.tool('terminal_cerrar', { terminal: ta })
+  paso('en «Autónomo» cerrar una terminal no pregunta', !cierraAuto.error && preguntas().length === nA, cierraAuto.texto)
+  const chatAuto = await mcpAuto.tool('chat_enviar', { texto: 'hola', usuario_id: '00000000-0000-4000-8000-000000000000' })
+  paso('en «Autónomo» enviar un mensaje a otra persona sí pregunta', preguntas().length === nA + 1 && chatAuto.error, chatAuto.texto)
+  const falsa = clienteMcp({ ODESK_AUTONOMO: 'f'.repeat(32) })
+  await falsa.pedir('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'falso', version: '1' } })
+  const tf = (await mcp.json('terminal_abrir', { proyecto_id: idTienda })).terminal
+  const cierraFalsa = await falsa.tool('terminal_cerrar', { terminal: tf })
+  paso('una marca inventada no vale: pregunta (y rechazado no cierra)', cierraFalsa.error && preguntas().length === nA + 2, cierraFalsa.texto)
+  fijarRespuesta('permitir')
+  await mcp.tool('terminal_cerrar', { terminal: tf })
 
   // ───────── quitar un proyecto (último: cambia la lista)
   fijarRespuesta('permitir')

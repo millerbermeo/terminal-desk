@@ -492,7 +492,7 @@ input[type='checkbox']:not(.interruptor input):not(.chip-sel input) { width: 16p
 
 /* ---------- permisos de administrador (sudo) ---------- */
 .sudo-fondo {
-  position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 24px;
+  position: fixed; inset: 0; z-index: 5000; /* encima de todo (notas, visor, menús): la contraseña se pide esté donde esté la persona */ display: flex; align-items: center; justify-content: center; padding: 24px;
   background: radial-gradient(circle at 50% 35%, rgba(99, 102, 241, 0.16), rgba(4, 5, 8, 0.78) 68%);
   backdrop-filter: blur(10px) saturate(120%);
   animation: aparecer 240ms ease-out both;

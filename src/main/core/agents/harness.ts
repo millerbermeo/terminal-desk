@@ -115,7 +115,7 @@ export class Harness {
       p.alEvento?.({ ejecucionId, agente: agente.nombre, profundidad, ...(padre ? { padre } : {}), ...e } as EventoAgente)
     emitir({ tipo: 'inicio', prompt })
 
-    const puedeDelegar = agente.subagentes.size > 0 && profundidad < (this.o.maxProfundidad ?? 3)
+    const puedeDelegar = (agente.subagentes.size > 0 || Boolean(agente.def.subagentesLibres)) && profundidad < (this.o.maxProfundidad ?? 3)
     // Lo que consumen los subagentes cuenta en el total de quien delega (antes la conversación solo sumaba lo del agente raíz).
     const usoHijos = { tokensEntrada: 0, tokensSalida: 0 }
     const delegar = puedeDelegar

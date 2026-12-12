@@ -219,3 +219,12 @@
 .md-accion:hover:not(:disabled) { background: var(--acento-fondo, rgba(255, 255, 255, 0.06)); }
 .md-accion:disabled { opacity: 0.5; cursor: default; }
 .md-accion.elegida { opacity: 1; border-color: var(--acento); }
+
+/* Abrir una conversación guardada: no se enseña hasta estar pintada y abajo del todo (ChatAgente → `abriendo`). */
+.ag-hilo.abriendo { visibility: hidden; }
+.ag-abriendo { position: absolute; left: 0; right: 0; top: 0; height: 100%; z-index: 3; display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--texto-suave); font-size: 13px; background: var(--bg); }
+.ag-abriendo-girar { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--borde-fuerte, var(--borde)); border-top-color: var(--acento); animation: ag-abriendo-girar 0.8s linear infinite; }
+@keyframes ag-abriendo-girar { to { transform: rotate(360deg); } }
+.ag-anteriores { align-self: center; padding: 6px 14px; border-radius: 999px; font-size: 12px; color: var(--texto-suave); background: var(--bg-sutil); border: 1px solid var(--borde); }
+.ag-anteriores:hover { color: var(--texto); border-color: var(--borde-hover, var(--borde-fuerte)); }
+@media (prefers-reduced-motion: reduce) { .ag-abriendo-girar { animation-duration: 2.4s; } }

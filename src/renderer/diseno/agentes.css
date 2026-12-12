@@ -166,3 +166,7 @@
 @keyframes ak-fundido { from { opacity: 0; } }
 @media (prefers-reduced-transparency: reduce) { .ak-tabs { background: var(--bg); backdrop-filter: none; -webkit-backdrop-filter: none; } }
 @media (prefers-contrast: more) { .ak-tarjeta, .ak-bloque, .ak-destinos, .ak-kpi { border-color: var(--borde-fuerte); } }
+
+/* Etiqueta de campo con acción a la derecha (p. ej. «Usar plantilla» en las instrucciones de una skill). */
+.fila-etiqueta { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fila-etiqueta > button.enlace { font-size: 12px; }

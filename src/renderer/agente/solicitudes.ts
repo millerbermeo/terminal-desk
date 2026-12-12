@@ -25,6 +25,7 @@ export interface Solicitud {
 let solicitudes: Solicitud[] = []
 const etiquetas = new Map<string, string>() // ejecucionId -> destino
 const oyentes = new Set<() => void>()
+const respondidas = new Set<string>() // ya contestadas aquí: el monitor de main puede listarlas un momento más y no deben volver
 
 function publicar(nuevas: Solicitud[]): void {
   solicitudes = nuevas
@@ -61,7 +62,7 @@ export function escucharSolicitudes(): () => void {
  * main, para poder responder lo que pidió una ejecución antes de abrir esta ventana). Devuelve si la añadió.
  */
 export function sembrarSolicitud(e: Extract<EventoAgente, { tipo: 'solicitud_humana' }>): boolean {
-  if (solicitudes.some((s) => s.solicitudId === e.solicitudId)) return false
+  if (respondidas.has(e.solicitudId) || solicitudes.some((s) => s.solicitudId === e.solicitudId)) return false
   const destino = etiquetas.get(e.ejecucionId)
   publicar([
     ...solicitudes,
@@ -92,6 +93,7 @@ export function limpiarEjecucion(ejecucionId: string): void {
 }
 
 export function responderSolicitud(s: Solicitud, decision: DecisionHumana): void {
+  respondidas.add(s.solicitudId)
   publicar(solicitudes.filter((x) => x.solicitudId !== s.solicitudId))
   void window.api.core.responder(s.solicitudId, decision)
 }

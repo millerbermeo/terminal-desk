@@ -105,7 +105,38 @@ export async function cargarLenguaje(ruta: string, primeraLinea = ''): Promise<L
 }
 
 /** Insignia de texto para el árbol (sin dependencias de iconos). */
+/** Archivos conocidos por su nombre completo (como los iconos de VS Code). */
+const POR_NOMBRE: Record<string, { txt: string; color: string }> = {
+  'package.json': { txt: 'npm', color: '#f87171' },
+  'package-lock.json': { txt: '🔒', color: '#a0a0ad' },
+  'pnpm-lock.yaml': { txt: '🔒', color: '#a0a0ad' },
+  'yarn.lock': { txt: '🔒', color: '#a0a0ad' },
+  'pnpm-workspace.yaml': { txt: 'pn', color: '#fbbf24' },
+  'tsconfig.json': { txt: 'TS', color: '#60a5fa' },
+  'dockerfile': { txt: '🐳', color: '#38bdf8' },
+  'docker-compose.yml': { txt: '🐳', color: '#38bdf8' },
+  'docker-compose.yaml': { txt: '🐳', color: '#38bdf8' },
+  '.gitignore': { txt: 'git', color: '#f97316' },
+  '.gitattributes': { txt: 'git', color: '#f97316' },
+  '.gitmodules': { txt: 'git', color: '#f97316' },
+  'makefile': { txt: 'M', color: '#fb923c' },
+  'license': { txt: '§', color: '#facc15' },
+  'readme.md': { txt: 'ⓘ', color: '#38bdf8' },
+  'claude.md': { txt: '✦', color: '#f59e0b' },
+  '.editorconfig': { txt: '⚙', color: '#a0a0ad' },
+  '.prettierrc': { txt: 'P', color: '#c084fc' },
+  '.npmrc': { txt: 'npm', color: '#f87171' },
+  '.nvmrc': { txt: 'nv', color: '#4ade80' }
+}
+
 export function insigniaDe(nombre: string): { txt: string; color: string } {
+  const n = nombre.toLowerCase()
+  const fijo = POR_NOMBRE[n]
+  if (fijo) return fijo
+  if (n === '.env' || n.startsWith('.env.')) return { txt: '⚿', color: '#facc15' }
+  if (/^(vite|vitest|electron\.vite|webpack|rollup|eslint|babel|jest|tailwind|postcss|next|nuxt|astro)\.config\.|^\.eslintrc/.test(n)) return { txt: '⚙', color: '#a78bfa' }
+  if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(n)) return { txt: '✓', color: '#4ade80' }
+  if (n.endsWith('.d.ts')) return { txt: 'D', color: '#60a5fa' }
   switch (ext(nombre)) {
     case 'ts':
     case 'tsx':
@@ -171,7 +202,29 @@ export function insigniaDe(nombre: string): { txt: string; color: string } {
     case 'gif':
     case 'webp':
     case 'svg':
+    case 'ico':
+    case 'bmp':
+    case 'avif':
       return { txt: '▣', color: '#5eead4' }
+    case 'pdf':
+      return { txt: 'PDF', color: '#ef4444' }
+    case 'txt':
+    case 'log':
+      return { txt: '≡', color: '#a0a0ad' }
+    case 'xml':
+      return { txt: '<>', color: '#fb923c' }
+    case 'lock':
+      return { txt: '🔒', color: '#a0a0ad' }
+    case 'swift':
+      return { txt: 'SW', color: '#fb923c' }
+    case 'dart':
+      return { txt: 'DA', color: '#38bdf8' }
+    case 'lua':
+      return { txt: 'LU', color: '#60a5fa' }
+    case 'zip':
+    case 'gz':
+    case 'tar':
+      return { txt: '⧉', color: '#a0a0ad' }
     default:
       return { txt: '·', color: '#a0a0ad' }
   }

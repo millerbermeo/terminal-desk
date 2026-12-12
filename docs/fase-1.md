@@ -11,7 +11,8 @@ src/main/core/
     agente.ts           Agente: definición declarativa (sistema, herramientas permitidas, subagentes)
     bucle.ts            ejecutarBucle: modelo -> herramientas -> modelo (maxPasos, cancelación, tokens)
     harness.ts          Harness: ensambla agente + LLM + registro + política + eventos
-    subagentes.ts       herramienta `delegar` (hijo con contexto limpio; al padre solo vuelve su respuesta)
+    subagentes.ts       herramienta `delegar` (hijo con contexto limpio; al padre solo vuelve su respuesta). Con `subagentesLibres` el
+                        modelo escribe el encargo y elige acceso `lectura`/`escritura`; con `subagentes` fijos, elige de la lista
     llm/                ProveedorLLM (interfaz) + ProveedorAnthropic
   tools/
     registro.ts         RegistroHerramientas: registrar / validar entrada / llamar (nunca lanza)
@@ -20,7 +21,7 @@ src/main/core/
     config.ts           ~/.odesk-agent/mcp.json (0600), validado con zod
     cliente.ts          ClienteMcp (stdio)
     orquestador.ts      conecta servidores y registra sus tools como mcp__<servidor>__<tool>
-  agentes-base.ts       agente raíz «asistente» y subagente «investigador»
+  agentes-base.ts       agente raíz «asistente» (crea sus propios subagentes con `delegar`: `subagentesLibres`)
   index.ts              Nucleo (fachada) + registrarIpcCore
 ```
 

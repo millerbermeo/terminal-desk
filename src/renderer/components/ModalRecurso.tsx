@@ -10,21 +10,29 @@ interface Props {
   onCerrar: () => void
 }
 
-const HERRAMIENTAS = ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'WebFetch', 'WebSearch']
-const MODELOS = [
-  { valor: '', texto: 'Heredar (el de la sesión)' },
-  { valor: 'sonnet', texto: 'Sonnet' },
-  { valor: 'opus', texto: 'Opus' },
-  { valor: 'haiku', texto: 'Haiku' }
-]
+/** Esqueleto de una skill: lo que hace que Claude la siga bien (cuándo aplica, pasos concretos, qué evitar, cómo comprobar). */
+export const PLANTILLA_SKILL = [
+  '## Cuándo aplica',
+  '- (situaciones concretas del proyecto en las que hay que seguir esta skill)',
+  '',
+  '## Pasos',
+  '1. (qué hacer primero, con rutas o comandos exactos)',
+  '2. …',
+  '',
+  '## Reglas',
+  '- (convenciones que no se pueden romper)',
+  '',
+  '## Evitar',
+  '- (errores típicos)',
+  '',
+  '## Comprobar',
+  '- (cómo verificar que quedó bien: comando, test, revisión)'
+].join('\n')
 
 export function ModalRecurso({ tipo, inicial, datos, onGuardado, onCerrar }: Props) {
-  const esAgente = tipo === 'agente'
   const [nombre, setNombre] = useState(inicial?.nombre ?? '')
   const [descripcion, setDescripcion] = useState(inicial?.descripcion ?? '')
   const [contenido, setContenido] = useState(inicial?.contenido ?? '')
-  const [herramientas, setHerramientas] = useState<string[]>(inicial?.herramientas ?? [])
-  const [modelo, setModelo] = useState(inicial?.modelo ?? '')
   const [ambito, setAmbito] = useState<'compartido' | 'proyecto'>(inicial?.ambito ?? 'compartido')
   const [proyectoId, setProyectoId] = useState(inicial?.proyectoId ?? datos.proyectos[0]?.id ?? '')
   const [error, setError] = useState<string | null>(null)
@@ -44,7 +52,6 @@ export function ModalRecurso({ tipo, inicial, datos, onGuardado, onCerrar }: Pro
     return () => window.removeEventListener('keydown', tecla)
   }, [salir])
 
-  const alternar = (h: string): void => setHerramientas((hs) => (hs.includes(h) ? hs.filter((x) => x !== h) : [...hs, h]))
   const valido = nombre.trim() && descripcion.trim() && contenido.trim()
 
   const enviar = async (): Promise<void> => {
@@ -57,8 +64,7 @@ export function ModalRecurso({ tipo, inicial, datos, onGuardado, onCerrar }: Pro
         descripcion,
         contenido,
         ambito,
-        ...(ambito === 'proyecto' ? { proyectoId } : {}),
-        ...(esAgente ? { herramientas, modelo } : {})
+        ...(ambito === 'proyecto' ? { proyectoId } : {})
       })
       .catch(() => ({ ok: false as const, mensaje: 'No se pudo guardar. Reinicia la app (pnpm dev)' }))
     setGuardando(false)
@@ -85,7 +91,7 @@ export function ModalRecurso({ tipo, inicial, datos, onGuardado, onCerrar }: Pro
       >
         <div className="modal-cab">
           <h3>
-            {inicial ? 'Editar' : 'Nuevo'} {esAgente ? 'subagente' : 'skill'}
+            {inicial ? 'Editar skill' : 'Nueva skill'}
           </h3>
           <button type="button" className="icono" onClick={salir} title="Cerrar (Esc)">
             <IconoCerrar />
@@ -94,51 +100,26 @@ export function ModalRecurso({ tipo, inicial, datos, onGuardado, onCerrar }: Pro
 
         <label className="ancho">
           Nombre
-          <input className="mono" value={nombre} onChange={(e) => limpio(setNombre)(e.target.value)} placeholder={esAgente ? 'revisor-de-codigo' : 'revisar-sql'} autoFocus />
+          <input className="mono" value={nombre} onChange={(e) => limpio(setNombre)(e.target.value)} placeholder="revisar-sql" autoFocus />
           <span className="ayuda">Se convierte en kebab-case (letras, números y guiones).</span>
         </label>
         <label className="ancho">
           Descripción
-          <input value={descripcion} onChange={(e) => limpio(setDescripcion)(e.target.value)} placeholder={esAgente ? 'Revisa cambios de código buscando bugs. Úsalo tras editar.' : 'Revisa consultas SQL: índices, N+1 y seguridad.'} />
-          <span className="ayuda">Claude la lee para decidir cuándo usarlo: sé concreto sobre el cuándo.</span>
+          <input value={descripcion} onChange={(e) => limpio(setDescripcion)(e.target.value)} placeholder="Úsala al escribir o revisar consultas SQL: índices, N+1 y seguridad." />
+          <span className="ayuda">Claude la lee en cada petición para decidir si la carga: empieza por el cuándo («Úsala al…»), en una frase.</span>
         </label>
         <label className="ancho">
-          {esAgente ? 'Prompt del subagente' : 'Instrucciones de la skill'}
-          <textarea
-            className="mono"
-            rows={9}
-            value={contenido}
-            onChange={(e) => limpio(setContenido)(e.target.value)}
-            placeholder={esAgente ? 'Eres un revisor de código estricto. Devuelve solo problemas reales…' : 'Cuando se pida revisar SQL, comprueba…'}
-          />
+          <span className="fila-etiqueta">
+            Instrucciones de la skill
+            {!contenido.trim() && (
+              <button type="button" className="enlace" onClick={() => setContenido(PLANTILLA_SKILL)}>
+                Usar plantilla
+              </button>
+            )}
+          </span>
+          <textarea className="mono" rows={11} value={contenido} onChange={(e) => limpio(setContenido)(e.target.value)} placeholder="Cuando se pida revisar SQL, comprueba…" />
+          <span className="ayuda">Pasos concretos, rutas y comandos exactos. Solo se cargan cuando hacen falta, así que pueden ser detalladas.</span>
         </label>
-
-        {esAgente && (
-          <div className="fila-opciones">
-            <div className="ancho">
-              <span className="etiqueta">Herramientas</span>
-              <div className="chips-sel">
-                {HERRAMIENTAS.map((h) => (
-                  <label key={h} className={`chip-sel${herramientas.includes(h) ? ' on' : ''}`}>
-                    <input type="checkbox" checked={herramientas.includes(h)} onChange={() => alternar(h)} />
-                    {h}
-                  </label>
-                ))}
-              </div>
-              <span className="ayuda">Sin marcar ninguna = tiene acceso a todas.</span>
-            </div>
-            <label>
-              Modelo
-              <select value={modelo} onChange={(e) => setModelo(e.target.value)}>
-                {MODELOS.map((m) => (
-                  <option key={m.valor} value={m.valor}>
-                    {m.texto}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        )}
 
         <div className="fila-opciones">
           <label>

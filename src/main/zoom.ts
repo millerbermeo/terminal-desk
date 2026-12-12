@@ -25,13 +25,15 @@ let nivelGuardado = leerNivel()
  * que llegue a la página, así que tampoco la usa el menú predeterminado y el terminal no la recibe. Avisa al renderer para que muestre
  * el porcentaje unos segundos.
  */
-export function instalarZoom(wc: WebContents): void {
+/** `teclas: false`: sigue el zoom de la interfaz pero no atiende Ctrl ± (la cabecera del navegador los usa para la página). */
+export function instalarZoom(wc: WebContents, opciones: { teclas?: boolean } = {}): void {
   wc.setVisualZoomLevelLimits(1, 1).catch(() => undefined) // sin zoom de pellizco
   const aplicar = (): void => {
     if (!wc.isDestroyed()) wc.setZoomLevel(nivelGuardado)
   }
   aplicar()
   wc.on('did-finish-load', aplicar)
+  if (opciones.teclas === false) return
   wc.on('before-input-event', (evento, input) => {
     const accion = accionDeTecla(input)
     if (!accion) return

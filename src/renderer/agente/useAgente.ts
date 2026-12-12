@@ -1,4 +1,5 @@
 import { esComandoSlash } from '@shared/core/comandos'
+import { esEnvioDuplicado } from '@shared/core/duplicados'
 import { notificarRespuesta } from './notificaciones'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { EventoAgente, SolicitudAgente } from '@shared/core/agente'
@@ -143,13 +144,23 @@ function turnoExterno(a: Extract<AvisoExterno, { tipo: 'iniciada' }>, clave: str
  * Conversación con el agente. Cada llamada es independiente (una por celda o pantalla): solo atiende los eventos de las
  * ejecuciones que lanzó ella. Las confirmaciones pendientes van a un almacén global (`solicitudes.ts`).
  */
-export function useAgente(opciones: { clave?: string; /** ¿Este chat se ve ahora en pantalla? Si se ve y la ventana está enfocada, no se notifica. */ aLaVista?: () => boolean } = {}) {
+export function useAgente(
+  opciones: {
+    clave?: string
+    /** ¿Este chat se ve ahora en pantalla? Si se ve y la ventana está enfocada, no se notifica. */
+    aLaVista?: () => boolean
+    /** Conversación con la que empieza (la que traía la celda al separarla o devolverla a otra ventana). */
+    sesionInicial?: string
+  } = {}
+) {
   const claveActiva = `asistente:activa:${opciones.clave ?? 'global'}`
   const [turnos, setTurnos] = useState<Turno[]>([])
   const [sesionId, setSesionId] = useState<string | undefined>()
   /** Contexto compactado traído de otra conversación: viaja (oculto) con el primer mensaje de la nueva. */
   const [herencia, setHerencia] = useState<Herencia | undefined>()
   const [traspasando, setTraspasando] = useState(false)
+  /** Abriendo una conversación guardada: `cargando` (pidiéndola) → `pintando` (ya en pantalla, falta bajar al final) → nada. */
+  const [abriendo, setAbriendo] = useState<'cargando' | 'pintando' | false>(false)
   const guardados = useRef(0) // cuántos turnos terminados ya están guardados
   const [contextoEstimado, setContextoEstimado] = useState<number | undefined>() // al retomar una conversación, hasta que haya un dato real
   const ref = useRef<Turno[]>([]) // fuente de verdad: los efectos secundarios no van dentro de actualizadores de estado
@@ -248,11 +259,11 @@ export function useAgente(opciones: { clave?: string; /** ¿Este chat se ve ahor
 
   // Al montar: se retoma la conversación activa de este proyecto (sobrevive a cerrar la celda o reiniciar la app).
   useEffect(() => {
-    if (!reclamar(claveActiva)) return // otra celda del mismo proyecto ya la tiene
-    const id = leerActiva(claveActiva)
+    const propia = reclamar(claveActiva) // si otra celda del mismo proyecto ya la tiene, esta empieza la suya
+    const id = opcionesRef.current.sesionInicial ?? (propia ? leerActiva(claveActiva) : undefined)
     if (id)
       void window.api.core.sesionObtener(id).then((s) => {
-        if (!s) return guardarActiva(claveActiva, undefined)
+        if (!s) return propia && !opcionesRef.current.sesionInicial ? guardarActiva(claveActiva, undefined) : undefined
         if (ref.current.length > 0) return // el usuario ya empezó otra cosa
         const recuperados: Turno[] = s.transcripcion.map((t, i) => ({ ...t, clave: `r${i}`, parcial: '' }))
         guardados.current = recuperados.length
@@ -263,7 +274,9 @@ export function useAgente(opciones: { clave?: string; /** ¿Este chat se ve ahor
         setSesionId(s.id)
         setContextoEstimado(s.tokensContexto)
       })
-    return () => liberar(claveActiva)
+    return () => {
+      if (propia) liberar(claveActiva)
+    }
   }, [claveActiva, actualizar])
 
   // La conversación actual es la «activa» del proyecto hasta que se abra otra o se empiece una nueva.
@@ -330,6 +343,8 @@ export function useAgente(opciones: { clave?: string; /** ¿Este chat se ve ahor
         const previos = huerfanos.current.get(ejecucionId) ?? []
         actualizar((ts) => ts.map((t) => (t.clave === clave ? previos.reduce(aplicar, { ...t, ejecucionId }) : t)))
       } catch (err) {
+        // Doble clic o doble envío: el mismo mensaje ya está en marcha en esta conversación; este turno sobra y se quita sin error.
+        if (esEnvioDuplicado(err)) return actualizar((ts) => ts.filter((t) => t.clave !== clave))
         const mensaje = (err as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
         actualizar((ts) => ts.map((t) => (t.clave === clave ? { ...t, estado: 'error', error: mensaje } : t)))
       } finally {
@@ -439,8 +454,12 @@ export function useAgente(opciones: { clave?: string; /** ¿Este chat se ve ahor
   /** Retoma una conversación del historial (el modelo continúa con su contexto). */
   const abrirSesion = useCallback(
     async (id: string): Promise<void> => {
-      const s = await window.api.core.sesionObtener(id)
-      if (!s) return
+      setAbriendo('cargando')
+      const s = await window.api.core.sesionObtener(id).catch((err: unknown) => {
+        setAbriendo(false)
+        throw err
+      })
+      if (!s) return setAbriendo(false)
       const recuperados: Turno[] = s.transcripcion.map((t, i) => ({ ...t, clave: `r${i}`, parcial: '' }))
       guardados.current = recuperados.length
       contador.current = recuperados.length
@@ -450,6 +469,7 @@ export function useAgente(opciones: { clave?: string; /** ¿Este chat se ve ahor
       actualizar(() => recuperados)
       setSesionId(s.id)
       setContextoEstimado(s.tokensContexto)
+      setAbriendo('pintando')
     },
     [actualizar]
   )
@@ -512,7 +532,7 @@ export function useAgente(opciones: { clave?: string; /** ¿Este chat se ve ahor
   return {
     contexto,
     tokensSesion, turnos, enCurso, sesionId, enviar, preguntarAhora, ejecutarComando, avisar, cancelar, nuevaConversacion, abrirSesion, borrarSesion,
-    herencia, traspasando, nuevaConContexto, ramificar, descartar, fijado, fijar, fijarDestino, quitarHerencia: () => setHerencia(undefined), editarHerencia: (resumen: string) => setHerencia((h) => (h ? { ...h, resumen } : h)) }
+    herencia, traspasando, abriendo, terminarApertura: () => setAbriendo(false), nuevaConContexto, ramificar, descartar, fijado, fijar, fijarDestino, quitarHerencia: () => setHerencia(undefined), editarHerencia: (resumen: string) => setHerencia((h) => (h ? { ...h, resumen } : h)) }
 }
 
 export interface Herencia {

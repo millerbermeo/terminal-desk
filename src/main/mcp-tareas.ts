@@ -12,6 +12,7 @@ import { respuestaGanchoBash } from './core/guardrails/autonomo'
 
 const dir = process.env.ODESK_DIR || join(homedir(), '.odesk-agent')
 const proyectoId = process.env.ODESK_PROYECTO_ID || undefined
+const autonomo = process.env.ODESK_AUTONOMO || undefined
 
 if (process.argv[2] === 'hook-bash') {
   // Gancho de Claude Code antes de cada comando: en terminales sin confirmación, deniega lo catastrófico. Un fallo nunca bloquea.
@@ -33,6 +34,6 @@ if (process.argv[2] === 'hook-bash') {
 } else {
   // Lo que pide confirmación en Odesk puede esperar a la persona: 10 min en vez de 1; arrancar servicios o clonar también tarda.
   void servirMcpTareas(process.stdin, process.stdout, (herramienta, entrada, cliente) =>
-    llamarTareas(dir, herramienta, entrada, proyectoId, PUEDEN_CONFIRMAR.has(herramienta) ? 600_000 : 60_000, cliente)
+    llamarTareas(dir, herramienta, entrada, proyectoId, PUEDEN_CONFIRMAR.has(herramienta) ? 600_000 : 60_000, cliente, undefined, autonomo)
   ).then(() => process.exit(0))
 }

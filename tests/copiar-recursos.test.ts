@@ -22,29 +22,29 @@ beforeEach(async () => {
 })
 afterEach(() => rm(tmp, { recursive: true, force: true }))
 
-describe('copiar agentes y skills entre carpetas', () => {
-  it('lista agentes y skills con su descripción', async () => {
+describe('copiar skills entre carpetas', () => {
+  it('lista solo las skills con su descripción (los .claude/agents del repo no se gestionan)', async () => {
     const l = await listarRecursosCarpeta(a)
-    expect(l.map((r) => `${r.tipo}:${r.clave}:${r.descripcion}`)).toEqual(['agente:revisor.md:Revisa código', 'skill:mi-skill:Hace algo'])
+    expect(l.map((r) => `${r.tipo}:${r.clave}:${r.descripcion}`)).toEqual(['skill:mi-skill:Hace algo'])
   })
 
-  it('copia el agente y la skill completa; no pisa lo existente salvo sobrescribir', async () => {
-    const items = [{ tipo: 'agente' as const, clave: 'revisor.md' }, { tipo: 'skill' as const, clave: 'mi-skill' }]
-    expect((await copiarRecursosCarpeta(a, b, items, false)).map((r) => r.estado)).toEqual(['copiado', 'copiado'])
+  it('copia la skill completa; no pisa lo existente salvo sobrescribir', async () => {
+    const items = [{ tipo: 'skill' as const, clave: 'mi-skill' }]
+    expect((await copiarRecursosCarpeta(a, b, items, false)).map((r) => r.estado)).toEqual(['copiado'])
     expect(await readFile(join(b, '.claude', 'skills', 'mi-skill', 'extra', 'datos.txt'), 'utf8')).toBe('datos')
 
-    await writeFile(join(b, '.claude', 'agents', 'revisor.md'), 'local')
-    expect((await copiarRecursosCarpeta(a, b, items, false)).map((r) => r.estado)).toEqual(['existe', 'existe'])
-    expect(await readFile(join(b, '.claude', 'agents', 'revisor.md'), 'utf8')).toBe('local')
+    await writeFile(join(b, '.claude', 'skills', 'mi-skill', 'SKILL.md'), 'local')
+    expect((await copiarRecursosCarpeta(a, b, items, false)).map((r) => r.estado)).toEqual(['existe'])
+    expect(await readFile(join(b, '.claude', 'skills', 'mi-skill', 'SKILL.md'), 'utf8')).toBe('local')
 
     await copiarRecursosCarpeta(a, b, items, true)
-    expect(await readFile(join(b, '.claude', 'agents', 'revisor.md'), 'utf8')).toContain('cuerpo')
+    expect(await readFile(join(b, '.claude', 'skills', 'mi-skill', 'SKILL.md'), 'utf8')).toContain('Hace algo')
   })
 
-  it('rechaza rutas fuera de .claude y el mismo proyecto', async () => {
-    const r = await copiarRecursosCarpeta(a, b, [{ tipo: 'agente', clave: '../../x' }, { tipo: 'skill', clave: 'no-existe' }], false)
-    expect(r.map((x) => x.estado)).toEqual(['error', 'error'])
-    expect((await copiarRecursosCarpeta(a, a, [{ tipo: 'agente', clave: 'revisor.md' }], false))[0]!.estado).toBe('error')
+  it('rechaza rutas fuera de .claude, otros tipos y el mismo proyecto', async () => {
+    const r = await copiarRecursosCarpeta(a, b, [{ tipo: 'skill', clave: '../../x' }, { tipo: 'skill', clave: 'no-existe' }, { tipo: 'agente' as 'skill', clave: 'revisor.md' }], false)
+    expect(r.map((x) => x.estado)).toEqual(['error', 'error', 'error'])
+    expect((await copiarRecursosCarpeta(a, a, [{ tipo: 'skill', clave: 'mi-skill' }], false))[0]!.estado).toBe('error')
   })
 
   it('no sigue enlaces simbólicos', async () => {

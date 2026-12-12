@@ -44,7 +44,7 @@ import {
   publicaDe,
   pruebaVinculacion
 } from '@shared/remoto-cripto'
-import { aplicarEvento, reducirEvento, resolverSolicitud, turnoDesdeGuardado, turnoNuevo, type EventoRemoto, type TurnoRemoto } from '@shared/remoto-turnos'
+import { aligerarTurno, aplicarEvento, bytesUtf8, paginarTurnos, reducirEvento, resolverSolicitud, turnoDesdeGuardado, turnoNuevo, type EventoRemoto, type TurnoRemoto } from '@shared/remoto-turnos'
 import type { Cifrador } from '../github/token'
 import { esDestructiva } from '../core/guardrails/destructivo'
 import { interpretarComando, listaComandos } from './comandos'
@@ -117,6 +117,8 @@ interface Guardado {
 
 interface Viva extends EjecucionRemota {
   turno: TurnoRemoto
+  /** Último número de evento enviado a los celulares (ver `EjecucionRemota.seq`). */
+  seq: number
 }
 
 class ErrorRemoto extends Error {
@@ -129,7 +131,17 @@ class ErrorRemoto extends Error {
 }
 
 const ID_CONTROLADOR = /^[A-Za-z0-9._-]{8,64}$/
-const MAX_RESPUESTA = 400_000
+/**
+ * Tope (bytes UTF-8 del JSON) de una respuesta al celular. El sobre cifrado va en base64 (×4/3) y el relevo admite 512 KB: con
+ * 400.000 *caracteres* (lo de antes) una conversación larga con acentos pasaba del tope y el celular solo recibía un error.
+ */
+const MAX_RESPUESTA = 340_000
+/** Presupuesto de una página de la transcripción (deja sitio para la ejecución en vivo en la misma respuesta). */
+const MAX_PAGINA_TRANSCRIPCION = 200_000
+const MAX_TURNOS_PAGINA = 30
+/** Una ejecución en vivo que viaja dentro de una respuesta (transcripción, lista de ejecuciones). */
+const MAX_VIVA_RESPUESTA = 100_000
+const pesoJson = (v: unknown): number => bytesUtf8(JSON.stringify(v) ?? '')
 /** Tope de un adjunto subido desde el celular y de cada trozo (los sobres del relevo tienen 512 KB en base64 cifrado). */
 const MAX_ADJUNTO_BYTES = 20 * 1024 * 1024
 const TROZO_ADJUNTO_BYTES = 256 * 1024
@@ -522,13 +534,24 @@ export class ServicioRemoto {
         if (!id) throw new ErrorRemoto('Falta la conversación.', 'entrada')
         const s = await this.d.nucleo.sesiones.transcripcion(id)
         if (!s) throw new ErrorRemoto('No existe esa conversación.', 'no-encontrado')
-        let turnos = s.transcripcion.filter((t) => !t.descartado).map((t) => turnoDesdeGuardado(t))
-        while (turnos.length > 1 && JSON.stringify(turnos).length > MAX_RESPUESTA) turnos = turnos.slice(1)
-        const viva = [...this.vivas.values()].find((v) => v.sesionId === id)
-        return { id: s.id, titulo: s.titulo, ...(s.proyectoId ? { proyectoId: s.proyectoId } : {}), turnos, ...(viva ? { viva: this.vista(viva) } : {}) }
+        // Paginada: la última página (o los anteriores a `antes`, o desde `desde` si cabe). Índices de la transcripción guardada, estables.
+        const lista = s.transcripcion.flatMap((t, i) => (t.descartado ? [] : [{ i, t }]))
+        const indice = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : undefined)
+        const antes = indice(p.antes)
+        const desde = indice(p.desde)
+        const pagina = paginarTurnos(
+          lista.map((x) => ({ i: x.i, t: turnoDesdeGuardado(x.t) })),
+          { ...(antes !== undefined ? { antes } : {}), ...(desde !== undefined ? { desde } : {}), maxBytes: MAX_PAGINA_TRANSCRIPCION, maxTurnos: MAX_TURNOS_PAGINA }
+        )
+        // Pidiendo anteriores no hace falta la ejecución en vivo (ya la tiene la pantalla).
+        const viva = antes === undefined ? [...this.vivas.values()].find((v) => v.sesionId === id) : undefined
+        return { id: s.id, titulo: s.titulo, ...(s.proyectoId ? { proyectoId: s.proyectoId } : {}), ...pagina, total: lista.length, ...(viva ? { viva: this.vistaLigera(viva) } : {}) }
       }
-      case 'ejecuciones':
-        return [...this.vivas.values()].map((v) => this.vista(v))
+      case 'ejecuciones': {
+        const lista = [...this.vivas.values()].map((v) => this.vistaLigera(v))
+        // Muchas a la vez: cada una con menos sitio, para no pasar del tope de la respuesta.
+        return pesoJson(lista) <= MAX_RESPUESTA ? lista : lista.map((v) => ({ ...v, turno: aligerarTurno(v.turno, Math.floor(MAX_RESPUESTA / Math.max(lista.length, 1) / 1.2)) }))
+      }
       case 'enviar':
         return this.enviar(controladorId, p)
       case 'cancelar': {
@@ -559,9 +582,26 @@ export class ServicioRemoto {
     }
   }
 
+  /**
+   * Instantánea de una ejecución para el celular. Antes suelta el texto agrupado pendiente (ya aplicado a `turno`): así `turno`
+   * refleja exactamente los eventos hasta `seq`, y lo que llegue después lleva un número mayor.
+   */
   private vista(v: Viva) {
+    this.soltarDelta(v.ejecucionId)
     const { turno, ...resto } = v
     return { ...resto, turno }
+  }
+
+  /** La ejecución en vivo con su turno aligerado para que quepa en una respuesta (la viva completa sigue llegando por eventos). */
+  private vistaLigera(v: Viva) {
+    const x = this.vista(v)
+    return { ...x, turno: aligerarTurno(x.turno, MAX_VIVA_RESPUESTA) }
+  }
+
+  /** Envía un evento del Asistente numerado dentro de su ejecución. */
+  private difundirEvento(ev: EventoRemoto, v: Viva | undefined, proyectoId?: string): void {
+    const pid = v?.proyectoId ?? proyectoId
+    this.difundir('asistente', { ...(v?.sesionId ? { sesionId: v.sesionId } : {}), ...(pid ? { proyectoId: pid } : {}), ...(v ? { n: ++v.seq } : {}), evento: ev })
   }
 
   private async enviar(controladorId: string, p: Record<string, unknown>): Promise<EjecucionIniciada> {
@@ -905,8 +945,8 @@ export class ServicioRemoto {
     if (politica.nivel !== 'libre') this.anotar(controladorId, `${modulo} · ${op}`)
     r = this.binarioADescarga(controladorId, r)
     if (r === undefined) return null
-    if (JSON.stringify(r).length > MAX_RESPUESTA) r = recortar(r)
-    if (JSON.stringify(r).length > MAX_RESPUESTA) throw new ErrorRemoto('La respuesta es demasiado grande para el celular.', 'interno')
+    if (pesoJson(r) > MAX_RESPUESTA) r = recortar(r)
+    if (pesoJson(r) > MAX_RESPUESTA) throw new ErrorRemoto('La respuesta es demasiado grande para el celular.', 'interno')
     return r
   }
 
@@ -986,9 +1026,10 @@ export class ServicioRemoto {
     this.aplicar(v, ev)
     if (ev.tipo === 'texto_delta') return this.agruparDelta(ev, v.proyectoId)
     this.soltarDelta(ev.ejecucionId)
-    this.difundir('asistente', { ...(v.sesionId ? { sesionId: v.sesionId } : {}), ...(v.proyectoId ? { proyectoId: v.proyectoId } : {}), evento: ev })
+    this.difundirEvento(ev, v)
     if (ev.tipo === 'solicitud_humana') this.notificar('El Asistente pide tu aprobación', v)
-    if (ev.tipo === 'fin') {
+    // Solo el `fin` del agente principal cierra la ejecución: el de un subagente la dejaba sin seguimiento a mitad de la tarea.
+    if (ev.tipo === 'fin' && !ev.profundidad) {
       if (v.origen === 'celular') this.notificar(ev.estado === 'completado' ? 'El Asistente terminó' : `El Asistente se detuvo (${ev.estado})`, v)
       this.vivas.delete(v.ejecucionId)
     }
@@ -997,7 +1038,7 @@ export class ServicioRemoto {
   private viva(ejecucionId: string, prompt: string, proyectoId?: string): Viva {
     let v = this.vivas.get(ejecucionId)
     if (!v) {
-      v = { ejecucionId, prompt, origen: 'escritorio', inicio: this.ahora(), pendientes: [], turno: turnoNuevo(prompt, ejecucionId), ...(proyectoId ? { proyectoId } : {}) }
+      v = { ejecucionId, prompt, origen: 'escritorio', inicio: this.ahora(), pendientes: [], seq: 0, turno: turnoNuevo(prompt, ejecucionId), ...(proyectoId ? { proyectoId } : {}) }
       this.vivas.set(ejecucionId, v)
     }
     return v
@@ -1020,7 +1061,7 @@ export class ServicioRemoto {
       }
       v.pendientes = [...v.pendientes.filter((x) => x.solicitudId !== s.solicitudId), s]
     }
-    if (ev.tipo === 'fin') v.pendientes = []
+    if (ev.tipo === 'fin' && !ev.profundidad) v.pendientes = []
   }
 
   private agruparDelta(ev: EventoRemoto & { tipo: 'texto_delta' }, proyectoId?: string): void {
@@ -1039,8 +1080,7 @@ export class ServicioRemoto {
     if (!d) return
     clearTimeout(d.t)
     this.deltas.delete(ejecucionId)
-    const v = this.vivas.get(ejecucionId)
-    this.difundir('asistente', { ...(v?.sesionId ? { sesionId: v.sesionId } : {}), ...(d.proyectoId ? { proyectoId: d.proyectoId } : {}), evento: d.ev })
+    this.difundirEvento(d.ev, this.vivas.get(ejecucionId), d.proyectoId)
   }
 
   /** Aviso push a los celulares vinculados por algo del equipo que no es una conversación (p. ej. una compilación que terminó). */

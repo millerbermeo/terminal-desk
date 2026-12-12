@@ -2,7 +2,7 @@ import { AvisoPermiso } from './AvisoPermiso'
 import { useAutoAltura } from '../agente/auto-altura'
 import { explicarDenegacion } from '../agente/permisos-denegados'
 import { coincide } from '@shared/atajos'
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { EventoAgente } from '@shared/core/agente'
 import { LIMITES_ADJUNTOS, type Adjunto } from '@shared/core/adjuntos'
 import { COMANDOS_CLAUDE, COMANDOS_INCLUIDOS, NOMBRES_CLAUDE_CODE, PLANTILLAS_INCLUIDAS, expandirPlantilla, type ComandoUsuario, esComandoSlash } from '@shared/core/comandos'
@@ -36,7 +36,7 @@ import { alExterno, tomarExternos } from '../agente/externos'
 import { Cargando } from './Cargando'
 import { EstadoVivo, GrupoHerramientas } from './ActividadAgente'
 import { IconoTrabajo, PanelTrabajo } from './PanelTrabajo'
-import { ItemVaciarCapturas } from './VaciarCapturas'
+import { ItemSesionesNavegador, ItemVaciarCapturas } from './VaciarCapturas'
 import { agruparEventos } from '../agente/actividad'
 import { AccionesChat, Markdown } from './Markdown'
 import { RevisionCambios } from './RevisionCambios'
@@ -286,6 +286,8 @@ function Linea({ e, todos, raiz }: { e: EventoAgente; todos: EventoAgente[]; rai
   }
 }
 
+/** Turnos que se pintan al abrir una conversación larga (los anteriores, con «Mostrar mensajes anteriores»). */
+const TURNOS_VISIBLES = 40
 const HERRAMIENTAS_QUE_EDITAN = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 
 /**
@@ -812,6 +814,54 @@ export function ChatAgente({ datos, agente, proyectoFijo }: Props) {
     if (hilo.current) hilo.current.scrollTop = hilo.current.scrollHeight
   }
 
+  // Conversaciones largas: se pintan solo los últimos turnos (abrir y escribir siguen siendo rápidos); el resto, a petición.
+  const [visibles, setVisibles] = useState(TURNOS_VISIBLES)
+  useEffect(() => setVisibles(TURNOS_VISIBLES), [agente.sesionId])
+  const ocultos = Math.max(0, agente.turnos.length - visibles)
+  const alturaAntes = useRef<number | null>(null)
+  const mostrarAnteriores = (n = TURNOS_VISIBLES): void => {
+    alturaAntes.current = hilo.current ? hilo.current.scrollHeight - hilo.current.scrollTop : null
+    pegado.current = false
+    setVisibles((v) => v + n)
+  }
+  // Al añadir turnos arriba, lo que se estaba leyendo se queda en su sitio.
+  useLayoutEffect(() => {
+    const el = hilo.current
+    if (!el || alturaAntes.current === null) return
+    el.scrollTop = el.scrollHeight - alturaAntes.current
+    alturaAntes.current = null
+  }, [visibles])
+
+  // Al abrir una conversación guardada no se enseña hasta estar pintada y abajo del todo: se espera a que la altura deje de cambiar
+  // (Markdown, diagramas, imágenes) bajando al final en cada fotograma, con un tope de 3 s.
+  const { abriendo, terminarApertura } = agente
+  // El aviso «Cargando conversación…» tapa justo la zona del hilo (no el compositor).
+  const [cajaHilo, setCajaHilo] = useState<{ top: number; height: number } | null>(null)
+  useLayoutEffect(() => {
+    if (!abriendo || !hilo.current) return
+    setCajaHilo({ top: hilo.current.offsetTop, height: hilo.current.clientHeight })
+  }, [abriendo])
+  useLayoutEffect(() => {
+    if (abriendo !== 'pintando') return
+    const el = hilo.current
+    if (!el) return terminarApertura()
+    pegado.current = true
+    setVerBajar(false)
+    let alto = -1
+    let estable = performance.now()
+    const inicio = estable
+    let marco = 0
+    const paso = (): void => {
+      el.scrollTop = el.scrollHeight
+      const ahora = performance.now()
+      if (el.scrollHeight !== alto) (alto = el.scrollHeight), (estable = ahora)
+      if (ahora - estable > 200 || ahora - inicio > 3000) return terminarApertura()
+      marco = requestAnimationFrame(paso)
+    }
+    paso()
+    return () => cancelAnimationFrame(marco)
+  }, [abriendo, terminarApertura])
+
   useEffect(() => {
     const el = hilo.current
     if (!el) return
@@ -1201,6 +1251,12 @@ export function ChatAgente({ datos, agente, proyectoFijo }: Props) {
     const clave = agente.turnos[coincidencias[i]!]?.clave
     if (!clave) return
     pegado.current = false
+    // La coincidencia está entre los turnos no pintados: se pintan hasta ella y se salta cuando ya está.
+    if (coincidencias[i]! < ocultos) {
+      setVisibles(agente.turnos.length - coincidencias[i]! + 5)
+      window.setTimeout(() => hilo.current?.querySelector(`[data-turno="${CSS.escape(clave)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60)
+      return
+    }
     hilo.current?.querySelector(`[data-turno="${CSS.escape(clave)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }
   const abrirBusqueda = (): void => {
@@ -1382,8 +1438,14 @@ export function ChatAgente({ datos, agente, proyectoFijo }: Props) {
           <button className="icono" onClick={cerrarBusqueda} aria-label="Cerrar la búsqueda" title="Cerrar (Esc)"><IconoCerrar /></button>
         </div>
       )}
+      {abriendo && (
+        <div className="ag-abriendo" role="status" aria-live="polite" style={cajaHilo ?? undefined}>
+          <span className="ag-abriendo-girar" aria-hidden="true" />
+          Cargando conversación…
+        </div>
+      )}
       <div
-        className="ag-hilo"
+        className={`ag-hilo${abriendo ? ' abriendo' : ''}`}
         ref={hilo}
         onScroll={alScroll}
         onWheel={(e) => { if (e.deltaY < 0) pegado.current = false }}
@@ -1416,7 +1478,12 @@ export function ChatAgente({ datos, agente, proyectoFijo }: Props) {
         )}
         <ProyectoDelChat.Provider value={proyecto?.id}>
           <AccionesChat.Provider value={accionesChat}>
-          {agente.turnos.map((t, i) => (
+          {ocultos > 0 && (
+            <button type="button" className="ag-anteriores" onClick={() => mostrarAnteriores()}>
+              Mostrar mensajes anteriores ({ocultos})
+            </button>
+          )}
+          {agente.turnos.map((t, i) => i < ocultos ? null : (
             <div key={t.clave} data-turno={t.clave} className={coincidencias.includes(i) ? (i === coincidencias[indiceCoincidencia] ? 'ag-coincide actual' : 'ag-coincide') : undefined}>
               <TurnoVista t={t} onCancelar={cancelarTurno} onDeshacer={deshacerTurno} onEditar={editarYReenviar} lecturaDisponible={lectura.disponible} leyendo={lectura.leyendo === t.clave} onLeer={leerTurno} esUltimo={t.clave === ultimoVigente} modelos={opcionesModelo} onRamificar={ramificarTurno} onRegenerar={regenerarTurno} onVerTrabajo={abrirTrabajo} editableHasta={t === ultimoMensaje ? editableHasta(t, true, Date.now()) : undefined} onEditarEnSitio={editarEnSitioTurno} />
             </div>
@@ -1780,6 +1847,7 @@ export function ChatAgente({ datos, agente, proyectoFijo }: Props) {
                   <ItemMenu indice={4} icono={<IconoProgramada />} texto="Tareas programadas" detalle="Que el Asistente haga algo solo, cada cierto tiempo" disabled={proyectosProgramables.length === 0} onClick={() => { cerrar(); setVerProgramadas(true) }} />
                   <ItemMenu indice={5} icono={<IconoDescargar />} texto="Exportar a Markdown" atajo="Ctrl ⇧ E" disabled={!agente.turnos.some((t) => t.estado !== 'en_curso')} onClick={() => { cerrar(); exportarConversacion() }} />
                   <ItemVaciarCapturas indice={6} {...(agente.sesionId ? { sesionId: agente.sesionId } : {})} />
+                  <ItemSesionesNavegador indice={6} />
                   <div className="cmp-sep" role="separator" />
                   <ItemMenu
                     indice={6}

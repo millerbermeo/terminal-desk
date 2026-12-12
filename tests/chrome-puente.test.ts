@@ -58,9 +58,9 @@ describe('puente con la extensión', () => {
     if (dir) await rm(dir, { recursive: true, force: true })
   })
 
-  const montar = async (): Promise<PuenteChrome> => {
+  const montar = async (origenesNativos?: string[]): Promise<PuenteChrome> => {
     dir = await mkdtemp(join(tmpdir(), 'chrome-puente-'))
-    puente = new PuenteChrome({ archivo: join(dir, 'chrome.json'), puertos: [0] })
+    puente = new PuenteChrome({ archivo: join(dir, 'chrome.json'), puertos: [0], ...(origenesNativos ? { origenesNativos } : {}) })
     await puente.iniciar()
     return puente
   }
@@ -186,5 +186,41 @@ describe('puente con la extensión', () => {
     const c2 = await cliente(p)
     c2.enviar({ t: 'hola', token, protocolo: PROTOCOLO_CHROME })
     expect(await c2.siguiente()).toMatchObject({ motivo: 'token' })
+  })
+
+  it('empareja sin código con el secreto del host nativo, solo desde la extensión oficial y nunca tras desemparejarla', async () => {
+    const p = await montar([EXT])
+    const sinSecreto = await cliente(p)
+    sinSecreto.enviar({ t: 'emparejar', nativo: 'cualquiera', protocolo: PROTOCOLO_CHROME })
+    expect(await sinSecreto.siguiente()).toMatchObject({ t: 'rechazo', motivo: 'nativo' })
+
+    const secreto = p.activarNativo()
+    const malo = await cliente(p)
+    malo.enviar({ t: 'emparejar', nativo: `${secreto}x`, protocolo: PROTOCOLO_CHROME })
+    expect(await malo.siguiente()).toMatchObject({ motivo: 'nativo' })
+    const otra = await cliente(p, OTRA)
+    otra.enviar({ t: 'emparejar', nativo: secreto, protocolo: PROTOCOLO_CHROME })
+    expect(await otra.siguiente()).toMatchObject({ motivo: 'nativo' })
+
+    const c = await cliente(p)
+    c.enviar({ t: 'emparejar', nativo: secreto, protocolo: PROTOCOLO_CHROME, navegador: 'Brave 140 · Linux' })
+    const m = await c.siguiente()
+    expect(m.t).toBe('bienvenida')
+    expect(String(m.token).length).toBeGreaterThan(30)
+    expect(p.conectado).toBe(true)
+    expect(p.emparejadas()).toMatchObject([{ nombre: 'Brave 140 · Linux', origen: EXT }])
+
+    // «Desemparejar» en Odesk: ya no se empareja sola (el secreto sigue siendo válido), pero sí con código, que levanta el veto.
+    await p.olvidar()
+    await c.cerrado
+    const vetada = await cliente(p)
+    vetada.enviar({ t: 'emparejar', nativo: secreto, protocolo: PROTOCOLO_CHROME })
+    expect(await vetada.siguiente()).toMatchObject({ motivo: 'vetada' })
+    const { c: conCodigo } = await emparejar(p)
+    conCodigo.ws.close()
+    await conCodigo.cerrado
+    const otraVez = await cliente(p)
+    otraVez.enviar({ t: 'emparejar', nativo: secreto, protocolo: PROTOCOLO_CHROME })
+    expect((await otraVez.siguiente()).t).toBe('bienvenida')
   })
 })

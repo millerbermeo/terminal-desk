@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { ipcMain, shell } from 'electron'
 import type { CambioArchivo } from '@shared/archivos'
+import { opcionesBusqueda } from '@shared/busqueda-proyecto'
 import { CanalesArchivos } from '@shared/ipc'
 import { GestorArchivos, Vigilante } from './archivos'
 import type { ServicioHistorial } from './historial/servicio'
@@ -65,6 +66,13 @@ export function registrarIpcArchivos(historial?: ServicioHistorial): GestorArchi
   ipcMain.handle(c.mostrar, async (_e, id: string, ruta: string) => shell.showItemInFolder(await gestor.rutaAbsoluta(String(id), String(ruta ?? ''))))
   ipcMain.handle(c.abrirVscode, async (_e, id: string) => abrirEnVscode(await raizDe(String(id))))
   ipcMain.handle(c.estadoGit, (_e, id: string) => gestor.estadoGit(String(id)))
+  ipcMain.handle(c.buscarTexto, (_e, id: string, consulta: string, opciones: unknown) => gestor.buscarTexto(String(id), String(consulta ?? ''), opcionesBusqueda(opciones)))
+  ipcMain.handle(c.reemplazarTexto, (_e, id: string, consulta: string, opciones: unknown, reemplazo: string, rutas: unknown) =>
+    gestor.reemplazarTexto(String(id), String(consulta ?? ''), opcionesBusqueda(opciones), String(reemplazo ?? ''), Array.isArray(rutas) ? rutas.map(String).slice(0, 5000) : [])
+  )
+  ipcMain.handle(c.contenidoGit, (_e, id: string, ruta: string) => gestor.contenidoGit(String(id), String(ruta)))
+  ipcMain.handle(c.rama, (_e, id: string) => gestor.rama(String(id)))
+  ipcMain.handle(c.leerImagen, (_e, id: string, ruta: string) => gestor.leerImagen(String(id), String(ruta)))
   ipcMain.handle(c.vigilar, async (e, id: string, carpetas: string[]) => {
     const sender = e.sender
     if (!suscritos.has(sender.id)) {

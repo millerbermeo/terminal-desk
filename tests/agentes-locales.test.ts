@@ -50,11 +50,14 @@ describe('agentes y skills en proyectos locales', () => {
     expect(b2.activaciones.proyectos[antiguo]).toBeUndefined()
   })
 
-  it('(antiguo) al subir el proyecto, sus agentes propios y activaciones pasan al servidor con el id nuevo', async () => {
+  it('(antiguo) al subir el proyecto, sus skills propias y activaciones pasan al servidor con el id nuevo; los agentes no', async () => {
     await writeFile(
       join(casa, '.odesk-agent', 'agentes-locales.json'),
       JSON.stringify({
-        recursos: [{ id: 'local-r1', tipo: 'agente', nombre: 'Revisor', descripcion: 'Revisa', contenido: 'Revisa el código', ambito: 'proyecto', proyectoId: 'local-viejo', herramientas: [], modelo: '' }],
+        recursos: [
+          { id: 'local-r1', tipo: 'skill', nombre: 'Revisor', descripcion: 'Revisa', contenido: 'Revisa el código', ambito: 'proyecto', proyectoId: 'local-viejo' },
+          { id: 'local-a1', tipo: 'agente', nombre: 'Viejo', descripcion: 'Agente antiguo', contenido: 'x', ambito: 'proyecto', proyectoId: 'local-viejo', herramientas: [], modelo: '' }
+        ],
         activaciones: { proyectos: { 'local-viejo': [COMPARTIDO] }, grupos: {} }
       })
     )
@@ -66,6 +69,7 @@ describe('agentes y skills en proyectos locales', () => {
     expect(b.activaciones.proyectos[localId]).toEqual([COMPARTIDO])
     expect(b.activaciones.proyectos['local-viejo']).toBeUndefined()
     expect(b.recursos.filter((x) => x.nombre === 'Revisor')).toHaveLength(1)
+    expect(b.recursos.some((x) => x.nombre === 'Viejo')).toBe(false) // ni se sube ni se muestra
   })
 
   it('un archivo local ilegible no rompe la biblioteca', async () => {
