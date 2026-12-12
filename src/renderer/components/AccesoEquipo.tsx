@@ -142,7 +142,23 @@ export function AccesoEquipo() {
               Un comando aislado ve el disco en solo lectura: escribe solo en el proyecto, las carpetas de arriba, /tmp y las cachés de herramientas (npm, pnpm, gradle…). Las
               carpetas de credenciales se ven vacías. La red sigue funcionando.
             </p>
-            {!estado.aislamiento.disponible && <p className="vc-nota aviso" data-testid="acceso-no-disponible">No disponible: {estado.aislamiento.motivo}</p>}
+            {estado.aislamiento.disponible ? (
+              <>
+                <p className="vc-nota ok" data-testid="acceso-disponible">Disponible en este equipo: bubblewrap funciona.</p>
+                {estado.aislamiento.landlock?.disponible ? (
+                  <p className="vc-nota ok" data-testid="acceso-landlock">
+                    Landlock activo: cada comando solo manda señales a sus propios procesos y no conecta a puertos de depuración (9222, 9229, 20000–29999).
+                  </p>
+                ) : (
+                  <p className="vc-nota aviso" data-testid="acceso-sin-landlock">
+                    Sin Landlock{estado.aislamiento.landlock?.motivo ? ` (${estado.aislamiento.landlock.motivo})` : ''}: un comando aislado puede mandar señales a tus
+                    programas y conectar a sus puertos de depuración, y por ahí actuar fuera del aislamiento.
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="vc-nota aviso" data-testid="acceso-no-disponible">No disponible: {estado.aislamiento.motivo}</p>
+            )}
             <div className="ae-modos" role="radiogroup" aria-label="Cuándo aislar los comandos">
               {MODOS.map((m) => (
                 <label key={m.valor} className={`ae-modo${config.aislamiento === m.valor ? ' activo' : ''}`}>

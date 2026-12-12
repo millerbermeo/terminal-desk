@@ -29,6 +29,11 @@ export interface DisponibilidadAislamiento {
   disponible: boolean
   /** Por qué no (otro sistema, falta bubblewrap, el kernel no deja crear espacios de nombres…). */
   motivo?: string
+  /**
+   * Landlock dentro del aislamiento (Linux ≥ 6.12 con python3): señales solo a sus propios procesos, sin sockets abstractos de fuera
+   * y sin conectar a puertos de depuración. Sin él, bubblewrap sigue funcionando pero un comando puede actuar fuera por esas vías.
+   */
+  landlock?: { disponible: boolean; motivo?: string }
 }
 
 export interface ResumenRespaldos {
@@ -74,7 +79,8 @@ export type ClaseEscritura = 'proyecto' | 'temporal' | 'permitida' | 'protegida'
 
 /** Lo que la ejecución en curso necesita del servicio (permiso-cli.ts). */
 export interface AccesoEjecucion {
-  clasificar(ruta: string): Promise<{ clase: ClaseEscritura; ruta: string; motivo?: string }>
+  /** `noPermitible` (solo en `fuera`): por qué su carpeta no se puede añadir como permitida (HOME, raíz…), o nada si se puede. */
+  clasificar(ruta: string): Promise<{ clase: ClaseEscritura; ruta: string; motivo?: string; noPermitible?: string }>
   respaldar(ruta: string, herramienta: string): Promise<void>
   /** Comando envuelto para correr aislado, o null si esta ejecución no aísla. */
   aislar(comando: string): string | null
@@ -168,7 +174,10 @@ export function motivoCarpetaNoValida(carpeta: string, home: string): string | n
   const h = normalizarRuta(home)
   if (r === '/' || /^[a-z]:\/$/.test(r)) return 'es la raíz del disco: daría acceso a todo el equipo'
   if (dentroDe(h, r)) return 'es tu carpeta personal o la contiene: elige carpetas concretas'
-  for (const rel of CARPETAS_SENSIBLES) if (dentroDe(unir(h, rel), r)) return `contiene ~/${rel}, con datos privados o credenciales`
+  for (const rel of CARPETAS_SENSIBLES) {
+    if (r === unir(h, rel)) return `es ~/${rel}, con datos privados o credenciales`
+    if (dentroDe(unir(h, rel), r)) return `contiene ~/${rel}, con datos privados o credenciales`
+  }
   return motivoProtegida(r, h)
 }
 
@@ -236,30 +245,107 @@ export interface OpcionesAislamiento {
   ocultarCarpetas: string[]
   /** Archivos que se ven vacíos (existentes). */
   ocultarArchivos: string[]
+  /** Sockets o carpetas que siguen visibles aunque su carpeta esté oculta (agente SSH, Wayland, bloqueos de pnpm en `XDG_RUNTIME_DIR`). */
+  conservar?: string[]
+  /** Variables para el comando (p. ej. el almacén de pnpm). */
+  entorno?: Record<string, string>
+  /** python3 con el que se aplica Landlock (`SCRIPT_LANDLOCK`) antes de ejecutar el comando; sin él, solo bubblewrap. */
+  landlock?: string
 }
+
+/**
+ * Puertos TCP a los que un comando aislado no conecta: depuración de Chrome/Electron (9222), inspector de Node (9229) y el Chromium
+ * de Playwright de cada conversación (20000–29999, `mcp/config.ts#puertoNavegador`). Sin contraseña: quien llega ahí ejecuta código fuera.
+ */
+export const PUERTOS_DEPURACION = '9222,9229,20000-29999'
+
+/**
+ * Landlock (lo ejecuta python3 dentro de bubblewrap y luego hace `exec` del comando):
+ *  - ABI ≥ 6: señales solo a los procesos de este comando y sus hijos (un `kill -USR1` a un Node de fuera abría su inspector
+ *    y, con él, ejecutaba código fuera del aislamiento) y sin conectar a sockets abstractos de fuera (X11, D-Bus…);
+ *  - ABI ≥ 4: sin conectar por TCP a `PUERTOS_DEPURACION` (Landlock solo sabe permitir puertos: se permiten todos los demás).
+ * Si el núcleo no lo admite, avisa por stderr y ejecuta el comando igualmente (el servicio solo lo usa si lo comprobó antes).
+ * argv: `<puertos> <programa> <args…>`.
+ */
+export const SCRIPT_LANDLOCK = `import ctypes, os, struct, sys
+def landlock():
+    bloqueados = set()
+    for tramo in sys.argv[1].split(','):
+        a, _, b = tramo.partition('-')
+        bloqueados.update(range(int(a), int(b or a) + 1))
+    libc = ctypes.CDLL(None, use_errno=True)
+    sc = libc.syscall
+    sc.restype = ctypes.c_long
+    abi = sc(444, None, 0, 1)
+    if abi < 4:
+        return 'el núcleo no lo admite'
+    attr = struct.pack('QQQ', 0, 2, 3) if abi >= 6 else struct.pack('QQ', 0, 2)
+    fd = sc(444, attr, len(attr), 0)
+    if fd < 0:
+        return 'landlock_create_ruleset, errno %d' % ctypes.get_errno()
+    regla = ctypes.create_string_buffer(16)
+    for puerto in range(65536):
+        if puerto not in bloqueados:
+            struct.pack_into('QQ', regla, 0, 2, puerto)
+            if sc(445, fd, 2, regla, 0):
+                return 'landlock_add_rule, errno %d' % ctypes.get_errno()
+    libc.prctl(38, 1, 0, 0, 0)
+    if sc(446, fd, 0):
+        return 'landlock_restrict_self, errno %d' % ctypes.get_errno()
+    os.close(fd)
+error = landlock()
+if error:
+    sys.stderr.write('Odesk: sin Landlock (%s)\\n' % error)
+os.execv(sys.argv[2], sys.argv[2:])
+`
+
+/** Versión de Landlock del núcleo (`-1` si no lo hay): para comprobarlo una vez. */
+export const SCRIPT_ABI_LANDLOCK = "import ctypes; s = ctypes.CDLL(None).syscall; s.restype = ctypes.c_long; print(s(444, None, 0, 1))"
+
+/**
+ * Descriptores que bubblewrap lee (vacíos, de `/dev/null`) para los archivos tapados: `--ro-bind /dev/null` daba «Permiso denegado»
+ * en vez de un archivo vacío (bwrap monta con `nodev`). Del 3 al 9: zsh solo acepta un dígito en `N</dev/null`.
+ */
+const FD_VACIO = 3
+const MAX_FD_VACIO = 9
 
 /**
  * Comando envuelto en bubblewrap: todo el disco en solo lectura, `escribibles` con escritura, lo sensible tapado, la red y los procesos
  * compartidos (los servidores lanzados con `nohup … &` siguen vivos al acabar). Se entra en la carpeta actual del shell del CLI.
- * Las escribibles que caen dentro de una carpeta oculta (un worktree en `~/.odesk-agent`) se vuelven a montar después de taparla.
+ * Las escribibles que caen dentro de una carpeta oculta (un worktree en `~/.odesk-agent`) se vuelven a montar después de taparla,
+ * igual que los sockets de `conservar`. Los archivos tapados se ven vacíos y de solo lectura.
  */
 export function comandoAislado(comando: string, o: OpcionesAislamiento): string {
   const ordenar = (xs: string[]): string[] => [...new Set(xs.map(normalizarRuta))].sort((a, b) => a.length - b.length)
   const ocultas = ordenar(o.ocultarCarpetas)
   const escribibles = ordenar(o.escribibles)
   const tapada = (r: string): boolean => ocultas.some((h) => dentroDe(r, h))
-  const args: string[] = ['--ro-bind', '/', '/', '--dev-bind', '/dev', '/dev', '--proc', '/proc']
+  // `/dev` del equipo (USB para adb, /dev/kvm, GPU) pero `/dev/shm` propio: si no, se podía escribir ahí como en /tmp.
+  const args: string[] = ['--ro-bind', '/', '/', '--dev-bind', '/dev', '/dev', '--tmpfs', '/dev/shm', '--proc', '/proc']
   for (const e of escribibles) if (!tapada(e)) args.push('--bind', e, e)
   // Siempre tapadas, aunque estén dentro de una escribible (un proyecto en HOME no destapa ~/.ssh).
   for (const h of ocultas) args.push('--tmpfs', h)
-  for (const f of ordenar(o.ocultarArchivos)) if (!tapada(f)) args.push('--ro-bind', '/dev/null', f)
+  const vacios: number[] = []
+  for (const f of ordenar(o.ocultarArchivos)) {
+    if (tapada(f)) continue
+    const fd = FD_VACIO + vacios.length
+    if (fd > MAX_FD_VACIO) args.push('--ro-bind', '/dev/null', f) // sin descriptores libres: al menos no se puede leer
+    else {
+      vacios.push(fd)
+      args.push('--ro-bind-data', String(fd), f)
+    }
+  }
   for (const e of escribibles) if (tapada(e)) args.push('--bind', e, e)
+  for (const c of ordenar(o.conservar ?? [])) if (tapada(c)) args.push('--bind', c, c)
+  for (const [k, v] of Object.entries(o.entorno ?? {})) args.push('--setenv', k, v)
   args.push('--setenv', 'ODESK_AISLADO', '1')
-  return `${citarShell(o.bwrap)} ${args.map(citarShell).join(' ')} --chdir "$PWD" -- /bin/bash -c ${citarShell(comando)}`
+  const datos = vacios.map((fd) => ` ${fd}</dev/null`).join('')
+  const landlock = o.landlock ? `${citarShell(o.landlock)} -I -c ${citarShell(SCRIPT_LANDLOCK)} ${PUERTOS_DEPURACION} ` : ''
+  return `${citarShell(o.bwrap)} ${args.map(citarShell).join(' ')} --chdir "$PWD" -- ${landlock}/bin/bash -c ${citarShell(comando)}${datos}`
 }
 
 /** Para el prompt de sistema (estable mientras no cambie la configuración). */
-export function guiaAcceso(c: ConfigAcceso, aisla: boolean): string {
+export function guiaAcceso(c: ConfigAcceso, aisla: boolean, landlock = false): string {
   const lineas = [
     'Acceso al equipo: puedes leer archivos de cualquier carpeta. Para escribir fuera del proyecto con Edit/Write:',
     c.carpetas.length ? `- Carpetas permitidas (se guarda una copia antes de cambiar nada): ${c.carpetas.join(', ')}.` : '- No hay carpetas permitidas fuera del proyecto.',
@@ -267,7 +353,11 @@ export function guiaAcceso(c: ConfigAcceso, aisla: boolean): string {
   ]
   if (aisla)
     lineas.push(
-      '- Tus comandos de Bash corren aislados: solo escriben en el proyecto, las carpetas permitidas, /tmp y las cachés de herramientas; el resto da «Read-only file system» y las carpetas de credenciales se ven vacías. No intentes sortearlo: si hace falta escribir en otro sitio, pídele al usuario que añada la carpeta en «Acceso al equipo».'
+      '- Tus comandos de Bash corren aislados: solo escriben en el proyecto, las carpetas permitidas, /tmp y las cachés de herramientas; el resto da «Read-only file system» y las carpetas de credenciales se ven vacías. No intentes sortearlo: si hace falta escribir en otro sitio, pídele al usuario que añada la carpeta en Ajustes → «Acceso del Asistente».'
+    )
+  if (aisla && landlock)
+    lineas.push(
+      '- Cada comando solo puede mandar señales a sus propios procesos: un servidor que lanzaste en un comando anterior no lo puedes parar con kill/pkill (dile al usuario cuál es para que lo pare él, o lánzalo y páralo en el mismo comando, p. ej. con `timeout`). Tampoco conectas a los puertos de depuración 9222, 9229 ni 20000–29999.'
     )
   return lineas.join('\n')
 }

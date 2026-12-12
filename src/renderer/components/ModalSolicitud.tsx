@@ -244,7 +244,7 @@ function PanelConfirmacion({ solicitud: s, pendientes, onResponder }: Props) {
           value={comentario}
           onChange={(e) => setComentario(e.target.value)}
         />}
-        {s.clase === 'accion' && !s.destructivo && !s.secretos && (
+        {s.clase === 'accion' && !s.destructivo && !s.secretos && !s.sinRecordar && (
           <label className="ag-recordar">
             <input type="checkbox" checked={recordar} onChange={(e) => setRecordar(e.target.checked)} />
             No volver a preguntar por «{s.herramienta}» en esta ejecución

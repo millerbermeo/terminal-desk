@@ -18,6 +18,8 @@ export interface SolicitudHumana {
   escritura?: boolean
   /** Lo que se va a enviar al modelo trae posibles credenciales: «Permitir» lo envía tal cual, «Rechazar» lo envía tapado. */
   secretos?: boolean
+  /** Se pregunta cada vez (escrituras fuera del proyecto): sin la casilla «No volver a preguntar». */
+  sinRecordar?: boolean
 }
 
 interface Pendiente {

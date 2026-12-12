@@ -204,7 +204,7 @@ async function decidirEdicion(p: PeticionPermiso, d: DepsPermisoCli & { acceso: 
   const ruta = texto(p.entrada.file_path) || texto(p.entrada.notebook_path)
   if (!ruta) return { permitir: false, mensaje: 'Falta la ruta del archivo.' }
   if (!isAbsolute(ruta)) return null // relativa a la carpeta de trabajo: la decide el CLI como siempre
-  const { clase, ruta: real, motivo } = await d.acceso.clasificar(ruta)
+  const { clase, ruta: real, motivo, noPermitible } = await d.acceso.clasificar(ruta)
   const evento = (m: string): void => d.alEvento({ ejecucionId: d.ejecucionId, agente: 'asistente', profundidad: 0, tipo: 'guardrail', herramienta: p.herramienta, motivo: m } as EventoAgente)
   const respaldarYSeguir = async (): Promise<RespuestaPermiso> => {
     try {
@@ -228,7 +228,9 @@ async function decidirEdicion(p: PeticionPermiso, d: DepsPermisoCli & { acceso: 
     evento(`escritura fuera de las carpetas permitidas: «${real}»`)
     return {
       permitir: false,
-      mensaje: `«${real}» está fuera del proyecto y de las carpetas permitidas: en modo autónomo no se escribe ahí. Si hace falta, pídele al usuario que añada la carpeta en «Acceso al equipo» (Ajustes).`
+      mensaje: noPermitible
+        ? `«${real}» está fuera del proyecto y de las carpetas permitidas, y su carpeta no se puede permitir (${noPermitible}): en modo autónomo no se escribe ahí. No lo intentes de otra forma; explícale al usuario qué cambio hace falta para que lo haga él.`
+        : `«${real}» está fuera del proyecto y de las carpetas permitidas: en modo autónomo no se escribe ahí. Si hace falta, pídele al usuario que añada la carpeta en Ajustes → «Acceso del Asistente».`
     }
   }
   const dec = await d.puerta.solicitar(
@@ -236,7 +238,9 @@ async function decidirEdicion(p: PeticionPermiso, d: DepsPermisoCli & { acceso: 
       clase: 'accion',
       contenido: `${p.herramienta} «${real}»`,
       detalle: clase === 'permitida' ? `El asistente quiere cambiar un archivo de una carpeta permitida (se guarda una copia antes).` : `El asistente quiere cambiar un archivo FUERA del proyecto y de las carpetas permitidas (se guarda una copia antes).`,
-      herramienta: p.herramienta
+      herramienta: p.herramienta,
+      // Se pregunta cada vez: «No volver a preguntar» no haría nada aquí.
+      sinRecordar: true
     },
     alSolicitar,
     d.senal

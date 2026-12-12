@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto'
-import { existsSync, lstatSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { appendFile, copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
@@ -9,11 +9,13 @@ import {
   CARPETAS_SENSIBLES,
   CONFIG_ACCESO_INICIAL,
   MAX_RESPALDO_BYTES,
+  SCRIPT_ABI_LANDLOCK,
   aislaEn,
   clasificarEscritura,
   comandoAislado,
   guiaAcceso,
   leerConfigGuardada,
+  motivoCarpetaNoValida,
   validarConfigAcceso,
   type AccesoEjecucion,
   type ConfigAcceso,
@@ -114,6 +116,52 @@ function tipo(ruta: string): 'carpeta' | 'archivo' | null {
   }
 }
 
+/**
+ * Carpeta de sesión del usuario (`XDG_RUNTIME_DIR`, `/run/user/<uid>`): dentro del aislamiento se ve vacía y escribible (tmpfs propio).
+ * Tiene el bus de D-Bus y el socket de systemd (`systemd-run --user` ejecutaba cualquier cosa FUERA del aislamiento), el llavero, el
+ * agente de GPG… y pnpm guarda ahí sus bloqueos (de solo lectura, `pnpm install` fallaba con «Read-only file system»). Siguen visibles
+ * el agente SSH (git por SSH) y Wayland (apps con ventana).
+ */
+export function carpetaDeSesion(env: NodeJS.ProcessEnv = process.env): { carpeta: string | null; conservar: string[] } {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null
+  const dato = env.XDG_RUNTIME_DIR || (uid !== null ? `/run/user/${uid}` : '')
+  const carpeta = dato && isAbsolute(dato) && tipo(dato) === 'carpeta' ? resolverReal(dato) : null
+  if (!carpeta) return { carpeta: null, conservar: [] }
+  const wayland = env.WAYLAND_DISPLAY ? (isAbsolute(env.WAYLAND_DISPLAY) ? env.WAYLAND_DISPLAY : join(carpeta, env.WAYLAND_DISPLAY)) : ''
+  // Bloqueos de pnpm (`pnpm-store-operation-locks-<uid>`, `pnpm-dir-locks-<uid>`): compartidos con los pnpm de fuera, que usan el mismo almacén.
+  let pnpm: string[] = []
+  try {
+    pnpm = readdirSync(carpeta)
+      .filter((n) => n.startsWith('pnpm-') && n.includes('lock'))
+      .map((n) => join(carpeta, n))
+      .filter((r) => tipo(r) === 'carpeta')
+  } catch {
+    /* sin permiso para listar: sin bloqueos compartidos */
+  }
+  const conservar = [env.SSH_AUTH_SOCK ?? '', wayland, ...pnpm].filter((r) => r && isAbsolute(r) && existsSync(r)).map(resolverReal)
+  return { carpeta, conservar }
+}
+
+/**
+ * Variables para los comandos aislados. Dentro, el proyecto es un montaje aparte y no admite enlaces duros con el almacén global
+ * de pnpm: pnpm creaba otro en `node_modules/.pnpm-store` y lo descargaba todo de nuevo. Con `pnpm_config_store_dir` usa el de
+ * siempre (`~/.local/share/pnpm/store`, escribible) copiando en vez de enlazar. No se toca si ya está elegido en el entorno o en la
+ * configuración global de pnpm o npm.
+ */
+export function entornoAislado(home: string, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  if (['pnpm_config_store_dir', 'PNPM_CONFIG_STORE_DIR', 'npm_config_store_dir', 'NPM_CONFIG_STORE_DIR'].some((k) => env[k])) return {}
+  const almacen = join(home, '.local', 'share', 'pnpm', 'store')
+  if (tipo(almacen) !== 'carpeta') return {}
+  for (const rc of [join(env.XDG_CONFIG_HOME && isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : join(home, '.config'), 'pnpm', 'rc'), join(home, '.npmrc')]) {
+    try {
+      if (/^\s*store-dir\s*=/im.test(readFileSync(rc, 'utf8'))) return {}
+    } catch {
+      /* no existe */
+    }
+  }
+  return { pnpm_config_store_dir: almacen }
+}
+
 /** Ruta real del antepasado que existe + el resto (para archivos que aún no existen). */
 export function resolverReal(ruta: string): string {
   let actual = resolve(ruta)
@@ -151,7 +199,12 @@ export interface OpcionesServicioAcceso {
   home?: string
   /** Para las pruebas: ruta de bwrap o `null` para simular que no está. */
   bwrap?: string | null
+  /** Para las pruebas: ruta de python3 (para Landlock) o `null` para simular que no está. */
+  python?: string | null
 }
+
+/** Lo que se comprueba una vez: bubblewrap y, dentro, Landlock con python3. */
+type Disponibilidad = DisponibilidadAislamiento & { ruta?: string; python?: string }
 
 /**
  * «Acceso al equipo»: configuración (`acceso-equipo.json`, personal de la cuenta), copias de respaldo (`respaldos/`), disponibilidad
@@ -161,7 +214,7 @@ export class ServicioAcceso {
   private readonly dir: string
   private readonly home: string
   private config: ConfigAcceso | undefined
-  private disponibilidad: Promise<DisponibilidadAislamiento & { ruta?: string }> | undefined
+  private disponibilidad: Promise<Disponibilidad> | undefined
   private cola: Promise<unknown> = Promise.resolve()
   private ultimaLimpieza = 0
 
@@ -223,18 +276,29 @@ export class ServicioAcceso {
     return this.estado()
   }
 
-  /** bubblewrap: solo Linux, y se prueba de verdad (con AppArmor puede estar instalado y no dejar crear espacios de nombres). */
-  aislamiento(): Promise<DisponibilidadAislamiento & { ruta?: string }> {
+  /**
+   * bubblewrap: solo Linux, y se prueba de verdad (con AppArmor puede estar instalado y no dejar crear espacios de nombres).
+   * Landlock se mira dentro del propio aislamiento con python3: ABI ≥ 6 cubre señales, sockets abstractos y puertos; 4 y 5, solo puertos.
+   */
+  aislamiento(): Promise<Disponibilidad> {
     this.disponibilidad ??= (async () => {
       if (process.platform !== 'linux') return { disponible: false, motivo: 'El aislamiento de comandos solo está disponible en Linux.' }
       const ruta = this.o.bwrap === undefined ? ['/usr/bin/bwrap', '/bin/bwrap', '/usr/local/bin/bwrap'].find((r) => existsSync(r)) : (this.o.bwrap ?? undefined)
       if (!ruta) return { disponible: false, motivo: 'Falta bubblewrap: instálalo con «sudo apt install bubblewrap» (o el gestor de tu distribución).' }
-      const error = await new Promise<string | null>((fin) =>
-        ejecutarArchivo(ruta, ['--ro-bind', '/', '/', '--dev-bind', '/dev', '/dev', '--proc', '/proc', '--', '/bin/true'], { timeout: 5000 }, (err, _o, stderr) =>
-          fin(err ? (stderr.trim() || err.message).slice(0, 300) : null)
+      const base = ['--ro-bind', '/', '/', '--dev-bind', '/dev', '/dev', '--proc', '/proc', '--']
+      const correr = (args: string[]): Promise<{ error: string | null; salida: string }> =>
+        new Promise((fin) =>
+          ejecutarArchivo(ruta, [...base, ...args], { timeout: 5000 }, (err, salida, stderr) => fin({ error: err ? (String(stderr).trim() || err.message).slice(0, 300) : null, salida: String(salida) }))
         )
-      )
-      return error ? { disponible: false, motivo: `bubblewrap no funciona en este equipo: ${error}` } : { disponible: true, ruta }
+      const { error } = await correr(['/bin/true'])
+      if (error) return { disponible: false, motivo: `bubblewrap no funciona en este equipo: ${error}` }
+      const python = this.o.python === undefined ? ['/usr/bin/python3', '/bin/python3', '/usr/local/bin/python3'].find((r) => existsSync(r)) : (this.o.python ?? undefined)
+      if (!python) return { disponible: true, ruta, landlock: { disponible: false, motivo: 'falta python3' } }
+      const r = await correr([python, '-I', '-c', SCRIPT_ABI_LANDLOCK])
+      const abi = r.error ? -1 : Number.parseInt(r.salida.trim(), 10)
+      if (!(abi >= 4)) return { disponible: true, ruta, landlock: { disponible: false, motivo: 'el núcleo no tiene Landlock con red (Linux 6.7 o posterior)' } }
+      if (abi < 6) return { disponible: true, ruta, python, landlock: { disponible: false, motivo: 'solo protege los puertos de depuración: las señales necesitan Linux 6.12 o posterior' } }
+      return { disponible: true, ruta, python, landlock: { disponible: true } }
     })()
     return this.disponibilidad
   }
@@ -246,7 +310,7 @@ export class ServicioAcceso {
     const vivos = lineas.filter((l): l is LineaIndice => 'id' in l && !l.omitido && !l.nuevo)
     return {
       config,
-      aislamiento: { disponible: d.disponible, ...(d.motivo ? { motivo: d.motivo } : {}) },
+      aislamiento: { disponible: d.disponible, ...(d.motivo ? { motivo: d.motivo } : {}), ...(d.landlock ? { landlock: d.landlock } : {}) },
       aislamientoActivo: { autonomo: d.disponible && aislaEn(config.aislamiento, 'autonomo'), resto: d.disponible && aislaEn(config.aislamiento, 'preguntar') },
       respaldos: { total: lineas.filter((l) => 'id' in l).length, bytes: vivos.reduce((s, l) => s + l.tamano, 0) },
       carpetaRespaldos: this.carpetaRespaldos
@@ -400,21 +464,28 @@ export class ServicioAcceso {
     const acceso: AccesoEjecucion = {
       clasificar: async (ruta) => {
         const real = resolverReal(ruta)
-        return { ...clasificarEscritura(real, { home: this.home, proyecto, temporales, permitidas: this.actual().carpetas }), ruta: real }
+        const c = clasificarEscritura(real, { home: this.home, proyecto, temporales, permitidas: this.actual().carpetas })
+        // Fuera: ¿se podría permitir su carpeta? (un archivo suelto de HOME, como ~/.bashrc, no: no tiene sentido sugerirlo)
+        const noPermitible = c.clase === 'fuera' ? motivoCarpetaNoValida(dirname(real), this.home) : null
+        return { ...c, ruta: real, ...(noPermitible ? { noPermitible } : {}) }
       },
       respaldar: (ruta, herramienta) => this.respaldar(ruta, herramienta),
       aislar: (cmd) => {
         if (!aisla || !d.ruta) return null
         const escribibles = [...proyecto, ...temporales, ...this.actual().carpetas, ...CACHES_ESCRIBIBLES.map(enHome)].filter((r) => existsSync(r))
+        const { carpeta, conservar } = carpetaDeSesion()
         return comandoAislado(cmd, {
           bwrap: d.ruta,
           escribibles,
-          ocultarCarpetas: CARPETAS_SENSIBLES.map(enHome).filter((r) => tipo(r) === 'carpeta'),
-          ocultarArchivos: ARCHIVOS_SENSIBLES.map(enHome).filter((r) => tipo(r) === 'archivo')
+          ocultarCarpetas: [...CARPETAS_SENSIBLES.map(enHome), ...(carpeta ? [carpeta] : [])].filter((r) => tipo(r) === 'carpeta'),
+          ocultarArchivos: ARCHIVOS_SENSIBLES.map(enHome).filter((r) => tipo(r) === 'archivo'),
+          conservar,
+          entorno: entornoAislado(this.home),
+          ...(d.python ? { landlock: d.python } : {})
         })
       }
     }
-    return { ...(plugin ? { plugin } : {}), guia: guiaAcceso(config, aisla), acceso }
+    return { ...(plugin ? { plugin } : {}), guia: guiaAcceso(config, aisla, Boolean(d.landlock?.disponible)), acceso }
   }
 }
 

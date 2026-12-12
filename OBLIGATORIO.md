@@ -216,6 +216,9 @@ La app móvil compilada para web la sirve el API en `https://<tu-servidor>/contr
   - El panel «Acceso del Asistente» dice si funciona. Lo prueba de verdad: con AppArmor puede estar instalado y aun así no
     poder crear espacios de nombres.
   - Sin bubblewrap todo sigue funcionando, pero sin aislar.
+  - **Landlock** (Linux 6.12 o posterior, y `python3`): impide que un comando aislado mande señales a tus programas o conecte a
+    sus puertos de depuración. Sin él, el panel avisa: un comando aislado podría actuar fuera por esas vías (p. ej. abriendo el
+    inspector de un Node tuyo con `kill -USR1`).
 - **Copias de seguridad del sistema**: las copias de respaldo de Odesk cubren solo lo que el Asistente cambia con `Edit`/`Write`
   fuera del proyecto. Para deshacer lo que haga un comando, activa también Timeshift, Time Machine o la herramienta de tu
   sistema.

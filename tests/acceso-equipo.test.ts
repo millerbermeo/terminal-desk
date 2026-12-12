@@ -1,4 +1,5 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { createServer, type Server } from 'node:net'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6,6 +7,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { EventoAgente } from '@shared/core/agente'
 import {
+  PUERTOS_DEPURACION,
+  SCRIPT_ABI_LANDLOCK,
   aislaEn,
   clasificarEscritura,
   comandoAislado,
@@ -19,7 +22,7 @@ import {
 } from '@shared/acceso-equipo'
 
 vi.mock('../src/main/autenticacion', () => ({ verificarPassword: async (p: string) => (p === 'buena' ? { ok: true } : { ok: false, motivo: 'incorrecta' }) }))
-import { SCRIPT_ACCESO, ServicioAcceso, archivosAcceso, ejecutarOperacionAcceso } from '../src/main/acceso-equipo'
+import { SCRIPT_ACCESO, ServicioAcceso, archivosAcceso, carpetaDeSesion, ejecutarOperacionAcceso, entornoAislado } from '../src/main/acceso-equipo'
 import { crearPermisoCli } from '../src/main/core/hitl/permiso-cli'
 import { verificarSudo } from '../src/main/core/hitl/sudo'
 import { PuertaHumana } from '../src/main/core/orchestrator/puerta'
@@ -41,7 +44,7 @@ describe('carpetas permitidas', () => {
     ['/', 'raíz'],
     ['/home/ana', 'personal'],
     ['/home', 'personal'],
-    ['/home/ana/.ssh', '.ssh'],
+    ['/home/ana/.ssh', 'es ~/.ssh'],
     ['/home/ana/.ssh/claves', '.ssh'],
     ['/home/ana/.config', '.config/gcloud'],
     ['/home/ana/.odesk-agent/general', '.odesk-agent'],
@@ -116,8 +119,55 @@ describe('comandoAislado', () => {
     const i = (t: string): number => c.indexOf(t)
     expect(i("'--bind' '/p' '/p'")).toBeLessThan(i("'--tmpfs' '/h/.odesk-agent'"))
     expect(i("'--tmpfs' '/h/.odesk-agent'")).toBeLessThan(i("'--bind' '/h/.odesk-agent/general' '/h/.odesk-agent/general'"))
-    expect(c).toContain("'--ro-bind' '/dev/null' '/h/.netrc'")
+    // `--ro-bind /dev/null` daba «Permiso denegado» (nodev): el archivo se rellena con un descriptor vacío.
+    expect(c).toContain("'--ro-bind-data' '3' '/h/.netrc'")
+    expect(c.endsWith(" 3</dev/null")).toBe(true)
     expect(c).toContain(`--chdir "$PWD" -- /bin/bash -c 'echo '\\''hola'\\'' && pwd'`)
+  })
+
+  it('los sockets de «conservar» se vuelven a montar tras tapar su carpeta; fuera de una tapada no hace falta', () => {
+    const c = comandoAislado('true', { bwrap: 'bwrap', escribibles: [], ocultarCarpetas: ['/run/user/1000'], ocultarArchivos: [], conservar: ['/run/user/1000/gcr/ssh', '/tmp/ssh-x/agent.1'] })
+    expect(c.indexOf("'--tmpfs' '/run/user/1000'")).toBeLessThan(c.indexOf("'--bind' '/run/user/1000/gcr/ssh' '/run/user/1000/gcr/ssh'"))
+    expect(c).not.toContain('/tmp/ssh-x/agent.1')
+    expect(c).not.toContain('</dev/null')
+  })
+
+  it('carpetaDeSesion: tapa XDG_RUNTIME_DIR y conserva el agente SSH y Wayland que existan', async () => {
+    const raiz = await temporal()
+    const run = join(raiz, 'run')
+    await mkdir(join(run, 'gcr'), { recursive: true })
+    await writeFile(join(run, 'gcr', 'ssh'), '')
+    await writeFile(join(run, 'wayland-0'), '')
+    expect(carpetaDeSesion({ XDG_RUNTIME_DIR: run, SSH_AUTH_SOCK: join(run, 'gcr', 'ssh'), WAYLAND_DISPLAY: 'wayland-0' })).toEqual({
+      carpeta: run,
+      conservar: [join(run, 'gcr', 'ssh'), join(run, 'wayland-0')]
+    })
+    expect(carpetaDeSesion({ XDG_RUNTIME_DIR: run, SSH_AUTH_SOCK: join(run, 'no-existe'), WAYLAND_DISPLAY: 'wayland-9' }).conservar).toEqual([])
+    expect(carpetaDeSesion({ XDG_RUNTIME_DIR: 'relativa' })).toEqual({ carpeta: null, conservar: [] })
+    // Los bloqueos de pnpm se comparten con los pnpm de fuera (mismo almacén).
+    await mkdir(join(run, 'pnpm-store-operation-locks-1000'))
+    await mkdir(join(run, 'otra-cosa'))
+    expect(carpetaDeSesion({ XDG_RUNTIME_DIR: run }).conservar).toEqual([join(run, 'pnpm-store-operation-locks-1000')])
+  })
+
+  it('/dev/shm propio, variables, y Landlock con python3 antes del comando', () => {
+    const o = { bwrap: 'bwrap', escribibles: [], ocultarCarpetas: [], ocultarArchivos: [] }
+    const c = comandoAislado('true', { ...o, entorno: { pnpm_config_store_dir: '/h/.local/share/pnpm/store' }, landlock: '/usr/bin/python3' })
+    expect(c.indexOf("'--dev-bind' '/dev' '/dev'")).toBeLessThan(c.indexOf("'--tmpfs' '/dev/shm'"))
+    expect(c).toContain("'--setenv' 'pnpm_config_store_dir' '/h/.local/share/pnpm/store'")
+    expect(c).toContain(`-- '/usr/bin/python3' -I -c '`)
+    expect(c).toContain(`' ${PUERTOS_DEPURACION} /bin/bash -c 'true'`)
+    expect(comandoAislado('true', o)).toContain(`-- /bin/bash -c 'true'`)
+  })
+
+  it('entornoAislado: almacén global de pnpm si existe, salvo que ya esté elegido', async () => {
+    const home = await temporal()
+    expect(entornoAislado(home, {})).toEqual({})
+    await mkdir(join(home, '.local', 'share', 'pnpm', 'store'), { recursive: true })
+    expect(entornoAislado(home, {})).toEqual({ pnpm_config_store_dir: join(home, '.local', 'share', 'pnpm', 'store') })
+    expect(entornoAislado(home, { npm_config_store_dir: '/otro' })).toEqual({})
+    await writeFile(join(home, '.npmrc'), 'registry=https://x\nstore-dir = /discos/pnpm\n')
+    expect(entornoAislado(home, {})).toEqual({})
   })
 
   // Con bubblewrap de verdad (Linux con espacios de nombres sin privilegios; en otro sistema se omite).
@@ -142,10 +192,66 @@ describe('comandoAislado', () => {
     expect(r.stderr).toMatch(/Read-only file system|Sistema de ficheros de sólo lectura|solo lectura/i)
     expect(existsSync(join(fuera, 'b'))).toBe(false)
     expect(correr(`ls -A ${secreta}`).stdout.trim()).toBe('worktree')
-    expect(correr(`cat ${join(raiz, 'netrc')}`).stdout).toBe('')
+    // Vacío de verdad (no «Permiso denegado») y de solo lectura; el original no cambia.
+    const leido = correr(`cat ${join(raiz, 'netrc')}`)
+    expect({ salida: leido.stdout, error: leido.stderr, estado: leido.status }).toEqual({ salida: '', error: '', estado: 0 })
+    expect(correr(`echo x > ${join(raiz, 'netrc')}`).status).not.toBe(0)
+    expect(await readFile(join(raiz, 'netrc'), 'utf8')).toBe('machine x password y')
     expect(correr(`echo x > ${join(dentroSecreta, 'c')} && cat ${join(dentroSecreta, 'c')}`).stdout.trim()).toBe('x')
     expect(correr('exit 7').status).toBe(7)
     expect(correr('echo $ODESK_AISLADO').stdout.trim()).toBe('1')
+  })
+
+  // Landlock real (Linux ≥ 6.12 con python3): señales y puertos.
+  const python = ['/usr/bin/python3', '/bin/python3'].find((r) => existsSync(r))
+  const abi = python ? Number(spawnSync(python, ['-I', '-c', SCRIPT_ABI_LANDLOCK], { encoding: 'utf8' }).stdout.trim()) : -1
+  const escuchar = (puerto: number): Promise<Server | null> =>
+    new Promise((ok) => {
+      const s = createServer((c) => {
+        c.on('error', () => undefined) // el cliente cierra tras leer 4 bytes
+        c.end('hola\n')
+      })
+      s.once('error', () => ok(null))
+      s.listen(puerto, '127.0.0.1', () => ok(s))
+    })
+  it.runIf(funciona && abi >= 6)('con Landlock: señales solo a sus procesos, sin puertos de depuración, /dev/shm propio', async () => {
+    const proyecto = await temporal()
+    const o = { bwrap: bwrap!, escribibles: [proyecto], ocultarCarpetas: [], ocultarArchivos: [], landlock: python! }
+    const correr = (cmd: string) => spawnSync('bash', ['-c', comandoAislado(cmd, o)], { cwd: proyecto, encoding: 'utf8', env: { ...process.env, PWD: proyecto } })
+    const fuera = spawn('sleep', ['30'])
+    try {
+      const k = correr(`kill -0 ${fuera.pid}`)
+      expect(k.status).not.toBe(0)
+      expect(k.stderr).toMatch(/not permitted|no permitida/i)
+      expect(fuera.exitCode).toBeNull()
+      // Sus propios procesos, sí (también en segundo plano).
+      expect(correr('sleep 5 & kill $! && wait $!; echo fin').stdout.trim()).toBe('fin')
+    } finally {
+      fuera.kill()
+    }
+    let bloqueado: Server | null = null
+    for (let p = 29_990; !bloqueado && p < 30_000; p++) bloqueado = await escuchar(p)
+    const libre = await escuchar(0)
+    try {
+      const puerto = (s: Server): number => (s.address() as { port: number }).port
+      // Asíncrono: con spawnSync el bucle de eventos se para y los servidores de esta prueba no contestarían.
+      const conectar = (p: number): Promise<{ estado: number | null; salida: string }> =>
+        new Promise((fin) => {
+          const h = spawn('bash', ['-c', comandoAislado(`timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/${p} && head -c 4 <&3'`, o)], { cwd: proyecto, env: { ...process.env, PWD: proyecto } })
+          let salida = ''
+          h.stdout.on('data', (d: Buffer) => (salida += d))
+          h.on('close', (estado) => fin({ estado, salida }))
+        })
+      expect((await conectar(puerto(bloqueado!))).estado).not.toBe(0)
+      expect(await conectar(puerto(libre!))).toEqual({ estado: 0, salida: 'hola' })
+    } finally {
+      bloqueado?.close()
+      libre?.close()
+    }
+    const nombre = `odesk-prueba-${process.pid}`
+    expect(correr(`echo x > /dev/shm/${nombre} && cat /dev/shm/${nombre}`).stdout.trim()).toBe('x')
+    expect(existsSync(`/dev/shm/${nombre}`)).toBe(false)
+    expect(correr('true').stderr).toBe('')
   })
 })
 
@@ -224,7 +330,9 @@ describe('ServicioAcceso: configuración, respaldos y restaurar', () => {
     const e = (await s.paraEjecucion({ cwd: proyecto, extras: [], autonomia: 'autonomo', base: join(raiz, 'sesiones') }))!
     expect((await e.acceso.clasificar(join(proyecto, 'a.ts'))).clase).toBe('proyecto')
     expect((await e.acceso.clasificar(join(home, 'docs', 'x', 'nuevo.md'))).clase).toBe('permitida')
-    expect((await e.acceso.clasificar('/srv/odesk-no-existe/x')).clase).toBe('fuera')
+    expect(await e.acceso.clasificar('/srv/odesk-no-existe/x')).toEqual({ clase: 'fuera', ruta: '/srv/odesk-no-existe/x' })
+    // Fuera y en una carpeta que no se puede permitir (la raíz; ~/.bashrc igual con HOME, pero aquí HOME cae en un temporal).
+    expect((await e.acceso.clasificar('/odesk-no-existe.txt')).noPermitible).toContain('raíz')
     expect((await e.acceso.clasificar(join(tmpdir(), 'x'))).clase).toBe('temporal')
     expect(e.acceso.aislar('ls')).toBeNull()
     expect(e.plugin && existsSync(join(e.plugin, 'hooks', 'acceso.cjs'))).toBe(true)
@@ -274,12 +382,12 @@ describe('gancho acceso.cjs', () => {
 })
 
 describe('permiso del CLI con «Acceso al equipo»', () => {
-  const montar = (autonomia: 'preguntar' | 'ediciones' | 'autonomo', clase: ClaseEscritura, aislar: (c: string) => string | null = (c) => `AISLADO(${c})`) => {
+  const montar = (autonomia: 'preguntar' | 'ediciones' | 'autonomo', clase: ClaseEscritura, aislar: (c: string) => string | null = (c) => `AISLADO(${c})`, noPermitible?: string) => {
     const puerta = new PuertaHumana()
     const eventos: EventoAgente[] = []
     const respaldados: string[] = []
     const acceso: AccesoEjecucion = {
-      clasificar: async (ruta) => ({ clase, ruta, ...(clase === 'protegida' ? { motivo: 'carpeta del sistema (/etc)' } : {}) }),
+      clasificar: async (ruta) => ({ clase, ruta, ...(clase === 'protegida' ? { motivo: 'carpeta del sistema (/etc)' } : {}), ...(noPermitible ? { noPermitible } : {}) }),
       respaldar: async (ruta) => void respaldados.push(ruta),
       aislar
     }
@@ -294,7 +402,12 @@ describe('permiso del CLI con «Acceso al equipo»', () => {
     expect(await a.permiso(editar)).toEqual({ permitir: true })
     expect(a.respaldados).toEqual(['/srv/x/a.md'])
     const f = montar('autonomo', 'fuera')
-    expect(await f.permiso(editar)).toMatchObject({ permitir: false, mensaje: expect.stringContaining('Acceso al equipo') })
+    expect(await f.permiso(editar)).toMatchObject({ permitir: false, mensaje: expect.stringContaining('«Acceso del Asistente»') })
+    // Un archivo cuya carpeta no se puede permitir (~/.bashrc): no se sugiere añadirla.
+    const h = montar('autonomo', 'fuera', undefined, 'es tu carpeta personal o la contiene: elige carpetas concretas')
+    const r = (await h.permiso(editar)) as { mensaje?: string }
+    expect(r.mensaje).toContain('no se puede permitir (es tu carpeta personal')
+    expect(r.mensaje).not.toContain('añada la carpeta')
     const p = montar('autonomo', 'protegida')
     expect(await p.permiso(editar)).toMatchObject({ permitir: false })
     expect([...f.solicitudes(), ...p.solicitudes()]).toHaveLength(0)
@@ -307,6 +420,7 @@ describe('permiso del CLI con «Acceso al equipo»', () => {
     const r = m.permiso(editar)
     await vi.waitFor(() => expect(m.solicitudes()).toHaveLength(1))
     expect(m.solicitudes()[0]!.detalle).toContain('FUERA del proyecto')
+    expect(m.solicitudes()[0]!.sinRecordar).toBe(true) // sin la casilla «No volver a preguntar»: no haría nada
     m.puerta.responder(m.solicitudes()[0]!.solicitudId, { aprobado: true, recordar: true })
     expect(await r).toEqual({ permitir: true })
     expect(m.respaldados).toHaveLength(1)

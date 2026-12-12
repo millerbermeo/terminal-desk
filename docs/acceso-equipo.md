@@ -45,16 +45,41 @@ suscripción) fuera de la carpeta del proyecto, sin darle todo el equipo.
 ## Aislamiento (bubblewrap)
 
 ```
-bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc
+bwrap --ro-bind / / --dev-bind /dev /dev --tmpfs /dev/shm --proc /proc
       --bind <escribibles> …              # proyecto, grupo, adjuntos, carpetas permitidas, /tmp, /var/tmp, cachés
       --tmpfs <carpetas sensibles> …       # ~/.ssh, ~/.aws, ~/.gnupg, ~/.kube, llaveros, perfiles de navegador, ~/.odesk-agent, ~/.claude…
-      --ro-bind /dev/null <archivos> …     # ~/.netrc, ~/.git-credentials, ~/.pypirc, ~/.docker/config.json, ~/.claude.json
+                                           # y XDG_RUNTIME_DIR (/run/user/<uid>)
+      --ro-bind-data 3 <archivo> …         # ~/.netrc, ~/.git-credentials, ~/.pypirc, ~/.docker/config.json, ~/.claude.json: vacíos
       --bind <escribibles dentro de una tapada>   # p. ej. el worktree o la carpeta general en ~/.odesk-agent
-      --setenv ODESK_AISLADO 1 --chdir "$PWD" -- /bin/bash -c '<comando>'
+      --bind <conservados>                 # agente SSH, Wayland y bloqueos de pnpm, si viven en XDG_RUNTIME_DIR
+      --setenv pnpm_config_store_dir ~/.local/share/pnpm/store --setenv ODESK_AISLADO 1
+      --chdir "$PWD" -- python3 -I -c <SCRIPT_LANDLOCK> 9222,9229,20000-29999 /bin/bash -c '<comando>' 3</dev/null …
 ```
 
+- **Archivos tapados**: se rellenan con un descriptor vacío (`--ro-bind-data N` + `N</dev/null`, del 3 al 9). Con `--ro-bind /dev/null`
+  bwrap monta con `nodev` y leerlos daba «Permiso denegado» en vez de un archivo vacío.
+- **`XDG_RUNTIME_DIR` tapada** (`carpetaDeSesion` en main): tiene el bus de D-Bus y el socket de systemd. Sin taparla,
+  `systemd-run --user …` ejecutaba cualquier cosa fuera del aislamiento, y el llavero y el agente de GPG quedaban a mano. Además
+  pnpm 12 guarda ahí sus bloqueos (`pnpm-store-operation-locks-<uid>`): de solo lectura, `pnpm install` fallaba con
+  `ERR_PNPM_STORE_DIR_OPEN_OPERATION_LOCK … Read-only file system`. Ahora es un tmpfs propio de cada comando; se vuelven a montar
+  el agente SSH, Wayland y las carpetas de bloqueos de pnpm (`pnpm-*lock*`), que así se comparten con los pnpm de fuera.
+- **Landlock** (`SCRIPT_LANDLOCK`, python3 dentro de bwrap, luego `exec` del comando). Sin él, un `kill -USR1` a cualquier proceso
+  Node de fuera (el CLI, los servidores MCP, VS Code…) le abría el inspector en `127.0.0.1:9229` y por ahí se ejecutaba código fuera
+  del aislamiento (probado). Con ABI ≥ 6 (Linux 6.12): señales solo a los procesos del propio comando y sus hijos, y sin sockets
+  abstractos de fuera. Con ABI ≥ 4 (Linux 6.7): sin conectar por TCP a `PUERTOS_DEPURACION` (9222, 9229 y el Chromium de
+  Playwright, 20000–29999; Landlock solo permite puertos, así que se permiten los otros ~55.000: ~100 ms por comando). Se
+  comprueba una vez (`ServicioAcceso.aislamiento`); el panel dice si está activo. Si el núcleo no lo admite, el comando corre igual
+  con un aviso en stderr.
+- **Almacén de pnpm**: el proyecto es un montaje aparte y no admite enlaces duros con `~/.local/share/pnpm/store`. Sin más, pnpm
+  creaba otro en `node_modules/.pnpm-store` y lo descargaba todo de nuevo; `entornoAislado` fija `pnpm_config_store_dir` (copia en
+  vez de enlazar) salvo que ya esté elegido en el entorno, en `~/.config/pnpm/rc` o en `~/.npmrc`.
+- **`/dev/shm`** propio de cada comando (vacío): el resto de `/dev` es el del equipo (USB para adb, `/dev/kvm`, GPU).
+- **X11**: la cookie de Xwayland vive en `XDG_RUNTIME_DIR`, que está tapada: los programas X11 no conectan (Wayland sí).
+
 - **Cachés escribibles** (`CACHES_ESCRIBIBLES`): `~/.cache`, `~/.npm`, pnpm, yarn, bun, cargo, gradle, maven, go y `~/.expo`.
-- **Red y procesos compartidos**: los servidores lanzados con `nohup … &` siguen vivos al acabar el comando.
+- **Red y procesos compartidos**: los servidores lanzados con `nohup … &` siguen vivos al acabar el comando. Con Landlock, un
+  comando posterior no puede pararlos con `kill`/`pkill` (es otro dominio): lo hace la persona, o se lanzan y paran en el mismo
+  comando.
 - **No usamos el sandbox propio del CLI** (`sandbox.enabled`): en Ubuntu, con
   `kernel.apparmor_restrict_unprivileged_userns=1`, falla con `apply-seccomp: … nested userns is capability-restricted`, incluso
   con `enableWeakerNestedSandbox`. bubblewrap a secas sí funciona.
@@ -71,10 +96,14 @@ bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc
   - no se ven las variables ni las funciones que el CLI carga de tu shell;
   - un `cd` no se conserva para el siguiente comando;
   - `/proc` de otros procesos de tu usuario sigue legible (con `--unshare-pid` los servidores en segundo plano morirían al acabar
-    el comando);
+    el comando). Sin Landlock (Linux < 6.12 o sin python3), el comando además puede mandarles señales, y por ahí actuar fuera;
+  - la red es la del equipo: fuera de `PUERTOS_DEPURACION`, un comando llega a cualquier servicio local sin contraseña (p. ej. un
+    `node --inspect` en otro puerto o un depurador de Java). Aislar la red rompería los servidores en segundo plano;
+  - `/tmp` es el del equipo: los sockets que otros programas dejen ahí son alcanzables;
+  - el almacén de pnpm se usa copiando (no enlaza): las instalaciones dentro del aislamiento ocupan más que fuera;
   - sin `~/.ssh`, git por SSH solo funciona con un `ssh-agent` en marcha. Publicar con las herramientas `git_*`/GitHub de Odesk
     no pasa por aquí.
 - **Las copias de respaldo** se conservan 30 días y como mucho 500 MB. No se copian los archivos de más de 10 MB: quedan
   anotados como «sin copia».
 
-Pruebas: `tests/acceso-equipo.test.ts`. Incluye bubblewrap real si el equipo lo permite; si no, ese caso se omite.
+Pruebas: `tests/acceso-equipo.test.ts`. Incluye bubblewrap y Landlock reales si el equipo lo permite; si no, esos casos se omiten.

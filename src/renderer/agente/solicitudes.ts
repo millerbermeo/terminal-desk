@@ -17,6 +17,7 @@ export interface Solicitud {
   credenciales?: boolean // con `sudo`: la contraseña autoriza un acceso a credenciales/variables de entorno
   escritura?: boolean // con `credenciales`: autoriza escribir en una carpeta protegida
   secretos?: boolean // el contenido trae posibles credenciales que irían al modelo
+  sinRecordar?: boolean // se pregunta cada vez: sin «No volver a preguntar»
 }
 
 /**
@@ -69,7 +70,7 @@ export function sembrarSolicitud(e: Extract<EventoAgente, { tipo: 'solicitud_hum
     ...solicitudes,
     {
       solicitudId: e.solicitudId, ejecucionId: e.ejecucionId, agente: e.agente, clase: e.clase, contenido: e.contenido,
-      ...(e.detalle ? { detalle: e.detalle } : {}), ...(e.destructivo ? { destructivo: true } : {}), ...(e.herramienta ? { herramienta: e.herramienta } : {}), ...(e.puedeSiempre ? { puedeSiempre: true } : {}), ...(e.preguntas ? { preguntas: e.preguntas } : {}), ...(e.sudo ? { sudo: true } : {}), ...(e.credenciales ? { credenciales: true } : {}), ...(e.escritura ? { escritura: true } : {}), ...(e.secretos ? { secretos: true } : {}),
+      ...(e.detalle ? { detalle: e.detalle } : {}), ...(e.destructivo ? { destructivo: true } : {}), ...(e.herramienta ? { herramienta: e.herramienta } : {}), ...(e.puedeSiempre ? { puedeSiempre: true } : {}), ...(e.preguntas ? { preguntas: e.preguntas } : {}), ...(e.sudo ? { sudo: true } : {}), ...(e.credenciales ? { credenciales: true } : {}), ...(e.escritura ? { escritura: true } : {}), ...(e.secretos ? { secretos: true } : {}), ...(e.sinRecordar ? { sinRecordar: true } : {}),
       ...(destino ? { destino } : {})
     }
   ])
