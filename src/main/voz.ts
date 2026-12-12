@@ -18,6 +18,17 @@ export interface MotorVoz {
 
 class ErrorModelo extends Error {}
 
+/**
+ * Solo para e2e (`ODESK_VOZ_MOTOR_FALSO=1`): no descarga Whisper (~130 MB). Devuelve cuánto audio decodificado le llegó, así la
+ * prueba comprueba que el camino completo (grabar → subir → decodificar en la ventana → PCM) funcionó.
+ */
+export function crearMotorFalso(): MotorVoz {
+  return {
+    listo: () => true,
+    transcribir: async (pcm) => `dictado de prueba con ${(pcm.length / MUESTREO_VOZ).toFixed(1)} s de audio`,
+  }
+}
+
 /** Whisper local con transformers.js (onnxruntime-node). Se carga al primer uso y se queda en memoria. */
 export function crearMotorWhisper(dirModelos: string): MotorVoz {
   type Transcriptor = (audio: Float32Array, opciones: Record<string, unknown>) => Promise<{ text: string } | { text: string }[]>

@@ -12,6 +12,19 @@ Celular ──WS saliente──►  API /remoto/ws  ◄──WS saliente── P
 
 Los dos lados abren la conexión hacia el API: funciona detrás de cualquier NAT, sin abrir puertos ni estar en la misma red.
 
+## Desde el navegador de otro PC (`/control`)
+
+La misma app móvil, compilada para web (`terminal-desk-mobile`: `pnpm build:web`, base `/control`, `EXPO_PUBLIC_WEB_MISMO_SERVIDOR=1`), la sirve el API en `<servidor>/control` (`terminal-desk-api/src/control-web.ts`; `pnpm web:control` la copia a `web/control/`). Mismo protocolo, cifrado y permisos que el celular: para el PC es un controlador más.
+
+- **Servidor fijo**: la web usa como servidor el origen de la página (`lib/web.ts#servidorDeLaWeb`): sin selector de servidor, sin CORS, y el `s=` del código coincide solo.
+- **Vincular sin cámara**: el panel del PC tiene «Copiar enlace» (`shared/remoto.ts#enlaceControlWeb`: `<servidor>/control/vincular#codigo=<código del QR>`). El código va en el fragmento (el navegador no lo manda al servidor); la web lo guarda en `sessionStorage` al cargar, lo quita de la barra (`capturarCodigoDelEnlace`), y tras el login abre «Vincular» con el código puesto. También se puede pegar el código o el enlace entero.
+- **Nombre**: «Odesk web · Chrome · Windows» (`nombreNavegador`), así se distingue en la lista de vinculados del PC.
+- **Almacenamiento**: sesión e identidad X25519 en `localStorage` (no hay llavero en el navegador). La página va con una CSP propia sin scripts de terceros ni `eval`. «Cerrar sesión» en la web borra además la identidad y los vínculos (`useVinculos.olvidarTodo`).
+- **Diseño**: en pantallas anchas la app va en una columna centrada de 1180 px (`app/_layout.tsx`).
+- **Descargas**: en el navegador no hay sistema de archivos: `modulos.ts#bajar` junta los trozos en una URL `blob:` (en memoria mientras la pestaña siga abierta) y `lib/compartir.ts#abrirOGuardar` la descarga con su nombre (en el celular, la hoja «Compartir»). La CSP admite `blob:`/`data:` en `connect-src` porque la subida de adjuntos y del audio del dictado lee el archivo elegido con XHR.
+- **Dictado**: MediaRecorder graba webm/opus (`dictado.webm`); el PC lo decodifica en su ventana como el m4a del celular.
+- Sin push ni cámara. E2E real: `pnpm build && pnpm e2e:control-web` (API real sirviendo `/control`, Electron con HOME temporal, `claude` y `sudo` falsos, motor de voz falso `ODESK_VOZ_MOTOR_FALSO=1` y Chromium de Playwright con micrófono falso). Recorre desde la interfaz web: enlace → login → vincular, chat en vivo, aprobación con la contraseña del PC (mala y buena), adjuntar un archivo del disco, dictado, terminal (desbloqueo y salida), editar y guardar un archivo, preparar y hacer commit, descargar un MP4 exportado, abrir las 32 pantallas del equipo sin errores y cerrar sesión; falla con cualquier violación de la CSP o excepción. `CAPTURAS=<carpeta>` guarda capturas de los pasos delicados.
+
 ## Conexión estable y reconexión automática
 
 Mientras haya un celular vinculado y el control esté activado, los dos lados se reconectan solos tras cualquier corte, sin límite de intentos:

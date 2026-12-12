@@ -128,6 +128,8 @@
 .cr .cr-qr { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .cr .cr-qr img { background: #fff; border-radius: 12px; padding: 8px; image-rendering: pixelated; }
 .cr .cr-codigo { width: 100%; font-size: 11px; resize: none; margin: 6px 0; }
+.cr .cr-otro-pc { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.cr .cr-botones { display: flex; gap: 8px; flex-wrap: wrap; }
 .cr .cr-lista, .cr .cr-actividad { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .cr .cr-lista li { display: flex; align-items: center; gap: 10px; }
 .cr .cr-lista-datos { display: flex; flex-direction: column; flex: 1; min-width: 0; }

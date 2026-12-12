@@ -38,7 +38,7 @@ import { Repositorio } from './core/git/repositorio'
 import { importarProyectosLocales } from './servidor/importar'
 import { iniciarSesionGoogle } from './servidor/google'
 import { ErrorServidor, ErrorSesion, servidor } from './servidor/cliente'
-import { DecodificadorPorVentana, ServicioVoz, crearMotorWhisper } from './voz'
+import { DecodificadorPorVentana, ServicioVoz, crearMotorWhisper, crearMotorFalso } from './voz'
 import { servidorPorDefecto } from './servidor/por-defecto'
 import { cifradorDelSistema } from './cifrador'
 import { type CredencialesSesion, type EstadoSesion, type NombreOperacionCuenta, type ResultadoBoveda, type ResultadoPaso, type ResultadoSesion } from '@shared/sesion'
@@ -824,7 +824,7 @@ const decodificadorVoz = new DecodificadorPorVentana((id, audio) => {
   principal.webContents.send(Canales.vozDecodificarPedir, { id, audio })
   return true
 })
-const voz = new ServicioVoz(crearMotorWhisper(join(DIR, 'modelos')), (audio) => decodificadorVoz.decodificar(audio))
+const voz = new ServicioVoz(process.env.ODESK_VOZ_MOTOR_FALSO === '1' ? crearMotorFalso() : crearMotorWhisper(join(DIR, 'modelos')), (audio) => decodificadorVoz.decodificar(audio))
 const modulosRemotos = crearModulosRemotos({
   nucleo,
   tareas: (op, e) => ejecutarOperacionTareas(nucleo.tareas, op, e),

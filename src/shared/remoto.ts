@@ -138,3 +138,25 @@ export type AvisoExterno =
       lateral?: boolean
     }
   | { tipo: 'resuelta'; solicitudId: string }
+
+/** Ruta donde el API sirve la versión web del control (la app móvil para navegador): `terminal-desk-api/src/control-web.ts`. */
+export const RUTA_CONTROL_WEB = '/control'
+
+/**
+ * Enlace para vincular desde el navegador de otro PC: `<servidor>/control/vincular#codigo=<código del QR>`.
+ * El código va en el fragmento (`#`), que el navegador nunca manda al servidor; la web lo lee y lo quita de la barra.
+ * `null` si el texto no es un código de vinculación con servidor http(s).
+ */
+export function enlaceControlWeb(codigoQr: string): string | null {
+  const i = codigoQr.indexOf('?')
+  if (!codigoQr.startsWith('odesk://vincular?') || i < 0) return null
+  const servidor = (new URLSearchParams(codigoQr.slice(i + 1)).get('s') ?? '').replace(/\/+$/, '')
+  if (!/^https?:\/\/[^/?#\s]+(\/[^?#\s]*)?$/.test(servidor)) return null
+  return `${servidor}${RUTA_CONTROL_WEB}/vincular#codigo=${encodeURIComponent(codigoQr)}`
+}
+
+/** Dirección de la web de control de un servidor (`https://dominio/control`), para mostrarla en el panel. */
+export function direccionControlWeb(codigoQr: string): string | null {
+  const enlace = enlaceControlWeb(codigoQr)
+  return enlace ? enlace.slice(0, enlace.indexOf(`${RUTA_CONTROL_WEB}/vincular`) + RUTA_CONTROL_WEB.length) : null
+}
