@@ -1459,7 +1459,8 @@ app.whenReady().then(() => {
     const r = desdeLaApp ? mediosLlamada.responderCaptura() : null
     responder(r ? ({ video: r.video } as Electron.Streams) : null)
   })
-  void limpiarSesiones()
+  // Al rato: las terminales que se reabren al arrancar reutilizan carpetas viejas y así ya les pusieron la fecha de hoy.
+  setTimeout(() => void limpiarSesiones(), 5 * 60_000).unref()
   mantenerCavemanActualizado()
   mantenerNavegadorPlaywright()
   // Capturas y demás archivos de Playwright de conversaciones borradas o sin uso hace días: al arrancar (sin frenarlo) y cada 6 h.

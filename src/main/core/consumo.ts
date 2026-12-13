@@ -115,7 +115,8 @@ export const umbralesDeEntorno = (env: NodeJS.ProcessEnv = process.env): Umbrale
  */
 export const maxContinuarAutomatico = (env: NodeJS.ProcessEnv = process.env): number => entero(env.ODESK_MAX_CONTINUAR_AUTO, 6)
 
-export type MotivoRotacion = 'contexto' | 'imagenes' | 'inactividad' | 'modelo' | 'cuenta' | 'traspaso'
+/** `perdida`: el CLI ya no tiene la conversación (borra las que llevan unas semanas sin usarse). */
+export type MotivoRotacion = 'contexto' | 'imagenes' | 'inactividad' | 'modelo' | 'cuenta' | 'perdida' | 'traspaso'
 
 /**
  * ¿Conviene abrir una sesión nueva con un resumen en vez de reanudar? (Un umbral en 0 lo desactiva.)

@@ -145,35 +145,50 @@ export class Cuentas {
 
 const existe = (ruta: string): Promise<boolean> => stat(ruta).then(() => true, () => false)
 
+/** Ids de las conversaciones guardadas en la carpeta de una cuenta. */
+export async function sesionesEn(raiz: string): Promise<string[]> {
+  const proyectos = await readdir(join(raiz, 'projects')).catch(() => [])
+  const archivos = await Promise.all(proyectos.map((p) => readdir(join(raiz, 'projects', p)).catch(() => [])))
+  return [...new Set(archivos.flat().filter((n) => n.endsWith('.jsonl')).map((n) => n.slice(0, -6)))]
+}
+
+/** Copias de una conversación en la carpeta de una cuenta (puede estar en varias carpetas de proyecto). */
+async function copiasDe(sesion: string, raiz: string): Promise<{ raiz: string; proyecto: string; tam: number }[]> {
+  let proyectos: string[]
+  try {
+    proyectos = await readdir(join(raiz, 'projects'))
+  } catch {
+    return []
+  }
+  const copias: { raiz: string; proyecto: string; tam: number }[] = []
+  for (const proyecto of proyectos) {
+    const info = await stat(join(raiz, 'projects', proyecto, `${sesion}.jsonl`)).catch(() => undefined)
+    if (info?.isFile()) copias.push({ raiz, proyecto, tam: info.size })
+  }
+  return copias
+}
+
 /**
  * Las conversaciones del CLI son archivos (`<config>/projects/<proyecto>/<sesión>.jsonl`) sin credenciales. Para continuar una
  * conversación con otra cuenta basta con copiar su archivo a la carpeta de esa cuenta: `--resume` la encuentra y no hay que
- * reenviar el historial (que costaría tokens). Devuelve si la sesión queda disponible en `hacia`.
+ * reenviar el historial (que costaría tokens). El CLI solo añade líneas, así que la copia más larga es la más avanzada: al volver a
+ * una cuenta que ya la tenía se lleva lo que se hizo con la otra (antes se reanudaba la copia vieja y la IA olvidaba esos mensajes).
+ * Devuelve si la sesión queda disponible en `hacia`.
  */
 export async function llevarSesion(sesion: string, hacia: string, desde: readonly string[]): Promise<boolean> {
   if (!/^[\w-]+$/.test(sesion)) return false
-  const buscar = async (raiz: string): Promise<{ proyecto: string } | undefined> => {
-    let proyectos: string[]
-    try {
-      proyectos = await readdir(join(raiz, 'projects'))
-    } catch {
-      return undefined
-    }
-    for (const proyecto of proyectos) if (await existe(join(raiz, 'projects', proyecto, `${sesion}.jsonl`))) return { proyecto }
-    return undefined
-  }
-  if (await buscar(hacia)) return true
-  for (const origen of desde) {
-    if (origen === hacia) continue
-    const hallada = await buscar(origen)
-    if (!hallada) continue
-    const dirOrigen = join(origen, 'projects', hallada.proyecto)
-    const dirDestino = join(hacia, 'projects', hallada.proyecto)
-    await mkdir(dirDestino, { recursive: true })
-    await cp(join(dirOrigen, `${sesion}.jsonl`), join(dirDestino, `${sesion}.jsonl`))
-    // Resultados de herramientas y subagentes de esa sesión, si los hay.
-    if (await existe(join(dirOrigen, sesion))) await cp(join(dirOrigen, sesion), join(dirDestino, sesion), { recursive: true })
-    return true
-  }
-  return false
+  const aqui = await copiasDe(sesion, hacia)
+  const todas = [...aqui, ...(await Promise.all([...new Set(desde)].filter((r) => r !== hacia).map((r) => copiasDe(sesion, r)))).flat()]
+  if (!todas.length) return false
+  const mejor = todas.reduce((a, b) => (b.tam > a.tam ? b : a)) // a igual tamaño, la de `hacia`
+  if (mejor.raiz === hacia) return true
+  const dirOrigen = join(mejor.raiz, 'projects', mejor.proyecto)
+  const dirDestino = join(hacia, 'projects', mejor.proyecto)
+  await mkdir(dirDestino, { recursive: true })
+  const tmp = join(dirDestino, `.${sesion}.${process.pid}.tmp`)
+  await cp(join(dirOrigen, `${sesion}.jsonl`), tmp)
+  await rename(tmp, join(dirDestino, `${sesion}.jsonl`))
+  // Resultados de herramientas y subagentes de esa sesión, si los hay.
+  if (await existe(join(dirOrigen, sesion))) await cp(join(dirOrigen, sesion), join(dirDestino, sesion), { recursive: true })
+  return true
 }

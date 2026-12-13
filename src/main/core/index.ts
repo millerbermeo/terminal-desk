@@ -71,7 +71,7 @@ import { MemoriaLargoPlazo } from './memory/largo-plazo'
 import { MemoriaCortoPlazo, sanearTranscripcion, type Sesion } from './memory/sesion'
 import type { Tarea } from '@shared/tareas'
 import { OrquestadorMcp } from './mcp/orquestador'
-import { Cuentas, llevarSesion } from './cuentas'
+import { Cuentas, CUENTA_PRINCIPAL, llevarSesion, sesionesEn } from './cuentas'
 import { prepararCarpetaGeneral, traerSesionACarpeta } from './carpeta-general'
 import { CoordinadorTrabajo } from './coordinacion'
 import { consultarUsoPlan } from './uso/plan'
@@ -147,6 +147,8 @@ const PROMPT_SEGUIR_TRAS_SATURACION =
   'Desde ahora trae poco al contexto en cada paso: 1 o 2 herramientas a la vez, localiza con `grep -n`, lee solo el tramo necesario (`offset`/`limit`, ' +
   'unas 150 líneas como mucho), recorta las salidas con `head` o `tail` y no releas archivos enteros.'
 const ESPERA_ANTES_DE_REANUDAR_MS = 3500
+/** Lo que dice el CLI al reanudar una conversación que ya no tiene (por defecto borra las que llevan 30 días sin usarse). */
+const SIN_CONVERSACION = /No conversation found with session ID/i
 /** Reanudaciones automáticas tras un bloqueo por ejecución (`ODESK_MAX_REANUDAR_BLOQUEO`, 0 las apaga). */
 const maxReanudarBloqueo = (): number => {
   const n = Number(process.env.ODESK_MAX_REANUDAR_BLOQUEO)
@@ -657,6 +659,12 @@ export class Nucleo {
   async cuentaQuitar(id: string): Promise<EstadoCuenta> {
     // Se revoca la sesión en el servidor antes de borrar la carpeta con sus credenciales.
     await cerrarSesion(this.cuentas.carpetaDe(id)).catch(() => undefined)
+    // Con la carpeta se borrarían las conversaciones que siguió esa cuenta: antes se llevan a la principal.
+    const carpeta = this.cuentas.carpetaDe(id)
+    if (carpeta) {
+      const propias = new Set(await this.sesionesCli.todas())
+      for (const s of await sesionesEn(carpeta)) if (propias.has(s)) await llevarSesion(s, this.cuentas.carpetaEfectiva(CUENTA_PRINCIPAL), [carpeta]).catch(() => false)
+    }
     await this.cuentas.quitar(id)
     this.modelosCache = undefined
     return this.cuentaEstado()
@@ -810,13 +818,16 @@ export class Nucleo {
         // Preguntas laterales respondidas durante un mensaje anterior: este proceso no las vio. Las que lleguen DURANTE este turno
         // quedan para el siguiente (por eso al guardar solo se quitan las que se entregaron aquí).
         let lateralesEntregadas = meta?.laterales?.length ?? 0
-        const delante = [
-          prefijoPrompt,
-          meta?.aviso,
-          bloqueLaterales(meta?.laterales),
-          dinamicoTurno && (!previa || meta?.hashDinamico !== hashDinamico) ? `<contexto_actual>\n${dinamicoTurno}\n</contexto_actual>` : undefined
-        ].filter(Boolean)
-        prefijoPrompt = delante.length ? delante.join('\n\n') : undefined
+        const conContexto = (resumen: string | undefined): string | undefined =>
+          [
+            resumen,
+            meta?.aviso,
+            bloqueLaterales(meta?.laterales),
+            dinamicoTurno && (!previa || meta?.hashDinamico !== hashDinamico) ? `<contexto_actual>\n${dinamicoTurno}\n</contexto_actual>` : undefined
+          ]
+            .filter(Boolean)
+            .join('\n\n') || undefined
+        prefijoPrompt = conContexto(prefijoPrompt)
         const eraNueva = !meta
         const viva: { bitacora: Bitacora; sesionId: string; cwd: string; proyecto?: Proyecto; carpetasExtra: string[]; carpetaCuenta?: string; control?: ControlProceso; contexto: number; /** Ajustes de la persona pendientes de aplicar (se aplican al cortar el paso actual). */ ajustes: string[] } = {
           bitacora,
@@ -834,6 +845,7 @@ export class Nucleo {
         let reanudaciones = 0
         const maxReanudar = maxReanudarBloqueo()
         let saturaciones = 0
+        let perdida = false
         const maxSaturaciones = maxReanudarSaturacion()
         // El CLI descarta EN SILENCIO un mensaje cuyo `uuid` ya vio (ni salida ni error): reenviar el mismo id en una continuación
         // automática o al cambiar de cuenta dejaba el turno esperando para siempre. Solo el primer envío lleva el id del mensaje.
@@ -886,8 +898,21 @@ export class Nucleo {
             senal: ctl.signal,
             alEvento: emitir,
             retenerFin: true,
-            omitirInicio: probadas.size > 1 || auto > 0 || rondasAjuste > 0 || reanudaciones > 0 || saturaciones > 0
+            omitirInicio: perdida || probadas.size > 1 || auto > 0 || rondasAjuste > 0 || reanudaciones > 0 || saturaciones > 0
           })
+          // El CLI ya no tiene esta conversación: ni llegó a leer el mensaje. Se sigue en una nueva con el resumen de lo que guardó la app;
+          // si no, cada mensaje de esta conversación fallaría para siempre con «No conversation found».
+          if (previa && !perdida && promptActual === prompt && SIN_CONVERSACION.test(r.resultado.error ?? '') && !ctl.signal.aborted) {
+            perdida = true
+            await this.sesionesCli.olvidar(sesionId)
+            if (!(await rotar('perdida'))) {
+              previa = undefined
+              prefijoPrompt = undefined
+              this.procesos.cerrar(sesionId)
+            }
+            prefijoPrompt = conContexto(prefijoPrompt)
+            continue
+          }
           idEnvio = randomUUID()
           // Una ejecución rechazada por el límite antes de hacer nada no deja conversación válida: no pisa la anterior. Si ya había
           // ejecutado herramientas, su transcripción SÍ vale (lo hecho está ahí): se guarda para seguir desde ese punto con otra cuenta.
@@ -989,7 +1014,7 @@ export class Nucleo {
               }
               // Esta cuenta nueva no comparte la caché de prompt de la que se agotó: sin resumen, reanudar le cuesta el contexto entero.
               const motivoFallo = previa ? decidirRotacion(meta, umbralesDeEntorno(), Date.now(), { cuenta }) : undefined
-              if (motivoFallo) await rotar(motivoFallo)
+              if (motivoFallo && (await rotar(motivoFallo))) prefijoPrompt = conContexto(prefijoPrompt)
               continue
             }
           }

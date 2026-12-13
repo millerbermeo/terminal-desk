@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DIR } from './proyectos'
 import { FALSO_POSITIVO_SERIALIZADO, PATRONES_SERIALIZADOS } from './core/guardrails/secretos'
@@ -250,6 +250,12 @@ export function archivosGuardia(): Record<string, string> {
   }
 }
 
+/** Pone la fecha de hoy a una carpeta de `sesiones/` que se reutiliza: `limpiarSesiones` borra las que llevan semanas sin usarse. */
+export async function tocarCarpeta(dir: string): Promise<void> {
+  const ahora = new Date()
+  await utimes(dir, ahora, ahora).catch(() => undefined)
+}
+
 /**
  * Escribe un plugin en `<base>/<prefijo>-<hash>/` (inmutable por contenido: si ya existe, se reutiliza; se crea en un temporal y se
  * renombra, así dos procesos a la vez no se pisan). Lanza si no puede.
@@ -259,6 +265,7 @@ export async function materializarPlugin(prefijo: string, archivos: Record<strin
   const dir = join(base, `${prefijo}-${hash}`)
   try {
     await stat(join(dir, '.claude-plugin', 'plugin.json'))
+    await tocarCarpeta(dir)
     return dir
   } catch {
     /* hay que generarlo */

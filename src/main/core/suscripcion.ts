@@ -288,6 +288,11 @@ export class SesionesCli {
     return (await this.leer())[sesionId]
   }
 
+  /** Sesiones del CLI de todas las conversaciones. */
+  async todas(): Promise<string[]> {
+    return [...new Set(Object.values(await this.leer()))]
+  }
+
   guardar(sesionId: string, claudeId: string): Promise<void> {
     return this.cambiar((datos) => {
       if (datos[sesionId] === claudeId) return false

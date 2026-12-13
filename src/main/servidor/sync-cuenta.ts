@@ -18,7 +18,8 @@ export interface DocLocal {
 export interface FuenteCuenta {
   /** ¿Es esta fuente la dueña del documento? */
   maneja(id: string): boolean
-  listar(): Promise<Map<string, DocLocal>>
+  /** `null` = está aquí pero no se pudo leer (dañado, sin permiso). No es un borrado: no se quita de la cuenta. */
+  listar(): Promise<Map<string, DocLocal | null>>
   /**
    * `data` `null` = se borró en otro equipo. Devuelve `false` si la persona rechazó el cambio (aquí queda lo que había, y eso no se
    * sube) y `'pendiente'` si aún no contestó: se vuelve a ofrecer en la siguiente pasada sin frenar lo demás.
@@ -52,6 +53,8 @@ export interface ResumenSync {
 }
 
 export const hashDe = (v: unknown): string => createHash('sha1').update(JSON.stringify(v)).digest('hex')
+
+const noExiste = (err: unknown): boolean => (err as NodeJS.ErrnoException).code === 'ENOENT'
 
 async function escribirAtomico(ruta: string, contenido: string): Promise<void> {
   await mkdir(dirname(ruta), { recursive: true })
@@ -103,7 +106,14 @@ export class SincronizadorCuenta {
     const r = await this.cliente.get<{ cursor: number; docs: DocRemoto[] }>(`/me/docs${desde}`)
     const remotos = new Map(r.docs.filter((d) => ID_DOC_CUENTA.test(d.id)).map((d) => [d.id, d]))
     const locales = new Map<string, DocLocal>()
-    for (const f of this.fuentes) for (const [id, d] of await f.listar()) if (ID_DOC_CUENTA.test(id)) locales.set(id, d)
+    const ilegibles = new Set<string>()
+    for (const f of this.fuentes) {
+      for (const [id, d] of await f.listar()) {
+        if (!ID_DOC_CUENTA.test(id)) continue
+        if (d) locales.set(id, d)
+        else ilegibles.add(id)
+      }
+    }
     const estado: Estado = previo ?? { docs: {} }
     const esperaban = new Set(previo?.pendientes)
     const pendientes: string[] = []
@@ -115,7 +125,7 @@ export class SincronizadorCuenta {
       const l = locales.get(id)
       const e = estado.docs[id]
       const hashLocal = l ? hashDe(l.data) : null
-      const cambioLocal = l ? !e || e.hash !== hashLocal : !!e && e.hash !== null
+      const cambioLocal = l ? !e || e.hash !== hashLocal : !!e && e.hash !== null && !ilegibles.has(id)
       const cambioRemoto = !!rem && (!e || rem.updatedAt > e.updatedAt)
       let ganaRemoto = cambioRemoto && !cambioLocal
       if (cambioRemoto && cambioLocal) ganaRemoto = primera || esperaban.has(id) || rem!.updatedAt >= (l?.mtime ?? 0)
@@ -268,14 +278,15 @@ export class FuenteArchivos implements FuenteCuenta {
     return !id.startsWith('tareas')
   }
 
-  async listar(): Promise<Map<string, DocLocal>> {
-    const salida = new Map<string, DocLocal>()
+  async listar(): Promise<Map<string, DocLocal | null>> {
+    const salida = new Map<string, DocLocal | null>()
     const candidatos = ['preferencias.json', 'proveedores.json', 'mcp.json']
     for (const carpeta of ['memoria', 'permisos', 'ajustes']) {
       try {
         for (const n of await readdir(join(this.dir, carpeta))) if (n.endsWith('.json')) candidatos.push(`${carpeta}/${n}`)
-      } catch {
-        // la carpeta aún no existe
+      } catch (err) {
+        // Sin carpeta no hay nada. Con otro error no se sigue: todo lo que contiene parecería borrado aquí.
+        if (!noExiste(err)) throw err
       }
     }
     for (const id of candidatos) {
@@ -284,9 +295,9 @@ export class FuenteArchivos implements FuenteCuenta {
         const ruta = join(this.dir, id)
         const [texto, info] = await Promise.all([readFile(ruta, 'utf8'), stat(ruta)])
         const data = sinClaves(id, JSON.parse(texto))
-        if (data && typeof data === 'object' && !Array.isArray(data)) salida.set(id, { data, mtime: Math.floor(info.mtimeMs) })
-      } catch {
-        // no existe o no es JSON válido: no se sube
+        salida.set(id, data && typeof data === 'object' && !Array.isArray(data) ? { data, mtime: Math.floor(info.mtimeMs) } : null)
+      } catch (err) {
+        if (!noExiste(err)) salida.set(id, null)
       }
     }
     return salida

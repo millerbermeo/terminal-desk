@@ -223,8 +223,8 @@ function Linea({ e, todos, raiz }: { e: EventoAgente; todos: EventoAgente[]; rai
       return (
         <div className="ag-nota">
           ♻ Conversación continuada en una sesión nueva con un resumen
-          {e.motivo === 'contexto' ? ` (el contexto llegó a ${Math.round(e.tokensAntes / 1000)} k tokens)` : e.motivo === 'imagenes' ? ` (había ${e.imagenes} imágenes en el contexto)` : e.motivo === 'modelo' ? ' (cambiaste de modelo: la caché del contexto es por modelo)' : e.motivo === 'cuenta' ? ' (cambiaste de cuenta: la caché del contexto es por cuenta)' : ' (la caché del contexto caducó tras un rato sin usarla)'}
-          {e.conModelo ? '' : ' — resumen básico: el modelo no respondió'}. Así cada mensaje gasta muchos menos tokens.
+          {e.motivo === 'contexto' ? ` (el contexto llegó a ${Math.round(e.tokensAntes / 1000)} k tokens)` : e.motivo === 'imagenes' ? ` (había ${e.imagenes} imágenes en el contexto)` : e.motivo === 'modelo' ? ' (cambiaste de modelo: la caché del contexto es por modelo)' : e.motivo === 'cuenta' ? ' (cambiaste de cuenta: la caché del contexto es por cuenta)' : e.motivo === 'perdida' ? ' (Claude Code ya no conservaba la anterior: borra las que llevan semanas sin usarse)' : ' (la caché del contexto caducó tras un rato sin usarla)'}
+          {e.conModelo ? '' : ' — resumen básico: el modelo no respondió'}.{e.motivo === 'perdida' ? '' : ' Así cada mensaje gasta muchos menos tokens.'}
         </div>
       )
     case 'aviso_consumo':

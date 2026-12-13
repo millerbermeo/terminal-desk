@@ -61,6 +61,20 @@ describe('recursosDeCarpeta', () => {
     await writeFile(join(tmp, '.claude', 'skills', 'commit', 'SKILL.md'), '---\nname: commit\ndescription: "Úsala al escribir mensajes de commit"\n---\n')
     expect(await recursosDeCarpeta(tmp)).toEqual({ skills: true, lista: [{ nombre: 'commit', descripcion: 'Úsala al escribir mensajes de commit' }] })
   })
+
+  it('lee las descripciones en varias líneas (>-, | o sangradas)', async () => {
+    const casos: Record<string, string> = {
+      a: 'description: >-\n  Úsala al revisar\n  una migración.\nname: a',
+      b: 'name: b\ndescription: |\n  Úsala al desplegar.\n\n  Nunca los viernes.',
+      c: 'name: c\ndescription: Úsala al tocar\n  el chat\nlicense: MIT'
+    }
+    for (const [n, cabecera] of Object.entries(casos)) {
+      await mkdir(join(tmp, '.claude', 'skills', n), { recursive: true })
+      await writeFile(join(tmp, '.claude', 'skills', n, 'SKILL.md'), `---\n${cabecera}\n---\n`)
+    }
+    const { lista } = await recursosDeCarpeta(tmp)
+    expect(Object.fromEntries(lista!.map((r) => [r.nombre, r.descripcion]))).toEqual({ a: 'Úsala al revisar una migración.', b: 'Úsala al desplegar. Nunca los viernes.', c: 'Úsala al tocar el chat' })
+  })
 })
 
 describe('guiaRecursos', () => {

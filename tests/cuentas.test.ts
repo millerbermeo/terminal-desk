@@ -142,6 +142,22 @@ describe('almacén de cuentas', () => {
 })
 
 describe('llevarSesion', () => {
+  it('al volver a una cuenta lleva lo que se avanzó en la otra, no reanuda su copia vieja', async () => {
+    const a = await mkdtemp(join(tmpdir(), 'cfg-a-'))
+    const b = await mkdtemp(join(tmpdir(), 'cfg-b-'))
+    const en = (raiz: string, proyecto = '-proy') => join(raiz, 'projects', proyecto, 's1.jsonl')
+    await tocar(en(a), '{"n":1}\n')
+    await llevarSesion('s1', b, [a, b])
+    await writeFile(en(b), '{"n":1}\n{"n":2}\n') // sigue con la cuenta B
+    expect(await llevarSesion('s1', a, [a, b])).toBe(true)
+    expect(await readFile(en(a), 'utf8')).toContain('"n":2')
+    // la misma sesión en dos carpetas de proyecto: cuenta la más avanzada, y en su carpeta
+    await tocar(en(b, '-antigua'), '{"n":1}\n')
+    await writeFile(en(b), '{"n":1}\n{"n":2}\n{"n":3}\n')
+    await llevarSesion('s1', a, [a, b])
+    expect(await readFile(en(a), 'utf8')).toContain('"n":3')
+  })
+
   it('copia el archivo de la conversación (y su carpeta) a la otra cuenta, y es idempotente', async () => {
     const a = await mkdtemp(join(tmpdir(), 'cfg-a-'))
     const b = await mkdtemp(join(tmpdir(), 'cfg-b-'))
@@ -302,5 +318,32 @@ describe('Nucleo: varias cuentas de suscripción', () => {
     await nucleo.cuentaActivar('principal')
     await ejecutar(nucleo, 's3', 'continúa')
     expect((await lineasVolcado()).at(-1)).toMatchObject({ dir: principal, reanuda: 'cli-medias', sesionOk: true })
+  })
+
+  it('si el CLI ya no tiene la conversación, sigue en una nueva con el resumen en vez de fallar para siempre', async () => {
+    const nucleo = new Nucleo()
+    await nucleo.cuentaActivar('principal')
+    await nucleo.cuentaCambioAutomatico(false)
+    await nucleo.sesiones.guardarTranscripcion('s9', [{ prompt: 'usa tabuladores', modo: 'chat', destino: 'P', raiz: 'asistente', eventos: [{ ejecucionId: 'x', agente: 'asistente', profundidad: 0, tipo: 'texto', texto: 'De acuerdo, tabuladores.' }], estado: 'completado', proyectoId: 'p1' }], 'p1')
+    await writeFile(join(home, '.odesk-agent', 'sesiones-cli.json'), JSON.stringify({ s9: 'borrada-por-el-cli' }))
+    const antes = (await lineasVolcado()).length
+    const eventos = await ejecutar(nucleo, 's9', 'sigue')
+    expect(eventos.find((e) => e.tipo === 'fin')).toMatchObject({ resultado: { estado: 'completado' } })
+    expect(eventos.filter((e) => e.tipo === 'inicio')).toHaveLength(1)
+    expect(eventos.find((e) => e.tipo === 'contexto_compactado')).toMatchObject({ motivo: 'perdida' })
+    const llamadas = (await lineasVolcado()).slice(antes).filter((l) => l.entrada.includes('sigue'))
+    expect(llamadas.map((l) => l.reanuda)).toEqual(['borrada-por-el-cli', null])
+    expect(llamadas[1]!.entrada).toContain('tabuladores')
+    expect(JSON.parse(await readFile(join(home, '.odesk-agent', 'sesiones-cli.json'), 'utf8')).s9).toBe('cli-1')
+  })
+
+  it('quitar una cuenta no se lleva las conversaciones que solo estaban en ella', async () => {
+    const nucleo = new Nucleo()
+    await nucleo.cuentaAgregar('Temporal')
+    const temporal = (await nucleo.cuentaEstado()).cuentas.find((c) => c.nombre === 'Temporal')!
+    await tocar(join(home, '.odesk-agent', 'cuentas', temporal.id, 'projects', '-proy', 'solo-aqui.jsonl'), '{"n":1}\n')
+    await writeFile(join(home, '.odesk-agent', 'sesiones-cli.json'), JSON.stringify({ s10: 'solo-aqui' }))
+    await nucleo.cuentaQuitar(temporal.id)
+    expect(await readFile(join(home, '.claude', 'projects', '-proy', 'solo-aqui.jsonl'), 'utf8')).toContain('"n":1')
   })
 })

@@ -35,6 +35,13 @@ let fantasma = false
 let satura = 0 // turnos seguidos que se cortan por contexto saturado
 anota({ arranque: true, reanuda, args: a, env: { checkpoints: process.env.CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING } })
 
+// Como el CLI real: si ya no tiene la conversación lo dice al arrancar, sin leer nada, y sale.
+if (reanuda === 'borrada') {
+  l({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 0, session_id: reanuda, usage: {}, modelUsage: {}, errors: ['No conversation found with session ID: ' + reanuda] })
+  process.stderr.write('No conversation found with session ID: ' + reanuda + '\\n')
+  process.exit(1)
+}
+
 // Consulta de un solo uso (resumen/título): JSON y fin.
 if (a.includes('--no-session-persistence')) {
   let t = ''
@@ -212,6 +219,19 @@ describe('proceso persistente del CLI', () => {
     expect(l[0]!.env?.checkpoints).toBe('true')
     expect(l[0]!.args).toEqual(expect.arrayContaining(['--input-format', 'stream-json', '--permission-prompt-tool', 'stdio', '--tools']))
     pool.cerrarTodos()
+  })
+
+  it('una conversación que el CLI ya borró sigue en una nueva, con un solo intento de reanudar', async () => {
+    await writeFile(volcado, '')
+    await writeFile(join(home, '.odesk-agent', 'sesiones-cli.json'), JSON.stringify({ vieja: 'borrada' }))
+    process.env.ODESK_SIN_TITULO = '1' // el título se pide por detrás y su arranque se colaría en la prueba siguiente
+    const nucleo = new Nucleo()
+    nucleos.push(nucleo)
+    const eventos: EventoAgente[] = []
+    await new Promise<void>((ok) => void nucleo.ejecutar({ prompt: 'sigue con aquello', proyectoId: 'p1', sesionId: 'vieja' }, (e) => (eventos.push(e), e.tipo === 'fin' && ok())))
+    expect(eventos.find((e) => e.tipo === 'fin')).toMatchObject({ resultado: { estado: 'completado' } })
+    expect((await lineas()).filter((x) => x.arranque && x.args?.includes('--input-format')).map((x) => x.reanuda)).toEqual(['borrada', null])
+    delete process.env.ODESK_SIN_TITULO
   })
 
   it('un cambio de configuración lanza otro proceso y reanuda la sesión', async () => {

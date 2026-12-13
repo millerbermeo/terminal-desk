@@ -121,6 +121,27 @@ describe('Caveman ligero y ajustes del usuario', () => {
     expect(await readdir(ligera)).not.toContain('agents')
   })
 
+  it('al actualizar se conserva el ligero que usan las sesiones en marcha, y pedirlo a la vez da siempre el ligero', async () => {
+    let remoto = SHA1
+    const g = new GestorCaveman({ dir: tmp, git: gitFalso(() => remoto), inicioClaude: join(tmp, 'x.json') })
+    const preparar = async (): Promise<void> => {
+      const completa = (await g.rutaPlugin())!
+      await writeFile(join(completa, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'caveman', hooks: { SessionStart: [1] } }))
+      await mkdir(join(completa, 'src', 'hooks'), { recursive: true })
+      await mkdir(join(completa, 'skills', 'caveman'), { recursive: true })
+    }
+    await g.actualizar()
+    await preparar()
+    const ligeros = await Promise.all([1, 2, 3, 4].map(() => g.rutaPluginLigero()))
+    const viejo = join(tmp, 'caveman', `ligero-${SHA1.slice(0, 12)}`)
+    expect(new Set(ligeros)).toEqual(new Set([viejo]))
+    remoto = SHA2
+    await g.actualizar()
+    await preparar()
+    await g.rutaPluginLigero()
+    expect((await readdir(join(tmp, 'caveman'))).filter((n) => n.startsWith('ligero-')).sort()).toEqual([`ligero-${SHA1.slice(0, 12)}`, `ligero-${SHA2.slice(0, 12)}`])
+  })
+
   it('detecta si los ajustes ya activan Caveman', async () => {
     const { cavemanEnAjustes } = await import('../src/main/caveman')
     const w = (o: unknown) => writeFile(join(tmp, 'settings.json'), JSON.stringify(o))

@@ -112,6 +112,7 @@ export class GestorCaveman {
       await rename(tmp, destino)
       return destino
     } catch (err) {
+      if (await esPlugin(destino)) return destino // otra terminal lo creó a la vez: vale el suyo
       console.error('Caveman ligero no se pudo generar, se usa el completo:', err)
       return completa
     } finally {
@@ -200,7 +201,7 @@ export class GestorCaveman {
       if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('Commit no válido')
       if (!(await esPlugin(tmp))) throw new Error('El repositorio no trae .claude-plugin/plugin.json')
       await rm(join(tmp, '.git'), { recursive: true, force: true }) // la copia es de solo lectura: sin historial
-        const destino = join(this.raiz, carpetaDe(sha))
+      const destino = join(this.raiz, carpetaDe(sha))
       if (await existe(destino)) await rm(tmp, { recursive: true, force: true })
       else await rename(tmp, destino)
       return sha
@@ -222,7 +223,9 @@ export class GestorCaveman {
         .sort((a, b) => b.t - a.t)
         .slice(VERSIONES_A_CONSERVAR - 1)
       for (const v of sobran) await rm(join(this.raiz, v.n), { recursive: true, force: true })
-      for (const n of await readdir(this.raiz)) if (n.startsWith('ligero-') && !n.includes('.tmp-') && n !== `ligero-${carpetaDe(vigente).slice(2)}`) await rm(join(this.raiz, n), { recursive: true, force: true })
+      // El ligero es el que usan las terminales y el Asistente: se conserva mientras se conserve su versión.
+      const quedan = new Set([carpetaDe(vigente), ...versiones.map((v) => v.n).filter((n) => !sobran.some((v) => v.n === n))].map((n) => `ligero-${n.slice(2)}`))
+      for (const n of await readdir(this.raiz)) if (n.startsWith('ligero-') && !n.includes('.tmp-') && !quedan.has(n)) await rm(join(this.raiz, n), { recursive: true, force: true })
       for (const n of await readdir(this.raiz)) if (n.includes('.tmp-')) await rm(join(this.raiz, n), { recursive: true, force: true })
     } catch {
       // limpieza de cortesía

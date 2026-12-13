@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, join } from 'node:path'
-import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import type { BibliotecaAgentes, Recurso } from '@shared/modelos'
 import type { DestinoActivacion, ResultadoRecurso } from '@shared/ipc'
 import { activosDe, slug } from '@shared/agentes'
 import { DIR, esProyectoLocal, leerProyectos } from './proyectos'
 import { AJUSTES_CONSUMO, COMANDOS_BLOQUEADOS } from './core/suscripcion'
-import { pluginGuardia } from './guardia'
+import { pluginGuardia, tocarCarpeta } from './guardia'
 import { cavemanEnAjustes, pluginCavemanLigero } from './caveman'
 import { configMcpTareas } from './core/tareas/mcp-config'
 import { planClaudeMd } from './core/claude-md'
@@ -390,6 +390,7 @@ async function construirPlugin(proyectoId: string, conMcp = true): Promise<{ dir
   const dir = join(SESIONES, `${slug(proyecto.id) || 'proyecto'}-${hash}`)
   try {
     await stat(join(dir, '.claude-plugin', 'plugin.json'))
+    await tocarCarpeta(dir)
     return { dir, recursos } // ya generado con este mismo contenido
   } catch {
     // hay que generarlo
@@ -469,9 +470,7 @@ export async function argsClaudeMd(ruta: string): Promise<string> {
   const archAjustes = join(dir, 'ajustes.json')
   const archGuia = join(dir, 'guia.md')
   if (await stat(archGuia).catch(() => undefined)) {
-    // Ya existe: se refresca la fecha para que `limpiarSesiones` no la borre mientras se sigue usando.
-    const ahora = new Date()
-    await utimes(dir, ahora, ahora).catch(() => undefined)
+    await tocarCarpeta(dir)
   } else {
     const tmp = `${dir}.${randomUUID()}.tmp`
     await mkdir(tmp, { recursive: true })
@@ -514,7 +513,10 @@ async function cabeceraDe(archivo: string): Promise<{ name?: string; description
     const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(texto)
     if (!m) return {}
     const valor = (clave: string): string | undefined => {
-      const l = new RegExp(`^${clave}:[ \\t]*(.*)$`, 'm').exec(m[1]!)?.[1]?.trim()
+      const hallada = new RegExp(`^${clave}:[ \\t]*(.*)((?:\\r?\\n(?:[ \\t]+.*|[ \\t]*(?=\\r?\\n[ \\t])))*)`, 'm').exec(m[1]!)
+      if (!hallada) return undefined
+      // Las descripciones largas suelen ir en varias líneas (`>-`, `|` o sangradas): sin juntarlas, la guía decía «skill: >-».
+      const l = [hallada[1]!.trim().replace(/^[>|][+-]?\d*$/, ''), ...hallada[2]!.split('\n').map((x) => x.trim())].filter(Boolean).join(' ')
       if (!l) return undefined
       if (l.startsWith('"')) {
         try {

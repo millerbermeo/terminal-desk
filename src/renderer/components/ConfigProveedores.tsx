@@ -16,11 +16,17 @@ interface Props {
 
 export function ConfigProveedores({ proveedores, onProveedores }: Props) {
   const [modal, setModal] = useState<{ inicial?: ProveedorEstado } | null>(null)
+  const [error, setError] = useState('')
   const instalados = proveedores.filter((p) => p.disponible).length
 
   const eliminar = async (p: ProveedorEstado): Promise<void> => {
     if (!(await confirmar({ titulo: `Eliminar «${p.nombre}»`, etiqueta: 'Eliminar', texto: 'Deja de aparecer en el menú ✦ de los proyectos. Las terminales abiertas con él siguen funcionando.' }))) return
-    onProveedores(await window.api.proveedores.eliminar(p.id))
+    setError('')
+    try {
+      onProveedores(await window.api.proveedores.eliminar(p.id))
+    } catch (e) {
+      setError((e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+    }
   }
 
   return (
@@ -54,6 +60,11 @@ export function ConfigProveedores({ proveedores, onProveedores }: Props) {
         texto="Los CLIs que puedes lanzar en la terminal de cada proyecto."
         resumen={proveedores.length > 0 && `${instalados} de ${proveedores.length} instalados`}
       >
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
         {proveedores.length === 0 && <EstadoVacio variante="compacto" icono={<IconoChispa />} titulo="Sin proveedores" texto="Agrega uno para lanzar Claude Code, Codex, Gemini u otro CLI desde cada proyecto." />}
         {proveedores.map((p) => {
           const vars = Object.keys(p.env).length

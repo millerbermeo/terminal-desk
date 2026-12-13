@@ -114,6 +114,24 @@ describe('datos de la cuenta en la nube', () => {
     expect((await json(join(b.dir, 'proveedores.json')))[0].comando).toBe('mi-ia --lento')
   })
 
+  it('un archivo que no se puede leer no es un borrado: no se quita de la cuenta ni de los demás equipos', async () => {
+    const a = await equipo(nube)
+    const b = await equipo(nube)
+    const lista = [{ id: 'p1', nombre: 'Propio', comando: 'mi-ia', env: {} }]
+    await escribir(join(a.dir, 'proveedores.json'), lista)
+    await a.sync.sincronizar()
+    await b.sync.sincronizar()
+    await writeFile(join(a.dir, 'proveedores.json'), '[{ "id": "p1", "nom') // a medio escribir, o dañado
+    await a.sync.sincronizar()
+    await b.sync.sincronizar()
+    expect((await json(join(b.dir, 'proveedores.json'))).map((p: { id: string }) => p.id)).toEqual(['p1'])
+    // y si la cuenta trae algo nuevo, el archivo dañado se repara con ello
+    await escribir(join(b.dir, 'proveedores.json'), [...lista, { id: 'p2', nombre: 'Otro', comando: 'claude', env: {} }], Date.now() + 5000)
+    await b.sync.sincronizar()
+    await a.sync.sincronizar()
+    expect((await json(join(a.dir, 'proveedores.json'))).map((p: { id: string }) => p.id)).toEqual(['p1', 'p2'])
+  })
+
   it('rechazar en un equipo nuevo no sube su lista por defecto encima de la de la cuenta', async () => {
     const a = await equipo(nube)
     const b = await equipo(nube, async () => false)
