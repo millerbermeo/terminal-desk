@@ -45,6 +45,7 @@ import { type CredencialesSesion, type EstadoSesion, type NombreOperacionCuenta,
 import { cambiarPerfil } from './perfiles'
 import { Boveda } from './servidor/boveda'
 import { seccionesSecretas } from './servidor/secretos'
+import { pasadaUnica } from './servidor/pasadas'
 import { FuenteArchivos, FuenteTareas, SincronizadorCuenta } from './servidor/sync-cuenta'
 import { DIR, MIGRACION_DATOS, rutasLocales, agregarProyectos, carpetaDeProyecto, cambiarCarpetaProyecto, cambiarModo, enlazarCarpetaExistente, fijarEquipoActual, migrarProyectosLocales, crearGrupo, eliminarGrupo, eliminarProyecto, moverProyectoAGrupo, renombrarGrupo, renombrarProyecto, leerProyectos, proyectosSinCarpeta, sugerirRutas, validarRuta } from './proyectos'
 import { configurarMcpTareas } from './core/tareas/mcp-config'
@@ -550,17 +551,15 @@ const syncCuenta = new SincronizadorCuenta(servidor, join(DIR, 'sync-cuenta.json
       if (id === 'preferencias.json') nucleo.preferencias.olvidarCache()
     },
     async (cambios) => {
-      const r = await dialog.showMessageBox({
-        type: 'warning',
-        title: 'Cambios de comandos desde tu cuenta',
-        message: 'Otro equipo o el servidor de tu cuenta quiere añadir o cambiar comandos que se ejecutarían en este equipo.',
-        detail: cambios.slice(0, 15).join('\n') + (cambios.length > 15 ? `\n… y ${cambios.length - 15} más` : '') + '\n\nAplícalos solo si los reconoces.',
-        buttons: ['Rechazar', 'Aplicar'],
-        defaultId: 0,
-        cancelId: 0
+      if (!principal || principal.isDestroyed()) return undefined // sin ventana no se puede preguntar: no es un rechazo
+      const r = await preguntarEnOdesk({
+        mensaje: 'Otro equipo o el servidor de tu cuenta quiere añadir o cambiar comandos que se ejecutarían en este equipo.',
+        detalle: cambios.slice(0, 15).join('\n') + (cambios.length > 15 ? `\n… y ${cambios.length - 15} más` : '') + '\n\nAplícalos solo si los reconoces.',
+        botones: ['Rechazar', 'Aplicar']
       })
-      return r.response === 1
-    }
+      return r === 1
+    },
+    () => void sincronizarCuenta(true)
   ),
   new FuenteTareas(nucleo.tareas)
 ])
@@ -944,23 +943,24 @@ const monitorConexion = new MonitorConexion(
 let bucleCuenta: NodeJS.Timeout | undefined
 const CADA_MS = 30_000
 
-let pasadaEnCurso: Promise<{ ok: boolean; mensaje: string }> | undefined
 /** Hay un cambio o un inicio de sesión en marcha: no se sincroniza hasta tener los datos locales de la cuenta que entra. */
 let cambiandoCuenta = false
 
 /**
  * Una pasada: datos de la cuenta (crean proveedores y servidores MCP), sus claves, y los cambios de los proyectos. Nunca lanza. Si ya hay
  * una en marcha (el bucle, el botón «Sincronizar» y el cierre pueden coincidir; con muchos proyectos una pasada supera los 30 s) se
- * espera a esa: dos a la vez subirían la bóveda sobre la misma versión y bajarían dos veces lo mismo.
+ * espera a esa: dos a la vez subirían la bóveda sobre la misma versión y bajarían dos veces lo mismo. Con `completa` se espera a una
+ * que empiece después de esta llamada (`pasadaUnica`).
  */
-function sincronizarCuenta(): Promise<{ ok: boolean; mensaje: string }> {
-  // Mientras se cambia de cuenta el token ya es el nuevo pero los datos locales aún son de la anterior: subirlos mezclaría las dos cuentas.
-  if (cambiandoCuenta) return Promise.resolve({ ok: false, mensaje: 'Cambiando de cuenta…' })
-  pasadaEnCurso ??= pasadaCuenta().finally(() => (pasadaEnCurso = undefined))
-  return pasadaEnCurso
+function sincronizarCuenta(completa = false): Promise<{ ok: boolean; mensaje: string }> {
+  return pasadasCuenta.pasar(completa)
 }
+const pasadasCuenta = pasadaUnica(pasadaCuenta)
 
 async function pasadaCuenta(): Promise<{ ok: boolean; mensaje: string }> {
+  // Mientras se cambia de cuenta el token ya es el nuevo pero los datos locales aún son de la anterior: subirlos mezclaría las dos
+  // cuentas. Se mira aquí (no al pedirla): una pasada encolada puede empezar justo cuando ya se está cambiando.
+  if (cambiandoCuenta) return { ok: false, mensaje: 'Cambiando de cuenta…' }
   try {
     const r = await syncCuenta.sincronizar()
     const b = await boveda.sincronizar()
@@ -1038,7 +1038,7 @@ async function conSesion(entrar: () => Promise<EstadoSesion>): Promise<Resultado
   if (habiaSesion) {
     cambiandoCuenta = true
     detenerBucleCuenta()
-    await pasadaEnCurso?.catch(() => undefined)
+    await pasadasCuenta.terminar()
   }
   let estado: EstadoSesion
   try {
@@ -1112,7 +1112,7 @@ async function operarCuenta(op: NombreOperacionCuenta, e: Record<string, unknown
     case 'cerrarOtros':
       return servidor.cerrarOtros()
     case 'sincronizar':
-      return sincronizarCuenta()
+      return sincronizarCuenta(true)
     case 'bovedaEstado':
       return conBoveda(async () => undefined)
     case 'bovedaCrear':
@@ -1483,7 +1483,7 @@ app.on('before-quit', (e) => {
     sincronizadoAlSalir = true
     detenerBucleCuenta()
     // Las compilaciones en marcha se cancelan y se espera a que restauren eas.json y limpien (máx. 15 s).
-    void Promise.all([Promise.race([Promise.all([nucleo.sync.vaciar(), sincronizarCuenta()]), new Promise((r) => setTimeout(r, 3000))]), compilaciones.cerrar(15_000), videos.cerrar()])
+    void Promise.all([Promise.race([Promise.all([nucleo.sync.vaciar(), sincronizarCuenta(true)]), new Promise((r) => setTimeout(r, 3000))]), compilaciones.cerrar(15_000), videos.cerrar()])
       .catch(() => undefined)
       .finally(() => app.quit())
     return

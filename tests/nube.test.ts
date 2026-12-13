@@ -72,7 +72,7 @@ async function escribir(ruta: string, v: unknown, mtime?: number): Promise<void>
 }
 
 /** Un «equipo»: su carpeta de datos, su servicio de tareas y su sincronizador. */
-async function equipo(nube: NubeFalsa, confirmar?: (cambios: string[]) => Promise<boolean>) {
+async function equipo(nube: NubeFalsa, confirmar?: (cambios: string[]) => Promise<boolean | undefined>) {
   const dir = await carpeta()
   const tareas = new ServicioTareas(new AlmacenJson<Documento>(join(dir, 'tareas'), 0o600), { proyectos: async () => ({ grupos: [], proyectos: [] }) })
   const sync = new SincronizadorCuenta(nube.cliente(), join(dir, 'sync-cuenta.json'), [new FuenteArchivos(dir, undefined, confirmar), new FuenteTareas(tareas)])
@@ -99,7 +99,8 @@ describe('datos de la cuenta en la nube', () => {
     await escribir(join(a.dir, 'mcp.json'), { servidores: { s: { comando: 'node', args: ['x.js'], env: {}, deshabilitado: false, riesgo: 'ejecucion' } } })
     await escribir(join(b.dir, 'proveedores.json'), [{ id: 'p1', nombre: 'Propio', comando: 'claude', env: {} }])
     await a.sync.sincronizar()
-    await b.sync.sincronizar()
+    await b.sync.sincronizar() // pregunta
+    await b.sync.sincronizar() // ya respondida: se resuelve
     expect(preguntas.flat().sort()).toEqual(['Proveedor «Propio»: mi-ia --rapido', 'Servidor MCP «s»: node x.js'])
     expect((await json(join(b.dir, 'proveedores.json')))[0].comando).toBe('claude') // rechazado: queda lo local
     await expect(readFile(join(b.dir, 'mcp.json'))).rejects.toThrow()
@@ -109,7 +110,50 @@ describe('datos de la cuenta en la nube', () => {
     await escribir(join(a.dir, 'proveedores.json'), [{ id: 'p1', nombre: 'Propio', comando: 'mi-ia --lento', env: {} }], Date.now() + 5000)
     await a.sync.sincronizar()
     await b.sync.sincronizar()
+    await b.sync.sincronizar()
     expect((await json(join(b.dir, 'proveedores.json')))[0].comando).toBe('mi-ia --lento')
+  })
+
+  it('rechazar en un equipo nuevo no sube su lista por defecto encima de la de la cuenta', async () => {
+    const a = await equipo(nube)
+    const b = await equipo(nube, async () => false)
+    await escribir(join(a.dir, 'proveedores.json'), [{ id: 'claude', nombre: 'Claude', comando: 'claude', env: {} }, { id: 'p1', nombre: 'Propio', comando: 'mi-ia', env: {} }])
+    await a.sync.sincronizar()
+    await escribir(join(b.dir, 'proveedores.json'), [{ id: 'claude', nombre: 'Claude', comando: 'claude', env: {} }], Date.now() + 60_000) // recién instalado: más nuevo
+    for (let i = 0; i < 3; i++) await b.sync.sincronizar()
+    await a.sync.sincronizar()
+    expect((await json(join(a.dir, 'proveedores.json'))).map((p: { id: string }) => p.id)).toEqual(['claude', 'p1'])
+    expect((await json(join(b.dir, 'proveedores.json'))).map((p: { id: string }) => p.id)).toEqual(['claude'])
+    // lo que B cambie después sí viaja
+    await escribir(join(b.dir, 'proveedores.json'), [{ id: 'claude', nombre: 'Claude de B', comando: 'claude', env: {} }], Date.now() + 120_000)
+    await b.sync.sincronizar()
+    await a.sync.sincronizar()
+    expect((await json(join(a.dir, 'proveedores.json')))[0].nombre).toBe('Claude de B')
+  })
+
+  it('con la pregunta sin contestar se sincroniza lo demás, y al aceptarla se aplica', async () => {
+    const a = await equipo(nube)
+    let contestar: (ok: boolean | undefined) => void = () => undefined
+    let preguntas = 0
+    const b = await equipo(nube, () => (preguntas++, new Promise((r) => (contestar = r))))
+    await escribir(join(a.dir, 'proveedores.json'), [{ id: 'p1', nombre: 'Propio', comando: 'mi-ia', env: {} }])
+    await escribir(join(a.dir, 'memoria', 'global.json'), { entradas: [{ titulo: 'usa pnpm' }] })
+    await a.sync.sincronizar()
+    await escribir(join(b.dir, 'proveedores.json'), [{ id: 'claude', nombre: 'Claude', comando: 'claude', env: {} }], Date.now() + 60_000)
+    await b.sync.sincronizar() // no se queda esperando a la persona
+    expect(await json(join(b.dir, 'memoria', 'global.json'))).toEqual({ entradas: [{ titulo: 'usa pnpm' }] })
+    await b.sync.sincronizar()
+    expect(preguntas).toBe(1) // una sola pregunta abierta
+    expect(nube.docs.get('proveedores.json')?.data).toEqual({ lista: [{ id: 'p1', nombre: 'Propio', comando: 'mi-ia', env: {} }] })
+    contestar(undefined) // no se pudo preguntar (sin ventana): se vuelve a preguntar
+    await new Promise((r) => setImmediate(r))
+    await b.sync.sincronizar()
+    expect(preguntas).toBe(2)
+    contestar(true)
+    await new Promise((r) => setImmediate(r))
+    await b.sync.sincronizar()
+    expect((await json(join(b.dir, 'proveedores.json')))[0].comando).toBe('mi-ia')
+    expect(preguntas).toBe(2)
   })
 
   it('memoria, permisos y preferencias de un equipo llegan al otro; los borrados también', async () => {

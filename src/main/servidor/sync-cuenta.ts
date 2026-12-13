@@ -19,9 +19,11 @@ export interface FuenteCuenta {
   /** ¿Es esta fuente la dueña del documento? */
   maneja(id: string): boolean
   listar(): Promise<Map<string, DocLocal>>
-  /** `null` = se borró en otro equipo. */
-  /** Devuelve `false` si no se aplicó (p. ej. el usuario rechazó el cambio): el documento queda como estaba y no se da por sincronizado. */
-  aplicar(id: string, data: Record<string, unknown> | null): Promise<void | false>
+  /**
+   * `data` `null` = se borró en otro equipo. Devuelve `false` si la persona rechazó el cambio (aquí queda lo que había, y eso no se
+   * sube) y `'pendiente'` si aún no contestó: se vuelve a ofrecer en la siguiente pasada sin frenar lo demás.
+   */
+  aplicar(id: string, data: Record<string, unknown> | null): Promise<void | false | 'pendiente'>
 }
 
 interface DocRemoto {
@@ -36,6 +38,8 @@ interface Estado {
   docs: Record<string, { hash: string | null; updatedAt: number }>
   /** Cursor del servidor de la última pasada: la siguiente pide solo lo que cambió después. */
   cursor?: number
+  /** Documentos que llegaron y esperan a que la persona conteste: hasta entonces manda lo del servidor y no se sube lo de aquí. */
+  pendientes?: string[]
 }
 
 /** Margen al pedir «desde el cursor»: cubre lo que se guardó mientras se respondía la pasada anterior (repetirlo no hace daño). */
@@ -74,7 +78,7 @@ export class SincronizadorCuenta {
   private async leerEstado(): Promise<Estado | undefined> {
     try {
       const e = JSON.parse(await readFile(this.archivoEstado, 'utf8')) as Partial<Estado>
-      return { docs: e.docs ?? {}, ...(typeof e.cursor === 'number' ? { cursor: e.cursor } : {}) }
+      return { docs: e.docs ?? {}, ...(typeof e.cursor === 'number' ? { cursor: e.cursor } : {}), ...(Array.isArray(e.pendientes) ? { pendientes: e.pendientes } : {}) }
     } catch {
       return undefined
     }
@@ -101,6 +105,8 @@ export class SincronizadorCuenta {
     const locales = new Map<string, DocLocal>()
     for (const f of this.fuentes) for (const [id, d] of await f.listar()) if (ID_DOC_CUENTA.test(id)) locales.set(id, d)
     const estado: Estado = previo ?? { docs: {} }
+    const esperaban = new Set(previo?.pendientes)
+    const pendientes: string[] = []
 
     for (const id of new Set([...remotos.keys(), ...locales.keys(), ...Object.keys(estado.docs)])) {
       const fuente = this.fuenteDe(id)
@@ -112,7 +118,7 @@ export class SincronizadorCuenta {
       const cambioLocal = l ? !e || e.hash !== hashLocal : !!e && e.hash !== null
       const cambioRemoto = !!rem && (!e || rem.updatedAt > e.updatedAt)
       let ganaRemoto = cambioRemoto && !cambioLocal
-      if (cambioRemoto && cambioLocal) ganaRemoto = primera || rem!.updatedAt >= (l?.mtime ?? 0)
+      if (cambioRemoto && cambioLocal) ganaRemoto = primera || esperaban.has(id) || rem!.updatedAt >= (l?.mtime ?? 0)
 
       if (ganaRemoto) {
         const datos = rem!.deleted ? null : rem!.data
@@ -120,7 +126,17 @@ export class SincronizadorCuenta {
           estado.docs[id] = { hash: null, updatedAt: rem!.updatedAt }
           continue
         }
-        if ((await fuente.aplicar(id, datos)) === false) continue
+        const aplicado = await fuente.aplicar(id, datos)
+        if (aplicado === 'pendiente') {
+          pendientes.push(id)
+          continue
+        }
+        if (aplicado === false) {
+          // Rechazado: lo de aquí queda como conocido. Si se dejara sin anotar, la siguiente pasada lo tomaría por un cambio local y lo
+          // subiría encima de lo de la cuenta (un equipo nuevo borraba así los proveedores de los demás).
+          estado.docs[id] = { hash: hashLocal, updatedAt: rem!.updatedAt }
+          continue
+        }
         estado.docs[id] = { hash: datos === null ? null : hashDe(datos), updatedAt: rem!.updatedAt }
         if (datos === null) resumen.borrados++
         else resumen.bajados++
@@ -140,7 +156,10 @@ export class SincronizadorCuenta {
         estado.docs[id] = { hash: rem.deleted ? null : hashDe(rem.data), updatedAt: rem.updatedAt } // ya coinciden
       }
     }
-    estado.cursor = r.cursor
+    // Con algo sin contestar no se avanza el cursor: el servidor tiene que volver a mandarlo.
+    if (!pendientes.length) estado.cursor = r.cursor
+    if (pendientes.length) estado.pendientes = pendientes
+    else delete estado.pendientes
     await escribirAtomico(this.archivoEstado, JSON.stringify(estado) + '\n')
     return resumen
   }
@@ -213,12 +232,37 @@ export class FuenteArchivos implements FuenteCuenta {
   constructor(
     private readonly dir: string,
     private readonly alAplicar?: (id: string) => void,
-    /** Si se da, se le pregunta antes de aplicar un comando nuevo o cambiado que vino del servidor (se ejecutaría en este equipo). */
-    private readonly confirmar?: (cambios: string[]) => Promise<boolean>
+    /**
+     * Si se da, se le pregunta antes de aplicar un comando nuevo o cambiado que vino del servidor (se ejecutaría en este equipo).
+     * `undefined` = no se pudo preguntar (sin ventana): se preguntará de nuevo.
+     */
+    private readonly confirmar?: (cambios: string[]) => Promise<boolean | undefined>,
+    /** La persona contestó: toca otra pasada para aplicarlo (o darlo por rechazado). */
+    private readonly alContestar?: () => void
   ) {}
 
-  /** Versiones remotas ya rechazadas (por hash): no se vuelve a preguntar hasta que el servidor tenga otra. */
-  private readonly rechazadas = new Map<string, string>()
+  /** Pregunta abierta o contestada de cada documento, atada a la versión remota (por hash) que se enseñó. */
+  private readonly preguntas = new Map<string, { hash: string; ok?: boolean }>()
+
+  /** Nunca espera a la persona: con el diálogo abierto se paraba toda la sincronización (tareas y conversaciones incluidas). */
+  private respuesta(id: string, hash: string, cambios: string[]): boolean | 'pendiente' {
+    const previa = this.preguntas.get(id)
+    if (previa && (previa.ok === undefined || previa.hash === hash)) {
+      if (previa.ok === undefined) return 'pendiente' // sigue abierta (si llegó otra versión, se pregunta por ella al contestar esta)
+      this.preguntas.delete(id)
+      return previa.ok
+    }
+    const pregunta: { hash: string; ok?: boolean } = { hash }
+    this.preguntas.set(id, pregunta)
+    void this.confirmar!(cambios)
+      .catch(() => undefined)
+      .then((ok) => {
+        if (ok === undefined) return void this.preguntas.delete(id)
+        pregunta.ok = ok
+        this.alContestar?.()
+      })
+    return 'pendiente'
+  }
 
   maneja(id: string): boolean {
     return !id.startsWith('tareas')
@@ -248,7 +292,7 @@ export class FuenteArchivos implements FuenteCuenta {
     return salida
   }
 
-  async aplicar(id: string, data: Record<string, unknown> | null): Promise<void | false> {
+  async aplicar(id: string, data: Record<string, unknown> | null): Promise<void | false | 'pendiente'> {
     if (!ID_DOC_CUENTA.test(id)) return
     const ruta = join(this.dir, id)
     if (data === null) await rm(ruta, { force: true })
@@ -262,13 +306,8 @@ export class FuenteArchivos implements FuenteCuenta {
       if (this.confirmar) {
         const cambios = comandosNuevos(id, data, local)
         if (cambios.length) {
-          const h = hashDe(data)
-          if (this.rechazadas.get(id) === h) return false
-          if (!(await this.confirmar(cambios))) {
-            this.rechazadas.set(id, h)
-            return false
-          }
-          this.rechazadas.delete(id)
+          const r = this.respuesta(id, hashDe(data), cambios)
+          if (r !== true) return r
         }
       }
       await escribirAtomico(ruta, JSON.stringify(conClavesLocales(id, data, local), null, 2) + '\n')

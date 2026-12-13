@@ -52,6 +52,10 @@ const entorno = Object.fromEntries(Object.entries(process.env).filter(([k]) => k
 // app y lo retienen tras un reinicio (`relanzar.ts`).
 entorno.ODESK_SIN_PLAYWRIGHT = '1'
 entorno.ODESK_SIN_CAVEMAN = '1'
+// Los comandos nuevos que llegan de la cuenta se preguntan en un diálogo nativo (no se pulsa por CDP): contesta este archivo y la
+// pregunta queda anotada en `<archivo>.log`. Antes la prueba se quedaba esperando para siempre.
+const CONFIRMAR = join(RAIZ, 'confirmar')
+entorno.ODESK_E2E_CONFIRMAR = CONFIRMAR
 
 /** Se conecta por CDP a la ventana principal que escucha en `puerto` (la lanza si `home` se indica). */
 async function conectar(puerto, home) {
@@ -163,6 +167,8 @@ try {
   await dormir(4000)
   await a.cerrar()
   a = await conectar(9301, hA) // al arrancar con sesión sube la conversación local (no estaba en el servidor)
+  // sin llavero del sistema el token no se guarda en disco: tras el reinicio se vuelve a entrar
+  if (!(await a.ev('window.api.sesion.estado()')).activa) await a.ev(`window.api.sesion.iniciar({email:'${EMAIL}',password:'${PASS}'})`)
   await dormir(4000)
 
   // ───────── servidor
@@ -227,6 +233,7 @@ try {
   const carpetaB = join(hB, 'otra-ruta', 'demo-clonado')
   mkdirSync(join(carpetaB, '.odesk'), { recursive: true })
   cpSync(join(carpetaA, '.odesk', 'project.json'), join(carpetaB, '.odesk', 'project.json'))
+  writeFileSync(CONFIRMAR, 'permitir')
   let b = await conectar(9302, hB)
   const li = await b.ev(`window.api.sesion.iniciar({email:'${EMAIL}',password:'${PASS}'})`)
   paso('PC2 entra con la misma cuenta', li.ok, li.mensaje)
@@ -241,12 +248,15 @@ try {
   paso('PC2 tiene la tarea sin proyecto de PC1', sueltasB.some((t) => t.titulo === 'Tarea suelta de la cuenta'))
   const memB = await b.ev('window.api.core.memoriaListar()')
   paso('PC2 tiene la memoria del asistente de PC1', memB.some((m) => m.titulo === 'Usa pnpm'))
-  let provB = (await b.ev('window.api.proveedores.listar()')).find((p) => p.nombre === 'Mi IA e2e')
+  const proveedorEnB = async () => (await b.ev('window.api.proveedores.listar()')).find((p) => p.nombre === 'Mi IA e2e')
+  let provB
+  for (let i = 0; i < 40 && !(provB = await proveedorEnB()); i++) await dormir(250) // se aplica en la pasada que sigue a la respuesta
+  paso('PC2 pregunta antes de aplicar el comando que llega de la cuenta', existsSync(`${CONFIRMAR}.log`) && readFileSync(`${CONFIRMAR}.log`, 'utf8').includes('Proveedor «Mi IA e2e»: claude'))
   paso('PC2 tiene el proveedor de PC1, todavía SIN la clave', !!provB && Object.keys(provB.env).length === 0)
   const malaFrase = await b.ev(`window.api.sesion.cuenta('bovedaDesbloquear',{frase:'no es la frase!!'})`)
   paso('la bóveda no se abre con otra frase', malaFrase.ok === false)
   const desb = await b.ev(`window.api.sesion.cuenta('bovedaDesbloquear',{frase:'frase de la boveda e2e'})`)
-  provB = (await b.ev('window.api.proveedores.listar()')).find((p) => p.nombre === 'Mi IA e2e')
+  provB = await proveedorEnB()
   paso('con la frase, PC2 recibe la clave del proveedor', desb.ok && provB?.env?.MI_CLAVE_E2E === 'sk-e2e-muy-secreta')
   // borrar una conversación en PC1 la borra en PC2
   await a.ev(`window.api.core.sesionBorrar('chat-pc1')`)
