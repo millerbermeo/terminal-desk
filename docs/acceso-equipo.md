@@ -22,7 +22,8 @@ suscripción) fuera de la carpeta del proyecto, sin darle todo el equipo.
 - `src/main/acceso-equipo.ts` → `ServicioAcceso`:
   - configuración en `~/.odesk-agent/acceso-equipo.json` (0600, personal de la cuenta);
   - copias en `respaldos/archivos/` con su `respaldos/indice.jsonl`;
-  - disponibilidad de bubblewrap, que se prueba de verdad una vez;
+  - disponibilidad de bubblewrap, que se prueba de verdad una vez (si la prueba se corta por tiempo, se repite en la siguiente
+    ejecución: antes «Autónomo» se quedaba sin aislamiento hasta reiniciar);
   - `paraEjecucion`.
 - **Gancho** del plugin `odesk-acceso` (`SCRIPT_ACCESO`, en `sesiones/acceso-<hash>/`):
   - `PreToolUse` de `Edit|Write|MultiEdit|NotebookEdit` contesta «ask» si la ruta real (con enlaces resueltos) cae fuera de la
@@ -108,7 +109,8 @@ bwrap --ro-bind / / --dev-bind /dev /dev --tmpfs /dev/shm --proc /proc
   - sin `~/.ssh`, git por SSH solo funciona con un `ssh-agent` en marcha. Publicar con las herramientas `git_*`/GitHub de Odesk
     no pasa por aquí.
 - **Las copias de respaldo** se conservan 30 días y como mucho 500 MB. No se copian los archivos de más de 10 MB: quedan
-  anotados como «sin copia».
+  anotados como «sin copia». «Restaurar» devuelve el contenido y los permisos, y antes guarda lo que hay ahora, también con las
+  copias apagadas.
 
 Pruebas: `tests/acceso-equipo.test.ts`. Incluye bubblewrap y Landlock reales si el equipo lo permite; si no, esos casos se omiten.
 

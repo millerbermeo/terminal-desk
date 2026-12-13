@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer, type Server } from 'node:net'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -357,6 +357,33 @@ describe('ServicioAcceso: configuración, respaldos y restaurar', () => {
     await writeFile(join(home, 'docs', 'a'), 'x')
     await s.respaldar(join(home, 'docs', 'a'), 'Edit')
     expect(await s.respaldos()).toEqual([])
+  })
+
+  it('restaurar devuelve también los permisos, y guarda lo actual aunque las copias estén apagadas', async () => {
+    const { home, s } = await montar()
+    const guion = join(home, 'docs', 'guion.sh')
+    await writeFile(guion, 'uno', { mode: 0o755 })
+    await chmod(guion, 0o755)
+    await s.respaldar(guion, 'Edit')
+    await writeFile(guion, 'dos')
+    await s.guardar({ carpetas: [], aislamiento: 'apagado', respaldos: false })
+    await s.restaurar((await s.respaldos())[0]!.id)
+    expect(await readFile(guion, 'utf8')).toBe('uno')
+    expect((await stat(guion)).mode & 0o777).toBe(0o755)
+    const [previo] = await s.respaldos()
+    expect(previo).toMatchObject({ ruta: guion, herramienta: 'restauración' })
+    await s.restaurar(previo!.id)
+    expect(await readFile(guion, 'utf8')).toBe('dos')
+  })
+
+  it.runIf(process.platform === 'linux')('una comprobación de bubblewrap cortada (equipo saturado) no apaga el aislamiento para siempre', async () => {
+    const { raiz, home } = await montar()
+    const bwrap = join(raiz, 'bwrap')
+    await writeFile(bwrap, `#!/bin/sh\n[ -f '${raiz}/ya' ] || { : > '${raiz}/ya'; kill -9 $$; }\nexit 0\n`)
+    await chmod(bwrap, 0o755)
+    const s = new ServicioAcceso({ dir: join(raiz, 'datos2'), home, bwrap, python: null })
+    expect((await s.aislamiento()).disponible).toBe(false)
+    expect((await s.aislamiento()).disponible).toBe(true)
   })
 
   it('limpiar quita lo de más de 30 días', async () => {

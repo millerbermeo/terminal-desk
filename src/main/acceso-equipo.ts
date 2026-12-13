@@ -1,6 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
-import { appendFile, copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import {
@@ -246,6 +246,8 @@ interface LineaIndice {
   omitido?: boolean
   herramienta: string
   sha?: string
+  /** Permisos que tenía (las copias se guardan en 0600). */
+  modo?: number
 }
 type Linea = LineaIndice | { restaurado: string; fecha: string }
 
@@ -340,14 +342,19 @@ export class ServicioAcceso {
    * Landlock se mira dentro del propio aislamiento con python3: ABI ≥ 6 cubre señales, sockets abstractos y puertos; 4 y 5, solo puertos.
    */
   aislamiento(): Promise<Disponibilidad> {
-    this.disponibilidad ??= (async () => {
+    if (this.disponibilidad) return this.disponibilidad
+    let cortada = false // por el tope de tiempo o una señal: no dice nada de bubblewrap
+    const comprobacion = (async (): Promise<Disponibilidad> => {
       if (process.platform !== 'linux') return { disponible: false, motivo: 'El aislamiento de comandos solo está disponible en Linux.' }
       const ruta = this.o.bwrap === undefined ? ['/usr/bin/bwrap', '/bin/bwrap', '/usr/local/bin/bwrap'].find((r) => existsSync(r)) : (this.o.bwrap ?? undefined)
       if (!ruta) return { disponible: false, motivo: 'Falta bubblewrap: instálalo con «sudo apt install bubblewrap» (o el gestor de tu distribución).' }
       const base = ['--ro-bind', '/', '/', '--dev-bind', '/dev', '/dev', '--proc', '/proc', '--']
       const correr = (args: string[]): Promise<{ error: string | null; salida: string }> =>
         new Promise((fin) =>
-          ejecutarArchivo(ruta, [...base, ...args], { timeout: 5000 }, (err, salida, stderr) => fin({ error: err ? (String(stderr).trim() || err.message).slice(0, 300) : null, salida: String(salida) }))
+          ejecutarArchivo(ruta, [...base, ...args], { timeout: 5000 }, (err, salida, stderr) => {
+            cortada ||= Boolean(err?.killed || err?.signal)
+            fin({ error: err ? (String(stderr).trim() || err.message).slice(0, 300) : null, salida: String(salida) })
+          })
         )
       const { error } = await correr(['/bin/true'])
       if (error) return { disponible: false, motivo: `bubblewrap no funciona en este equipo: ${error}` }
@@ -359,7 +366,12 @@ export class ServicioAcceso {
       if (abi < 6) return { disponible: true, ruta, python, landlock: { disponible: false, motivo: 'solo protege los puertos de depuración: las señales necesitan Linux 6.12 o posterior' } }
       return { disponible: true, ruta, python, landlock: { disponible: true } }
     })()
-    return this.disponibilidad
+    this.disponibilidad = comprobacion
+    // Con el equipo saturado al arrancar, un solo tope agotado dejaba «Autónomo» sin aislamiento hasta cerrar Odesk: se vuelve a mirar.
+    void comprobacion.finally(() => {
+      if (cortada && this.disponibilidad === comprobacion) this.disponibilidad = undefined
+    })
+    return comprobacion
   }
 
   async estado(): Promise<EstadoAcceso> {
@@ -418,14 +430,14 @@ export class ServicioAcceso {
   }
 
   /** Copia el archivo tal como está ahora (o anota que no existía). Si el último respaldo de esa ruta es idéntico, no repite. */
-  async respaldar(ruta: string, herramienta: string): Promise<void> {
-    if (!(await this.leer()).respaldos) return
+  async respaldar(ruta: string, herramienta: string, siempre = false): Promise<void> {
+    if (!siempre && !(await this.leer()).respaldos) return
     const real = resolverReal(ruta)
     await this.enCola(async () => {
       const s = await stat(real).catch(() => null)
       if (s && !s.isFile()) return
       const id = `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`
-      const base: LineaIndice = { id, ruta: real, fecha: new Date().toISOString(), tamano: s?.size ?? 0, nuevo: !s, herramienta }
+      const base: LineaIndice = { id, ruta: real, fecha: new Date().toISOString(), tamano: s?.size ?? 0, nuevo: !s, herramienta, ...(s ? { modo: s.mode & 0o777 } : {}) }
       if (s && s.size > MAX_RESPALDO_BYTES) base.omitido = true
       else if (s) {
         const datos = await readFile(real)
@@ -451,7 +463,7 @@ export class ServicioAcceso {
     if (!l) throw new Error('Ese respaldo ya no existe.')
     if (l.omitido) throw new Error('Ese archivo era demasiado grande y no se copió.')
     if (!isAbsolute(l.ruta)) throw new Error('Respaldo no válido.')
-    await this.respaldar(l.ruta, 'restauración')
+    await this.respaldar(l.ruta, 'restauración', true) // aunque las copias estén apagadas: si no, lo actual se perdía
     const quitado = await this.enCola(async () => {
       let quitado = false
       if (l.nuevo) {
@@ -464,6 +476,9 @@ export class ServicioAcceso {
         await mkdir(dirname(l.ruta), { recursive: true })
         const tmp = `${l.ruta}.odesk-${randomUUID().slice(0, 6)}.tmp`
         await copyFile(this.archivoRespaldo(id), tmp)
+        // La copia está en 0600: sin esto, un guion dejaba de ser ejecutable y una configuración, legible para los demás.
+        const modo = l.modo ?? (await stat(l.ruta).then((s) => s.mode & 0o777, () => undefined))
+        if (modo !== undefined) await chmod(tmp, modo)
         await rename(tmp, l.ruta)
       }
       await appendFile(this.indice, JSON.stringify({ restaurado: id, fecha: new Date().toISOString() }) + '\n', { mode: 0o600 })
