@@ -4,3 +4,4 @@ dist
 *.log
 .vitest
 /referencia-videos/
+.claude/HANDOFF.md
