@@ -4,6 +4,7 @@ import { dirname } from 'node:path'
 import type { EstadoBoveda } from '@shared/sesion'
 import type { Cifrador } from '../github/token'
 import { ErrorServidor, type ClienteServidor } from './cliente'
+import { cuentasGithub, idsApi, mezclarApi, mezclarNombres, seccionGithub } from './mezcla'
 import { hashDe } from './sync-cuenta'
 
 const scrypt = (frase: string, sal: Buffer, n: number, opciones: ScryptOptions): Promise<Buffer> =>
@@ -12,8 +13,8 @@ const scrypt = (frase: string, sal: Buffer, n: number, opciones: ScryptOptions):
 /** Parámetros de scrypt: ~100 ms por intento en un equipo normal (frena probar frases si alguien roba la base de datos). */
 const KDF = { alg: 'scrypt' as const, N: 32768, r: 8, p: 1 }
 const LARGO_MINIMO_FRASE = 10
-/** Secciones que son «nombre → claves»: al subir se suman a las del servidor (un equipo que aún no tiene un proveedor no borra sus claves). */
-const POR_NOMBRE = new Set(['proveedores', 'mcp'])
+/** Secciones que son «nombre → claves» y se mezclan nombre a nombre (un equipo que aún no tiene un proveedor no borra sus claves). */
+const POR_NOMBRE = new Set(['proveedores', 'mcp', 'github'])
 const esObjeto = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
 interface Kdf {
@@ -36,12 +37,71 @@ interface Contenido {
   secciones: Record<string, { data: unknown; updatedAt: number }>
 }
 
+/** Lo último sincronizado de una sección en este equipo. */
+interface EstadoSeccion {
+  hash: string
+  updatedAt: number
+  /** Huella de cada nombre (secciones de `POR_NOMBRE`). */
+  nombres?: Record<string, string>
+  /** Ids conocidos del cliente API: distinguen «lo borró el otro equipo» de «es nuevo aquí». */
+  ids?: string[]
+}
+
+/** Qué hacer con una sección: lo que hay que escribir aquí y lo que hay que dejar en la bóveda. */
+interface Plan {
+  aplicar?: unknown
+  subir?: unknown
+}
+
+/** Sección como «nombre → claves». */
+const porNombre = (seccion: string, data: unknown): Record<string, unknown> => (seccion === 'github' ? cuentasGithub(data) : esObjeto(data) ? data : {})
+
+function planDe(seccion: string, e: EstadoSeccion | undefined, remota: { data: unknown; updatedAt: number } | undefined, local: unknown, primera: boolean): Plan | undefined {
+  const cambioRemoto = !!remota && (!e || remota.updatedAt > e.updatedAt)
+  if (seccion === 'github' && local === undefined) return cambioRemoto ? { aplicar: remota!.data } : undefined // cuentas solo en memoria: no se ven
+  if (POR_NOMBRE.has(seccion)) {
+    // Sin archivo de proveedores o de MCP (o ilegible) no hay dónde ponerlas: se volverá a mirar en la pasada siguiente.
+    if (local === undefined) return undefined
+    const aqui = porNombre(seccion, local)
+    const alli = porNombre(seccion, remota?.data)
+    // Estado de una versión que no anotaba nombres: una cuenta de GitHub que falta aquí y no ha cambiado en la bóveda se desconectó a propósito.
+    const sinNombres = seccion === 'github' && e && !cambioRemoto ? Object.fromEntries(Object.entries(alli).filter(([n]) => !(n in aqui)).map(([n, v]) => [n, hashDe(v)])) : undefined
+    const m = mezclarNombres(e?.nombres ?? sinNombres, aqui, alli, {
+      mandaRemoto: !e || (!e.nombres && e.hash === hashDe(local)),
+      quitadoEsDefinitivo: seccion === 'github'
+    })
+    const formato = (v: Record<string, unknown>, activa?: string): unknown => (seccion === 'github' ? seccionGithub(v, activa) : v)
+    const activa = [remota?.data, local].find(esObjeto)?.usuario
+    return {
+      ...(Object.keys(m.aplicar).length ? { aplicar: formato(m.aplicar) } : {}),
+      ...(m.subir || (!remota && seccion !== 'github') ? { subir: formato(m.data, typeof activa === 'string' ? activa : undefined) } : {})
+    }
+  }
+  const cambioLocal = local !== undefined && (!e || e.hash !== hashDe(local))
+  if (seccion === 'api' && cambioLocal && cambioRemoto) {
+    const data = mezclarApi(e?.ids, local, remota!.data)
+    return { ...(hashDe(data) !== hashDe(local) ? { aplicar: data } : {}), ...(hashDe(data) !== hashDe(remota!.data) ? { subir: data } : {}) }
+  }
+  if (cambioRemoto && (!cambioLocal || primera)) return { aplicar: remota!.data }
+  return cambioLocal ? { subir: local } : undefined
+}
+
+/** Cómo queda anotada una sección tras sincronizarla. */
+function anotar(seccion: string, local: unknown, updatedAt: number, previo?: EstadoSeccion, remoto?: unknown): EstadoSeccion {
+  const e: EstadoSeccion = { hash: hashDe(local ?? null), updatedAt }
+  if (seccion === 'api') return { ...e, ids: idsApi(local) }
+  if (!POR_NOMBRE.has(seccion)) return e
+  const enBoveda = porNombre(seccion, remoto)
+  const quitados = Object.entries(previo?.nombres ?? {}).filter(([n]) => n in enBoveda) // lo que la persona quitó aquí sigue siendo conocido
+  return { ...e, nombres: { ...Object.fromEntries(quitados), ...Object.fromEntries(Object.entries(porNombre(seccion, local)).map(([n, v]) => [n, hashDe(v)])) } }
+}
+
 /** De dónde salen y adónde van los secretos de cada sección (proveedores, MCP, cliente API, GitHub). */
 export interface SeccionesSecretas {
   leer(): Promise<Record<string, unknown>>
+  /** Escribe lo que llega de otro equipo (en las secciones por nombre, solo los nombres que cambian). */
   aplicar(seccion: string, data: unknown): Promise<void>
 }
-
 
 async function derivar(frase: string, kdf: Kdf): Promise<Buffer> {
   return scrypt(frase.normalize('NFC'), Buffer.from(kdf.salt, 'base64'), 32, { N: kdf.N, r: kdf.r, p: kdf.p, maxmem: 128 * kdf.N * kdf.r * 2 })
@@ -74,8 +134,7 @@ export class Boveda {
   private clave?: Buffer
   private kdf?: Kdf
   private cargada?: Promise<void>
-  /** Hash y fecha de lo último sincronizado de cada sección. */
-  private estadoSecciones?: Record<string, { hash: string; updatedAt: number }>
+  private estadoSecciones?: Record<string, EstadoSeccion>
 
   constructor(
     private readonly cliente: ClienteServidor,
@@ -97,7 +156,7 @@ export class Boveda {
         // sin clave guardada en este equipo
       }
       try {
-        this.estadoSecciones = (JSON.parse(await readFile(this.archivoEstado, 'utf8')) as { secciones?: Record<string, { hash: string; updatedAt: number }> }).secciones
+        this.estadoSecciones = (JSON.parse(await readFile(this.archivoEstado, 'utf8')) as { secciones?: Record<string, EstadoSeccion> }).secciones
       } catch {
         this.estadoSecciones = undefined
       }
@@ -149,7 +208,7 @@ export class Boveda {
     await this.cliente.put('/me/vault', { v: 1, kdf, blob: cifrar(clave, contenido), updatedAt: ahora })
     this.kdf = kdf
     this.clave = clave
-    this.estadoSecciones = Object.fromEntries(Object.entries(locales).map(([n, data]) => [n, { hash: hashDe(data), updatedAt: ahora }]))
+    this.estadoSecciones = Object.fromEntries(Object.entries(locales).map(([n, data]) => [n, anotar(n, data, ahora)]))
     await this.guardarEstado()
     await this.guardarClave()
     return this.estado()
@@ -212,8 +271,9 @@ export class Boveda {
   }
 
   /**
-   * Sube y baja secretos por sección: lo que cambió aquí se sube, lo que cambió en otro equipo se aplica aquí, y si cambió en los dos
-   * gana lo más reciente. Sin clave en este equipo no hace nada. Si otro equipo la cambió a la vez (409), lo reintenta una vez.
+   * Sube y baja secretos por sección: lo que cambió aquí se sube y lo que cambió en otro equipo se aplica aquí. Si cambió en los dos,
+   * los proveedores, los MCP y las cuentas de GitHub se mezclan nombre a nombre y el cliente API elemento a elemento (`mezcla.ts`).
+   * Sin clave en este equipo no hace nada. Si otro equipo cambió la bóveda a la vez (409), lo reintenta una vez.
    */
   async sincronizar(intento = 0): Promise<{ subidas: number; bajadas: number }> {
     await this.cargar()
@@ -227,37 +287,35 @@ export class Boveda {
     }
     const contenido = descifrar(this.clave, remota.blob)
     const locales = await this.secciones.leer()
-    const primera = !this.estadoSecciones
     const estado = { ...(this.estadoSecciones ?? {}) } // copia: si hay que reintentar (409) no debe quedar a medias
-    const resultado = { subidas: 0, bajadas: 0 }
-    let subir = false
+    const planes = new Map<string, Plan>()
     for (const nombre of new Set([...Object.keys(contenido.secciones), ...Object.keys(locales)])) {
-      const r = contenido.secciones[nombre]
-      const tieneLocal = locales[nombre] !== undefined
-      const hashLocal = tieneLocal ? hashDe(locales[nombre]) : undefined
-      const e = estado[nombre]
-      const cambioLocal = tieneLocal && (!e || e.hash !== hashLocal)
-      const cambioRemoto = !!r && (!e || r.updatedAt > e.updatedAt)
-      if (cambioRemoto && (!cambioLocal || primera)) {
-        await this.secciones.aplicar(nombre, r!.data)
-        estado[nombre] = { hash: hashDe(r!.data), updatedAt: r!.updatedAt }
-        resultado.bajadas++
-      } else if (cambioLocal) {
-        const cuando = Math.max(Date.now(), (r?.updatedAt ?? 0) + 1)
-        const data = POR_NOMBRE.has(nombre) && esObjeto(r?.data) && esObjeto(locales[nombre]) ? { ...r!.data, ...locales[nombre] } : locales[nombre]
-        contenido.secciones[nombre] = { data, updatedAt: cuando }
-        estado[nombre] = { hash: hashLocal!, updatedAt: cuando }
-        subir = true
-        resultado.subidas++
-      }
+      const plan = planDe(nombre, estado[nombre], contenido.secciones[nombre], locales[nombre], !this.estadoSecciones)
+      if (!plan) continue
+      planes.set(nombre, plan)
+      if (plan.subir !== undefined) contenido.secciones[nombre] = { data: plan.subir, updatedAt: Math.max(Date.now(), (contenido.secciones[nombre]?.updatedAt ?? 0) + 1) }
     }
-    if (subir) {
+    const resultado = { subidas: [...planes.values()].filter((p) => p.subir !== undefined).length, bajadas: 0 }
+    if (resultado.subidas) {
       try {
         await this.cliente.put('/me/vault', { v: 1, kdf: remota.kdf, blob: cifrar(this.clave, contenido), updatedAt: Date.now(), base: remota.updatedAt })
       } catch (err) {
         if (err instanceof ErrorServidor && err.estado === 409 && intento === 0) return this.sincronizar(1)
         throw err
       }
+    }
+    for (const [nombre, plan] of planes) {
+      const seccion = contenido.secciones[nombre]!
+      let local = locales[nombre]
+      if (plan.aplicar !== undefined) {
+        const huella = hashDe(local ?? null)
+        // La persona la cambió mientras se subía: no se pisa, la pasada siguiente mezcla las dos (no se anota nada).
+        if (hashDe((await this.secciones.leer())[nombre] ?? null) !== huella) continue
+        await this.secciones.aplicar(nombre, plan.aplicar)
+        local = (await this.secciones.leer())[nombre]
+        if (hashDe(local ?? null) !== huella) resultado.bajadas++
+      }
+      estado[nombre] = anotar(nombre, local, seccion.updatedAt, estado[nombre], seccion.data)
     }
     this.estadoSecciones = estado
     await this.guardarEstado()

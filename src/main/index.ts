@@ -42,7 +42,7 @@ import { DecodificadorPorVentana, ServicioVoz, crearMotorWhisper, crearMotorFals
 import { servidorPorDefecto } from './servidor/por-defecto'
 import { cifradorDelSistema } from './cifrador'
 import { type CredencialesSesion, type EstadoSesion, type NombreOperacionCuenta, type ResultadoBoveda, type ResultadoPaso, type ResultadoSesion } from '@shared/sesion'
-import { cambiarPerfil } from './perfiles'
+import { cambiarPerfil, type ResultadoPerfil } from './perfiles'
 import { Boveda } from './servidor/boveda'
 import { seccionesSecretas } from './servidor/secretos'
 import { pasadaUnica } from './servidor/pasadas'
@@ -1033,29 +1033,49 @@ function falloSesion(err: unknown): { ok: false; mensaje: string; verificacionPe
 }
 
 /**
+ * Deja en la carpeta de datos los de la cuenta `id` (`cambiarPerfil`). Si eran de otra, se borra también lo del navegador integrado
+ * (cookies, historial) y lo guardado por la interfaz, y hay que reiniciar. Si no se puede, la app se queda sin sesión abierta (la
+ * guardada no se toca): con la sesión de una cuenta y los datos de otra se subirían los de una a la otra.
+ */
+async function dejarPerfilDe(id: string): Promise<ResultadoPerfil | 'error'> {
+  try {
+    const r = await cambiarPerfil(DIR, id)
+    if (r !== 'cambiado') return r
+    await session.fromPartition('persist:navegador').clearStorageData().catch(() => undefined)
+    await session.defaultSession.clearStorageData({ storages: ['localstorage', 'indexdb'] }).catch(() => undefined)
+    return r
+  } catch (err) {
+    registro.registrar({ level: 'error', source: 'main', kind: 'perfil-cuenta', message: (err as Error).message })
+    servidor.apartar()
+    return 'error'
+  }
+}
+
+/**
  * Tras abrir sesión: deja en `~/.odesk-agent` los datos locales de ESA cuenta (si eran de otra, se apartan y la app se reinicia para
  * no usar nada cacheado), importa los proyectos del formato antiguo y baja el contexto de los proyectos de este equipo.
  */
 async function conSesion(entrar: () => Promise<EstadoSesion>): Promise<ResultadoSesion> {
-  // Con otra cuenta ya abierta, primero se para la sincronización (y se espera a la pasada en marcha) para no mezclar datos.
-  const habiaSesion = (await servidor.estado().catch(() => undefined))?.activa === true
-  if (habiaSesion) {
-    cambiandoCuenta = true
-    detenerBucleCuenta()
-    await pasadasCuenta.terminar()
-  }
+  // Primero se para la sincronización (y se espera a la pasada en marcha) para no mezclar datos de dos cuentas. También sin sesión
+  // abierta: si la anterior venció, su bucle sigue vivo y una pasada podía colarse entre el token nuevo y el cambio de perfil.
+  cambiandoCuenta = true
+  detenerBucleCuenta()
+  await pasadasCuenta.terminar()
   let estado: EstadoSesion
   try {
     estado = await entrar()
   } catch (err) {
     cambiandoCuenta = false
-    if (habiaSesion && (await servidor.estado().catch(() => undefined))?.activa) iniciarBucleCuenta() // no cambió nada: sigue la de antes
+    if ((await servidor.estado().catch(() => undefined))?.activa) iniciarBucleCuenta() // no cambió nada: sigue la de antes
     return falloSesion(err)
   }
-  if (estado.usuarioId && (await cambiarPerfil(DIR, estado.usuarioId)) === 'cambiado') {
-    // Lo del navegador integrado (cookies, historial) y lo guardado por la interfaz también era de la otra cuenta.
-    await session.fromPartition('persist:navegador').clearStorageData().catch(() => undefined)
-    await session.defaultSession.clearStorageData({ storages: ['localstorage', 'indexdb'] }).catch(() => undefined)
+  const perfil = estado.usuarioId ? await dejarPerfilDe(estado.usuarioId) : 'igual'
+  if (perfil === 'error') {
+    cambiandoCuenta = false
+    servidor.alPerderSesion?.()
+    return { ok: false, mensaje: 'No se pudieron preparar en este equipo los datos de esa cuenta (¿disco lleno o sin permisos?). Vuelve a intentarlo; no se ha perdido nada.' }
+  }
+  if (perfil === 'cambiado') {
     terminales.cerrarTodas()
     setTimeout(relanzarApp, 200)
     return { ok: true, estado }
@@ -1095,7 +1115,12 @@ async function operarCuenta(op: NombreOperacionCuenta, e: Record<string, unknown
       return paso(() => servidor.cambiarPassword(t('nueva')), 'Contraseña cambiada. Se cerró la sesión en tus otros equipos.')
     case 'cerrarTodas':
       detenerBucleCuenta()
-      return servidor.cerrarTodas()
+      try {
+        return { ok: true as const, estado: await servidor.cerrarTodas() }
+      } catch (err) {
+        iniciarBucleCuenta() // no se cerró en ningún sitio: todo sigue como estaba
+        return falloSesion(err)
+      }
     case 'cuentasGuardadas':
       return servidor.cuentasGuardadas()
     case 'cambiarCuenta':
@@ -1404,8 +1429,16 @@ function registrarIpc(): void {
 
 let servidorTareas: ServidorTareas | undefined
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!instanciaPrincipal) return
+  // Servidor por defecto (entorno o `servidor-por-defecto.txt` del instalador); `servidor.json` y ODESK_API_URL mandan sobre él. Sin ninguno, la app lo pide.
+  const porDefecto = servidorPorDefecto({ rutaApp: app.getAppPath() })
+  if (porDefecto) servidor.usarPorDefecto(porDefecto)
+  servidor.configurar(join(DIR, 'sesion.json'), cifradorDelSistema(), join(DIR, 'servidor.json'))
+  // Si los datos de la carpeta no son de la cuenta de la sesión guardada (un cambio de cuenta que se cortó, o se cerró la sesión de una
+  // y quedó activa otra), se ponen los suyos antes de que nada los lea o los sincronice.
+  const cuentaGuardada = await servidor.idDeSesion()
+  if (cuentaGuardada && (await dejarPerfilDe(cuentaGuardada)) === 'cambiado') return relanzarApp()
   void puenteChrome.iniciar().then(() => {
     if (puenteChrome.error) registro.registrar({ level: 'warn', source: 'main', kind: 'chrome-puente', message: puenteChrome.error })
     void prepararChromeNativo()
@@ -1419,10 +1452,6 @@ app.whenReady().then(() => {
     if (anterior) registro.registrar({ level: 'warn', source: 'main', kind: 'cierre-inesperado', message: 'La sesión anterior no terminó bien (se cerró de golpe, se colgó o hubo que matarla)', context: { minutosDesdeEseInicio: Math.round((Date.now() - anterior.inicio) / 60000) } })
     registro.registrar({ level: 'info', source: 'main', kind: 'app-inicio', message: `Odesk Code ${app.getVersion()} iniciado` })
   })
-  // Servidor por defecto (entorno o `servidor-por-defecto.txt` del instalador); `servidor.json` y ODESK_API_URL mandan sobre él. Sin ninguno, la app lo pide.
-  const porDefecto = servidorPorDefecto({ rutaApp: app.getAppPath() })
-  if (porDefecto) servidor.usarPorDefecto(porDefecto)
-  servidor.configurar(join(DIR, 'sesion.json'), cifradorDelSistema(), join(DIR, 'servidor.json'))
   servidor.alPerderSesion = () => {
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(Canales.sesionPerdida)
   }

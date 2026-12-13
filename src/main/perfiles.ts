@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /**
@@ -13,6 +13,7 @@ import { join } from 'node:path'
 
 export const CARPETA_PERFILES = 'perfiles'
 export const ARCHIVO_ACTIVO = 'perfil-activo.json'
+const CONFLICTO = '.conflicto-'
 
 /** Entradas de la carpeta de datos que NO pertenecen a una cuenta. Todo lo demás (también lo que se añada en el futuro) sí. */
 export const COMPARTIDOS = new Set([
@@ -66,20 +67,36 @@ async function entradas(dir: string): Promise<string[]> {
   }
 }
 
-/** Mueve cada entrada de `de` a `a`; si ya hay algo con ese nombre en `a` (restos de un corte anterior), se reemplaza. */
-async function mover(de: string, a: string, filtro: (nombre: string) => boolean): Promise<void> {
+const existe = (ruta: string): Promise<boolean> =>
+  lstat(ruta).then(
+    () => true,
+    () => false
+  )
+
+const personal = (nombre: string): boolean => !COMPARTIDOS.has(nombre)
+
+/**
+ * Mueve cada entrada de `de` a `a`. Si ya hay algo con ese nombre en `a` es resto de un corte anterior. Al apartar
+ * (`conservar: 'destino'`) lo que ya se apartó es lo bueno: lo de `de` lo creó la app, vacía, al abrirse después del corte. El que no
+ * gana se guarda al lado como `<nombre>.conflicto-<fecha>`, salvo sin `conservar`, que se reemplaza.
+ */
+async function mover(de: string, a: string, filtro: (nombre: string) => boolean, conservar?: 'destino' | 'origen'): Promise<void> {
   await mkdir(a, { recursive: true, mode: 0o700 })
   for (const nombre of await entradas(de)) {
     if (!filtro(nombre)) continue
-    await rm(join(a, nombre), { recursive: true, force: true })
-    await rename(join(de, nombre), join(a, nombre))
+    const destino = join(a, nombre)
+    const aparte = `${destino}${CONFLICTO}${Date.now()}`
+    const choca = conservar !== undefined && (await existe(destino))
+    if (choca && conservar === 'origen') await rename(destino, aparte)
+    else if (!choca) await rm(destino, { recursive: true, force: true })
+    await rename(join(de, nombre), choca && conservar === 'destino' ? aparte : destino)
   }
 }
 
 /** Trae a la carpeta de datos el perfil guardado de `id` (si lo hay) y lo marca como activo. */
-async function recuperar(dir: string, id: string): Promise<void> {
+async function recuperar(dir: string, id: string, conservar?: 'origen'): Promise<void> {
   const origen = join(dir, CARPETA_PERFILES, id)
-  await mover(origen, dir, (n) => !COMPARTIDOS.has(n))
+  await mover(origen, dir, personal, conservar)
   await rmdir(origen).catch(() => undefined)
   await escribirMarca(dir, { usuarioId: id })
 }
@@ -102,9 +119,14 @@ export async function cambiarPerfil(dir: string, usuarioId: string): Promise<Res
     await escribirMarca(dir, { usuarioId })
     return 'adoptado'
   }
-  if (marca.usuarioId === usuarioId) return 'igual'
-  // 1) Apartar lo de la cuenta anterior. Si se corta aquí, la marca sigue siendo suya y se repite sin perder nada.
-  await mover(dir, join(dir, CARPETA_PERFILES, marca.usuarioId!), (n) => !COMPARTIDOS.has(n) && !n.endsWith('.tmp'))
+  if (marca.usuarioId === usuarioId) {
+    if (!(await entradas(join(dir, CARPETA_PERFILES, usuarioId))).some(personal)) return 'igual'
+    // Se cortó mientras se apartaba lo suyo y volvió a entrar la misma cuenta: se devuelve a su sitio.
+    await recuperar(dir, usuarioId, 'origen')
+    return 'cambiado'
+  }
+  // 1) Apartar lo de la cuenta anterior. Si se corta aquí, la marca sigue siendo suya y se repite sin pisar lo ya apartado.
+  await mover(dir, join(dir, CARPETA_PERFILES, marca.usuarioId!), (n) => personal(n) && !n.endsWith('.tmp'), 'destino')
   // 2) Anotar que se está recuperando el de la nueva, y recuperarlo.
   await escribirMarca(dir, { usuarioId: null, entrando: usuarioId })
   await recuperar(dir, usuarioId)

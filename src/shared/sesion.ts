@@ -89,7 +89,8 @@ export interface OperacionesCuenta {
   olvido: { entrada: { email: string }; salida: ResultadoPaso }
   restablecer: { entrada: { email: string; code: string; password: string }; salida: ResultadoSesion }
   cambiarPassword: { entrada: { nueva: string }; salida: ResultadoPaso }
-  cerrarTodas: { entrada: Record<string, never>; salida: EstadoSesion }
+  /** Cierra la sesión en todos los equipos. `ok: false` = el servidor no respondió y no se cerró en ninguno. */
+  cerrarTodas: { entrada: Record<string, never>; salida: ResultadoSesion }
   /** «Dispositivos conectados»: las sesiones abiertas de la cuenta. */
   dispositivos: { entrada: Record<string, never>; salida: SesionDispositivo[] }
   /** Cierra la sesión de otro dispositivo (la de este equipo se cierra con «Cerrar sesión»). */

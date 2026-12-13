@@ -49,7 +49,8 @@ export function seccionesSecretas(dir: string, github: AlmacenToken, alAplicar?:
       const datosApi = await leerJson<unknown>(api)
       if (datosApi) s.api = datosApi
       const t = await github.leer()
-      // Solo si está guardado en disco: un token solo en memoria (sin llavero) no se sube.
+      // Solo si está guardado en disco: un token solo en memoria (sin llavero) no se sube (sin `github`). `{}` = no hay ninguna cuenta.
+      if (!t) s.github = {}
       const todas = t?.persistente ? await github.listarCompleto() : []
       if (t?.persistente) s.github = { token: t.token, ...(t.usuario ? { usuario: t.usuario } : {}), ...(t.refresh ? { refresh: t.refresh } : {}), ...(t.expira !== undefined ? { expira: t.expira } : {}), ...(t.refrescaHasta !== undefined ? { refrescaHasta: t.refrescaHasta } : {}), ...(todas.length > 1 ? { cuentas: todas } : {}) }
       return s
@@ -61,7 +62,9 @@ export function seccionesSecretas(dir: string, github: AlmacenToken, alAplicar?:
           const lista = await leerJson<(ConEnv & { id?: string })[]>(proveedores)
           if (Array.isArray(lista)) {
             const env = data as Record<string, Record<string, string>>
-            await escribirJson(proveedores, lista.map((p) => (p.id && env[p.id] ? { ...p, env: env[p.id] } : p)))
+            const nueva = lista.map((p) => (p.id && env[p.id] ? { ...p, env: env[p.id] } : p))
+            // Las claves de un proveedor que este equipo no tiene se ofrecen en cada pasada: sin cambios no se escribe.
+            if (JSON.stringify(nueva) !== JSON.stringify(lista)) await escribirJson(proveedores, nueva)
           }
         }
         await (serializar.proveedores ? serializar.proveedores(aplicarEnv) : aplicarEnv())
@@ -69,7 +72,8 @@ export function seccionesSecretas(dir: string, github: AlmacenToken, alAplicar?:
         const m = await leerJson<{ servidores?: Record<string, ConEnv> }>(mcp)
         if (m?.servidores) {
           const env = data as Record<string, Record<string, string>>
-          await escribirJson(mcp, { ...m, servidores: Object.fromEntries(Object.entries(m.servidores).map(([n, v]) => [n, env[n] ? { ...v, env: env[n] } : v])) })
+          const nuevo = { ...m, servidores: Object.fromEntries(Object.entries(m.servidores).map(([n, v]) => [n, env[n] ? { ...v, env: env[n] } : v])) }
+          if (JSON.stringify(nuevo) !== JSON.stringify(m)) await escribirJson(mcp, nuevo)
         }
       } else if (seccion === 'api' && data && typeof data === 'object') {
         await (serializar.api ? serializar.api(data) : escribirJson(api, data))

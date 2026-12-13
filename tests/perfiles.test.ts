@@ -76,6 +76,35 @@ describe('datos locales por cuenta', () => {
     expect(await leer(join(dir, 'perfiles', B, 'tareas', 'tareas.json'))).toBe('{"de":"B"}')
   })
 
+  it('si se cortó al apartar lo de la cuenta anterior y la app escribió algo, no se pierde lo que ya estaba apartado', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'perfil-'))
+    await datos(dir, 'A')
+    await cambiarPerfil(dir, A)
+    // Corte: `tareas` ya se había apartado; la marca sigue siendo de A. La app se abrió y creó un tablero vacío.
+    const { rename } = await import('node:fs/promises')
+    await mkdir(join(dir, 'perfiles', A), { recursive: true })
+    await rename(join(dir, 'tareas'), join(dir, 'perfiles', A, 'tareas'))
+    await mkdir(join(dir, 'tareas'))
+    await writeFile(join(dir, 'tareas', 'tareas.json'), '{"vacio":true}')
+    await cambiarPerfil(dir, B)
+    await cambiarPerfil(dir, A)
+    expect(await leer(join(dir, 'tareas', 'tareas.json'))).toBe('{"de":"A"}')
+    expect(await leer(join(dir, 'conversaciones', 'c1.json'))).toBe('{"de":"A"}')
+  })
+
+  it('si se cortó al apartar y vuelve a entrar la MISMA cuenta, se le devuelve todo (y solo una vez)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'perfil-'))
+    await datos(dir, 'A')
+    await cambiarPerfil(dir, A)
+    const { rename } = await import('node:fs/promises')
+    await mkdir(join(dir, 'perfiles', A, 'modelos'), { recursive: true }) // algo que hoy es de todas las cuentas: no cuenta como corte
+    await rename(join(dir, 'tareas'), join(dir, 'perfiles', A, 'tareas'))
+    expect(await cambiarPerfil(dir, A)).toBe('cambiado')
+    expect(await leer(join(dir, 'tareas', 'tareas.json'))).toBe('{"de":"A"}')
+    expect(await leer(join(dir, 'conversaciones', 'c1.json'))).toBe('{"de":"A"}')
+    expect(await cambiarPerfil(dir, A)).toBe('igual') // si no, la app se reiniciaría en bucle
+  })
+
   it('rechaza ids que podrían salir de la carpeta', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'perfil-'))
     await expect(cambiarPerfil(dir, '../fuera')).rejects.toThrow(/no válido/)

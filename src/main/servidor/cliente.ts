@@ -17,10 +17,10 @@ export class ErrorServidor extends Error {
   }
 }
 
-/** No hay sesión (o el token venció): la interfaz debe mostrar la pantalla de acceso. */
 /** No hubo respuesta (sin red, servidor caído o reiniciándose) o el servidor falló por dentro: lo último que se leyó sigue valiendo. */
 export const esFalloDeConexion = (e: unknown): boolean => e instanceof ErrorServidor && !(e instanceof ErrorSesion) && (e.estado === undefined || e.estado >= 500)
 
+/** No hay sesión (o el token venció): la interfaz debe mostrar la pantalla de acceso. */
 export class ErrorSesion extends ErrorServidor {
   constructor(mensaje = 'Inicia sesión para continuar') {
     super(mensaje, 401)
@@ -212,9 +212,16 @@ export class ClienteServidor {
     return this.peticion<{ cerradas: number }>('POST', '/auth/sessions/close-others', {})
   }
 
-  /** Cierra la sesión en todos los equipos (también en este). */
+  /**
+   * Cierra la sesión en todos los equipos (también en este). Si el servidor no responde lanza y no cambia nada: los demás equipos
+   * siguen abiertos y la persona tiene que saberlo (suele usarse al perder un equipo).
+   */
   async cerrarTodas(): Promise<EstadoSesion> {
-    await this.peticion('POST', '/auth/logout-all', {}).catch(() => undefined)
+    try {
+      await this.peticion('POST', '/auth/logout-all', {})
+    } catch (err) {
+      if (!(err instanceof ErrorSesion)) throw err
+    }
     return this.olvidar()
   }
 
@@ -283,9 +290,10 @@ export class ClienteServidor {
     this.persistente = g.persistente
     this.cargado = Promise.resolve()
     try {
-      this.usuarioId = (await this.peticion<{ id: string }>('GET', '/auth/me')).id
+      this.usuarioId = (await this.peticion<{ id: string }>('GET', '/auth/me', undefined, true, { comprobacion: true })).id
     } catch (err) {
-      const venció = err instanceof ErrorSesion // `peticion` ya la quitó de la lista
+      const venció = err instanceof ErrorSesion
+      if (venció) await almacen.quitar(destino.usuario)
       await restaurar()
       if (venció) throw new ErrorServidor(`La sesión de ${destino.usuario} venció. Inicia sesión de nuevo para volver a añadirla.`)
       throw err
@@ -304,18 +312,36 @@ export class ClienteServidor {
   /** Olvida todas las sesiones guardadas (cambio de servidor). */
   private async olvidarTodas(): Promise<void> {
     for (const c of await (this.almacen?.listar() ?? Promise.resolve([]))) await this.almacen?.quitar(c.usuario)
-    await this.olvidar()
+    await this.almacen?.borrar()
+    this.apartar()
   }
 
-  /** Olvida el token sin avisar al servidor (ya no vale, o el servidor no responde). */
+  /** Olvida el token sin avisar al servidor (ya no vale, o el servidor no responde). Sin sesión abierta no borra nada: lo guardado es de otras cuentas. */
   private async olvidar(): Promise<EstadoSesion> {
+    const habia = !!this.token
+    this.apartar()
+    if (habia) await this.almacen?.borrar()
+    return this.estado()
+  }
+
+  /** Deja este proceso sin sesión, sin tocar las guardadas (se puede volver a entrar desde la lista de cuentas). */
+  apartar(): void {
     this.token = undefined
     this.email = undefined
     this.usuarioId = undefined
     this.persistente = false
     this.cargado = Promise.resolve()
-    await this.almacen?.borrar()
-    return this.estado()
+  }
+
+  /** Id de la cuenta de la sesión guardada, leído del propio token (sin red). `undefined` si no hay sesión o no se reconoce. */
+  async idDeSesion(): Promise<string | undefined> {
+    await this.cargar()
+    try {
+      const { sub } = JSON.parse(Buffer.from(this.token!.split('.')[1]!, 'base64url').toString('utf8')) as { sub?: unknown }
+      return typeof sub === 'string' ? sub : undefined
+    } catch {
+      return undefined
+    }
   }
 
   get<T>(ruta: string): Promise<T> {
@@ -352,10 +378,22 @@ export class ClienteServidor {
     ruta: string,
     cuerpo?: unknown,
     conSesion = true,
-    { binario, bytes, espera = TIEMPO_MAX_MS }: { binario?: { datos: Uint8Array; tipo: string; cabeceras: Record<string, string> }; bytes?: boolean; espera?: number } = {}
+    {
+      binario,
+      bytes,
+      espera = TIEMPO_MAX_MS,
+      comprobacion
+    }: {
+      binario?: { datos: Uint8Array; tipo: string; cabeceras: Record<string, string> }
+      bytes?: boolean
+      espera?: number
+      /** Solo se prueba si el token vale: un 401 no cierra la sesión ni avisa a la interfaz. */
+      comprobacion?: boolean
+    } = {}
   ): Promise<T> {
     await this.cargar()
-    if (conSesion && !this.token) throw new ErrorSesion()
+    const token = conSesion ? this.token : undefined
+    if (conSesion && !token) throw new ErrorSesion()
     // Contraseñas y token nunca por http hacia otra máquina (ODESK_PERMITIR_HTTP=1 lo permite, solo para pruebas en una red propia).
     if (!servidorSeguro(this.url) && process.env.ODESK_PERMITIR_HTTP !== '1') {
       throw new ErrorServidor(`El servidor ${this.url} no usa https: no se envían contraseñas ni tokens sin cifrar. Usa una dirección https://.`)
@@ -370,7 +408,7 @@ export class ClienteServidor {
           method: metodo,
           headers: {
             ...(binario ? { 'content-type': binario.tipo, ...binario.cabeceras } : cuerpo !== undefined ? { 'content-type': 'application/json' } : {}),
-            ...(conSesion && this.token ? { authorization: `Bearer ${this.token}`, ...this.equipo } : {})
+            ...(token ? { authorization: `Bearer ${token}`, ...this.equipo } : {})
           },
           ...(binario ? { body: new Uint8Array(binario.datos) } : cuerpo !== undefined ? { body: JSON.stringify(cuerpo) } : {}),
           signal: AbortSignal.timeout(espera)
@@ -386,8 +424,11 @@ export class ClienteServidor {
       }
     }
     if (res.status === 401 && conSesion) {
-      await this.olvidar() // token vencido o revocado
-      this.alPerderSesion?.()
+      // Token vencido o revocado. Si mientras tanto se entró con otra cuenta (u otra petición ya la cerró), la sesión actual no es esa.
+      if (!comprobacion && this.token === token) {
+        await this.olvidar()
+        this.alPerderSesion?.()
+      }
       throw new ErrorSesion('La sesión venció. Vuelve a iniciar sesión.')
     }
     if (!res.ok) {

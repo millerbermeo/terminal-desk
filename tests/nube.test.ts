@@ -312,6 +312,100 @@ describe('bóveda de claves', () => {
     expect((await a.github.leer())?.token).toBe('tok-b')
   })
 
+  const FRASE = 'frase muy larga y secreta'
+  const prov = (id: string, env: Record<string, string>) => ({ id, nombre: id, comando: id, env })
+  const envDe = async (dir: string): Promise<Record<string, unknown>> => Object.fromEntries((await json(join(dir, 'proveedores.json'))).map((p: { id: string; env: unknown }) => [p.id, p.env]))
+
+  it('las claves llegan aunque el proveedor aparezca en este equipo después que ellas', async () => {
+    const nube = new NubeFalsa()
+    const a = await equipoConClaves(nube)
+    await escribir(join(a.dir, 'proveedores.json'), [prov('claude', { K: 'a' })])
+    await a.boveda.crear(FRASE)
+    const b = await equipoConClaves(nube)
+    await escribir(join(b.dir, 'proveedores.json'), []) // aún sin aceptar el comando que llegó de la cuenta
+    await b.boveda.desbloquear(FRASE)
+    await b.boveda.sincronizar()
+    await escribir(join(b.dir, 'proveedores.json'), [prov('claude', {})])
+    await b.boveda.sincronizar()
+    expect(await envDe(b.dir)).toEqual({ claude: { K: 'a' } })
+    // quitarlas a mano en este equipo se respeta
+    await escribir(join(b.dir, 'proveedores.json'), [prov('claude', {})])
+    await b.boveda.sincronizar()
+    await b.boveda.sincronizar()
+    expect(await envDe(b.dir)).toEqual({ claude: {} })
+  })
+
+  it('cambios a la vez en claves distintas: cada equipo recibe la del otro y ninguna vuelve atrás', async () => {
+    const nube = new NubeFalsa()
+    const a = await equipoConClaves(nube)
+    await escribir(join(a.dir, 'proveedores.json'), [prov('claude', { K: '1' }), prov('gemini', { G: '1' })])
+    await a.boveda.crear(FRASE)
+    const b = await equipoConClaves(nube)
+    await escribir(join(b.dir, 'proveedores.json'), [prov('claude', {}), prov('gemini', {})])
+    await b.boveda.desbloquear(FRASE)
+    await escribir(join(a.dir, 'proveedores.json'), [prov('claude', { K: '2' }), prov('gemini', { G: '1' })])
+    await escribir(join(b.dir, 'proveedores.json'), [prov('claude', { K: '1' }), prov('gemini', { G: '2' })])
+    await a.boveda.sincronizar()
+    await b.boveda.sincronizar()
+    await a.boveda.sincronizar()
+    expect(await envDe(a.dir)).toEqual({ claude: { K: '2' }, gemini: { G: '2' } })
+    expect(await envDe(b.dir)).toEqual({ claude: { K: '2' }, gemini: { G: '2' } })
+  })
+
+  it('desbloquear en un equipo que ya usaba el cliente API suma sus colecciones a las de la cuenta, no las borra', async () => {
+    const nube = new NubeFalsa()
+    const col = (id: string, ...peticiones: string[]) => ({ id, nombre: id, peticiones: peticiones.map((p) => ({ id: p })) })
+    const datos = (...colecciones: unknown[]) => ({ colecciones, entornos: [], historial: [] })
+    const ids = async (dir: string): Promise<unknown> => Object.fromEntries((await json(join(dir, 'api', 'datos.json'))).colecciones.map((c: { id: string; peticiones: { id: string }[] }) => [c.id, c.peticiones.map((p) => p.id).sort()]))
+    const a = await equipoConClaves(nube)
+    await escribir(join(a.dir, 'api', 'datos.json'), datos(col('casa', 'x')))
+    await a.boveda.crear(FRASE)
+    const b = await equipoConClaves(nube)
+    await escribir(join(b.dir, 'api', 'datos.json'), datos(col('trabajo', 'y')))
+    await b.boveda.desbloquear(FRASE)
+    await a.boveda.sincronizar()
+    expect(await ids(b.dir)).toEqual({ casa: ['x'], trabajo: ['y'] })
+    expect(await ids(a.dir)).toEqual({ casa: ['x'], trabajo: ['y'] })
+    // los dos cambian a la vez: uno añade una petición, el otro borra una colección
+    await escribir(join(a.dir, 'api', 'datos.json'), datos(col('casa', 'x', 'x2'), col('trabajo', 'y')))
+    await escribir(join(b.dir, 'api', 'datos.json'), datos(col('casa', 'x', 'x3')))
+    await a.boveda.sincronizar()
+    await b.boveda.sincronizar()
+    await a.boveda.sincronizar()
+    expect(await ids(a.dir)).toEqual({ casa: ['x', 'x2', 'x3'] })
+    expect(await ids(b.dir)).toEqual({ casa: ['x', 'x2', 'x3'] })
+    // sin cambios no se vuelve a subir nada
+    expect(await a.boveda.sincronizar()).toEqual({ subidas: 0, bajadas: 0 })
+    expect(await b.boveda.sincronizar()).toEqual({ subidas: 0, bajadas: 0 })
+  })
+
+  it('GitHub: dos equipos con distinta cuenta activa no se la pisan, y desconectar aquí una cuenta no la trae de vuelta', async () => {
+    const nube = new NubeFalsa()
+    const a = await equipoConClaves(nube)
+    await a.github.guardar('tok-x', 'x')
+    await a.boveda.crear(FRASE)
+    const b = await equipoConClaves(nube)
+    await b.github.guardar('tok-y', 'y')
+    await b.boveda.desbloquear(FRASE)
+    await b.boveda.sincronizar()
+    await a.boveda.sincronizar()
+    const cuentas = async (g: AlmacenToken): Promise<string[]> => (await g.listar()).map((c) => `${c.usuario}${c.activa ? '*' : ''}`).sort()
+    expect(await cuentas(a.github)).toEqual(['x*', 'y'])
+    expect(await cuentas(b.github)).toEqual(['x', 'y*'])
+    for (const e of [b, a, b, a]) expect(await e.boveda.sincronizar()).toEqual({ subidas: 0, bajadas: 0 }) // antes se la subían el uno al otro sin parar
+    // B desconecta «x»; A lo renueva (su token cambia solo cada 8 h): en B no vuelve a aparecer
+    await b.github.quitar('x')
+    await a.github.guardar('tok-x2', 'x')
+    await a.boveda.sincronizar()
+    await b.boveda.sincronizar()
+    expect(await cuentas(b.github)).toEqual(['y*'])
+    // y un token renovado llega a quien sí la tiene
+    await b.github.guardar('tok-y2', 'y')
+    await b.boveda.sincronizar()
+    await a.boveda.sincronizar()
+    expect((await a.github.listarCompleto()).find((c) => c.usuario === 'y')?.token).toBe('tok-y2')
+  })
+
   it('cambiar la frase deja fuera a los equipos con la clave vieja; «olvidé la frase» borra la bóveda', async () => {
     const nube = new NubeFalsa()
     const a = await equipoConClaves(nube)

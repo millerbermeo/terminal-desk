@@ -73,7 +73,13 @@ function Raiz() {
     })
     if (!ok) return
     setCuenta(false)
-    setSesion(todas ? await window.api.sesion.cuenta('cerrarTodas', {}) : await window.api.sesion.cerrar())
+    if (!todas) return setSesion(await window.api.sesion.cerrar())
+    for (;;) {
+      const r = await window.api.sesion.cuenta('cerrarTodas', {})
+      if (r.ok) return setSesion(r.estado)
+      // Sin servidor no se cerró en ninguno: decirlo, porque esto se usa justo al perder un equipo.
+      if (!(await confirmar({ titulo: 'No se cerró la sesión', texto: `${r.mensaje} Tu cuenta sigue abierta en todos tus equipos.`, etiqueta: 'Reintentar', tono: 'aviso' }))) return
+    }
   }
 
   if (!sesion) {
