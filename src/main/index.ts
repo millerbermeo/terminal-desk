@@ -50,7 +50,7 @@ import { FuenteArchivos, FuenteTareas, SincronizadorCuenta } from './servidor/sy
 import { DIR, MIGRACION_DATOS, rutasLocales, agregarProyectos, carpetaDeProyecto, cambiarCarpetaProyecto, cambiarModo, enlazarCarpetaExistente, fijarEquipoActual, migrarProyectosLocales, crearGrupo, eliminarGrupo, eliminarProyecto, moverProyectoAGrupo, renombrarGrupo, renombrarProyecto, leerProyectos, proyectosSinCarpeta, sugerirRutas, validarRuta } from './proyectos'
 import { configurarMcpTareas } from './core/tareas/mcp-config'
 import { ejecutarOperacionGit } from './core/git/operaciones'
-import { appendFile, readFile, stat, writeFile } from 'node:fs/promises'
+import { appendFile, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { AlmacenJson } from './core/memory/almacen'
 import { ServicioApi } from './api/servicio'
 import { ejecutarOperacionApi } from './api/operaciones'
@@ -78,7 +78,7 @@ import { ServicioVideos } from './videos/servicio'
 import { ControlVideosIA } from './videos/ia'
 import { HistorialComandos } from './historial-comandos'
 import { Registro } from './registro'
-import { cierreAnteriorInesperado, LimitadorRecargas, marcarCierreLimpio, marcarInicio, motivoRecuperable } from './estabilidad'
+import { MarcaSesion, VigilanteInterfaz } from './estabilidad'
 import { credencialesDe, ejecutarOperacionCredenciales } from './credenciales'
 import { fijarAjustes, leerAjustes } from './ajustes'
 import { toDataURL as qrADataUrl } from 'qrcode'
@@ -136,7 +136,9 @@ const servicioApi = new ServicioApi(new AlmacenJson(join(DIR, 'api'), 0o600), as
 
 // Navegador integrado: cada ventana carga la interfaz con ?navegador=<id> (su barra de direcciones).
 /** Las ventanas con `window.api` solo muestran la interfaz: un archivo o enlace soltado encima (o un enlace sin `target`) no las lleva fuera. */
+const paginasDeLaApp = new WeakSet<Electron.WebContents>() // las que vigila `VigilanteInterfaz`
 function soloPaginasDeLaApp(wc: Electron.WebContents): void {
+  paginasDeLaApp.add(wc)
   const destino = { urlDev: process.env.ELECTRON_RENDERER_URL, indexHtml: join(__dirname, '../renderer/index.html') }
   wc.on('will-navigate', (e) => {
     if (!esPaginaDeLaApp(e.url, destino)) e.preventDefault()
@@ -172,10 +174,10 @@ const enviarA = (ptyId: string, canal: string, carga: unknown): void => {
 const historialComandos = new HistorialComandos(join(DIR, 'historial-comandos.json'))
 
 // Registro técnico: errores, cierres de la interfaz, ventanas colgadas… Se anota en ~/.odesk-agent/logs y se sube a la cuenta para analizarlo.
-const ARCHIVO_SESION = join(DIR, 'logs', 'sesion.json')
+const marcaSesion = new MarcaSesion(join(DIR, 'logs', 'sesiones'))
 const registro = new Registro({
   archivo: join(DIR, 'logs', 'app.log'),
-  archivoPendientes: join(DIR, 'logs', 'pendientes.json'),
+  carpetaPendientes: join(DIR, 'logs', 'pendientes'),
   plataforma: process.platform,
   version: app.getVersion(),
   casa: homedir(),
@@ -187,13 +189,14 @@ const registro = new Registro({
   }),
   subir: async (entradas) => {
     const equipo = await equipos.equipo().catch(() => undefined)
+    if (cambiandoCuenta) throw new Error('Cambiando de cuenta') // el token ya puede ser el de la otra cuenta
     await servidor.post('/logs', {
       ...(equipo?.id ? { deviceId: equipo.id } : {}),
       entries: entradas.map((e) => ({ level: e.level, source: e.source, kind: e.kind, message: e.message, ...(e.stack ? { stack: e.stack } : {}), appVersion: app.getVersion(), platform: process.platform, ...(e.context ? { context: e.context } : {}), at: e.at }))
     })
-  }
+  },
+  rechazado: (err) => err instanceof ErrorServidor && (err.estado === 400 || err.estado === 413 || err.estado === 422)
 })
-const recargas = new LimitadorRecargas()
 process.on('uncaughtException', (err) => registro.registrar({ level: 'error', source: 'main', kind: 'uncaughtException', message: err?.message ?? String(err), stack: err?.stack }))
 process.on('unhandledRejection', (r) => registro.registrar({ level: 'error', source: 'main', kind: 'unhandledRejection', message: r instanceof Error ? r.message : String(r), ...(r instanceof Error ? { stack: r.stack } : {}) }))
 app.on('child-process-gone', (_e, d) => {
@@ -205,36 +208,19 @@ app.on('child-process-gone', (_e, d) => {
     for (const retardo of [500, 2500]) setTimeout(() => BrowserWindow.getAllWindows().forEach((w) => !w.isDestroyed() && w.webContents.invalidate()), retardo)
   }
 })
-/** Interfaz caída (crash, sin memoria…): se anota y se recarga sola, con tope para no entrar en bucle. */
-app.on('render-process-gone', (_e, wc, d) => {
-  registro.registrar({ level: 'error', source: 'renderer', kind: 'render-process-gone', message: `La interfaz se cerró: ${d.reason}`, context: { reason: d.reason, exitCode: d.exitCode } })
-  if (!motivoRecuperable(d.reason) || wc.isDestroyed()) return
-  if (recargas.permitir(wc.id)) setTimeout(() => !wc.isDestroyed() && wc.reload(), 500)
-  else void dialog.showMessageBox({ type: 'error', title: 'Odesk Code', message: 'La interfaz se sigue cerrando sola.', detail: 'Se dejó de recargar automáticamente. Cierra y vuelve a abrir la aplicación; el detalle quedó en el registro (~/.odesk-agent/logs/app.log).' })
+/** Interfaz caída (crash, sin memoria…) o colgada: se anota y se recarga, con tope para no entrar en bucle. */
+let saliendo = false
+const vigilante = new VigilanteInterfaz({
+  esInterfaz: (wc) => paginasDeLaApp.has(wc as Electron.WebContents),
+  registrar: (e) => registro.registrar({ source: 'renderer', ...e }),
+  saliendo: () => saliendo,
+  preguntarColgada: async () =>
+    (await dialog.showMessageBox({ type: 'warning', title: 'Odesk Code', message: 'La ventana no responde.', detail: 'Puedes esperar un poco más o recargarla (las terminales de esa ventana se cerrarán).', buttons: ['Esperar', 'Recargar'], defaultId: 0, cancelId: 0 })).response === 1,
+  avisarBucle: () =>
+    void dialog.showMessageBox({ type: 'error', title: 'Odesk Code', message: 'La interfaz se sigue cerrando sola.', detail: 'Se dejó de recargar automáticamente. Cierra y vuelve a abrir la aplicación; el detalle quedó en el registro (~/.odesk-agent/logs/app.log).' })
 })
-/** Ventana que no responde: se anota y, si sigue colgada tras 15 s, se ofrece recargarla. */
-app.on('web-contents-created', (_e, wc) => {
-  if (wc.getType() !== 'window') return
-  let colgada: NodeJS.Timeout | undefined
-  wc.on('unresponsive', () => {
-    registro.registrar({ level: 'warn', source: 'renderer', kind: 'unresponsive', message: 'La ventana dejó de responder' })
-    colgada = setTimeout(() => {
-      if (wc.isDestroyed()) return
-      void dialog.showMessageBox({ type: 'warning', title: 'Odesk Code', message: 'La ventana no responde.', detail: 'Puedes esperar un poco más o recargarla (las terminales de esa ventana se cerrarán).', buttons: ['Esperar', 'Recargar'], defaultId: 0, cancelId: 0 }).then((r) => {
-        registro.registrar({ level: 'info', source: 'renderer', kind: 'unresponsive-decision', message: r.response === 1 ? 'recargar' : 'esperar' })
-        if (r.response === 1 && !wc.isDestroyed()) wc.reload()
-      })
-    }, 15_000)
-  })
-  wc.on('responsive', () => {
-    if (colgada) clearTimeout(colgada)
-    registro.registrar({ level: 'info', source: 'renderer', kind: 'responsive', message: 'La ventana volvió a responder' })
-  })
-  wc.on('did-fail-load', (_ev, codigo, descripcion, url) => {
-    if (codigo === -3) return // carga cancelada a propósito
-    registro.registrar({ level: 'error', source: 'renderer', kind: 'did-fail-load', message: `No se pudo cargar la interfaz: ${descripcion} (${codigo})`, context: { url: url.startsWith('file:') ? 'file' : url.split('?')[0] ?? '' } })
-  })
-})
+app.on('render-process-gone', (_e, wc, d) => vigilante.caida(wc, d))
+app.on('web-contents-created', (_e, wc) => vigilante.vigilar(wc))
 // Salida de las terminales en lotes: node-pty entrega muchos trozos pequeños (un build o un CLI pueden ser miles por segundo) y cada
 // mensaje IPC despierta a la ventana. Se agrupa lo que llega en 5 ms (imperceptible al teclear) en un solo mensaje con el `fin` del
 // último trozo. Antes de dar el historial (`terminal:adjuntar`) o avisar de la salida se vacía el lote, para no duplicar ni perder nada.
@@ -1039,12 +1025,18 @@ function falloSesion(err: unknown): { ok: false; mensaje: string; verificacionPe
  */
 async function dejarPerfilDe(id: string, antesDeMover?: () => Promise<unknown>): Promise<ResultadoPerfil | 'error'> {
   try {
-    const r = await cambiarPerfil(DIR, id, antesDeMover)
+    // El registro técnico deja de escribir mientras se mueven los datos: lo pendiente de una cuenta no puede acabar en la carpeta de la
+    // otra ni subirse con su sesión.
+    const r = await cambiarPerfil(DIR, id, async () => {
+      await antesDeMover?.()
+      await registro.pausar()
+    })
     if (r !== 'cambiado') return r
     await session.fromPartition('persist:navegador').clearStorageData().catch(() => undefined)
     await session.defaultSession.clearStorageData({ storages: ['localstorage', 'indexdb'] }).catch(() => undefined)
     return r
   } catch (err) {
+    registro.reanudar()
     registro.registrar({ level: 'error', source: 'main', kind: 'perfil-cuenta', message: (err as Error).message })
     servidor.apartar()
     return 'error'
@@ -1070,10 +1062,15 @@ async function conSesion(entrar: () => Promise<EstadoSesion>): Promise<Resultado
     return falloSesion(err)
   }
   // `relanzarApp` sale sin pasar por `before-quit`: la compilación y la grabación en marcha se cierran antes de apartar sus datos.
-  const cerrarTrabajos = (): Promise<unknown> => Promise.all([compilaciones.cerrar(15_000), videos.cerrar()]).catch(() => undefined)
+  // También se quita la marca de sesión: ese reinicio no es un cierre inesperado.
+  const cerrarTrabajos = async (): Promise<void> => {
+    await Promise.all([compilaciones.cerrar(15_000), videos.cerrar()]).catch(() => undefined)
+    marcaSesion.cerrar()
+  }
   const perfil = estado.usuarioId ? await dejarPerfilDe(estado.usuarioId, cerrarTrabajos) : 'igual'
   if (perfil === 'error') {
     cambiandoCuenta = false
+    marcaSesion.abrir()
     servidor.alPerderSesion?.()
     return { ok: false, mensaje: 'No se pudieron preparar en este equipo los datos de esa cuenta (¿disco lleno o sin permisos?). Vuelve a intentarlo; no se ha perdido nada.' }
   }
@@ -1445,13 +1442,13 @@ app.whenReady().then(async () => {
     if (puenteChrome.error) registro.registrar({ level: 'warn', source: 'main', kind: 'chrome-puente', message: puenteChrome.error })
     void prepararChromeNativo()
   })
-  const anterior = cierreAnteriorInesperado(ARCHIVO_SESION)
-  marcarInicio(ARCHIVO_SESION)
+  marcaSesion.abrir()
   // Compilaciones interrumpidas por un cierre de golpe: restaurar eas.json, matar sus procesos y limpiar su carpeta de trabajo.
   void compilaciones.arrancar().catch((err: Error) => registro.registrar({ level: 'error', source: 'main', kind: 'compilaciones-arranque', message: err.message }))
   void videos.arrancar().catch((err: Error) => registro.registrar({ level: 'error', source: 'main', kind: 'videos-arranque', message: err.message }))
-  void registro.iniciar().then(() => {
-    if (anterior) registro.registrar({ level: 'warn', source: 'main', kind: 'cierre-inesperado', message: 'La sesión anterior no terminó bien (se cerró de golpe, se colgó o hubo que matarla)', context: { minutosDesdeEseInicio: Math.round((Date.now() - anterior.inicio) / 60000) } })
+  void registro.iniciar().then(async () => {
+    void rm(join(DIR, 'logs', 'sesion.json'), { force: true }).catch(() => undefined) // la marca única de versiones anteriores
+    for (const anterior of await marcaSesion.recogerInesperados()) registro.registrar({ level: 'warn', source: 'main', kind: 'cierre-inesperado', message: 'La sesión anterior no terminó bien (se cerró de golpe, se colgó o hubo que matarla)', context: { minutosDesdeEseInicio: Math.round((Date.now() - anterior.inicio) / 60000) } })
     registro.registrar({ level: 'info', source: 'main', kind: 'app-inicio', message: `Odesk Code ${app.getVersion()} iniciado` })
   })
   servidor.alPerderSesion = () => {
@@ -1513,6 +1510,7 @@ app.on('window-all-closed', () => {
 // Antes de salir se envía lo que aún esté esperando para subirse al servidor (máximo 3 s: sin red no se retiene el cierre).
 let sincronizadoAlSalir = false
 app.on('before-quit', (e) => {
+  saliendo = true
   terminales.cerrarTodas()
   if (!sincronizadoAlSalir) {
     e.preventDefault()
@@ -1527,7 +1525,7 @@ app.on('before-quit', (e) => {
   void servidorTareas?.cerrar()
   void mediosLlamada.cerrarTodo()
   void nucleo.detener()
-  marcarCierreLimpio(ARCHIVO_SESION)
+  marcaSesion.cerrar()
   registro.detener()
 })
 app.on('will-quit', () => {
