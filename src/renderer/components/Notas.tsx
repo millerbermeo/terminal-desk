@@ -4,21 +4,19 @@ import {
   MAX_TITULO_NOTA,
   fechaNota,
   filtrarNotas,
-  notaVacia,
   ordenarNotas,
   resumenNota,
   tituloNota,
   type Nota
 } from '@shared/notas'
 import { confirmar } from '../confirmar'
+import { BorradorNota, YA_NO_EXISTE, type EstadoGuardado } from '../notas/borrador'
 import { EstadoVacio } from './EstadoVacio'
 import { IconoBasura, IconoBuscar, IconoCerrar, IconoEstrella, IconoMas, IconoNota } from './Iconos'
 
 /** Pausa tras la última tecla antes de guardar en el servidor. */
 const ESPERA_GUARDADO_MS = 700
 const NUEVA = '__nueva__'
-
-type EstadoGuardado = 'guardado' | 'pendiente' | 'guardando' | 'error'
 
 /**
  * Notas personales de la cuenta (las mismas en todos los equipos y en la app móvil). Lista a la izquierda con búsqueda y editor a
@@ -35,78 +33,88 @@ export function Notas({ onCerrar }: { onCerrar: () => void }) {
   const [errorGuardado, setErrorGuardado] = useState<string>()
   const [cerrando, setCerrando] = useState(false)
 
-  // Lo que necesita el guardado en segundo plano sin depender del render.
-  const idRef = useRef<string | null>(null)
-  const borrador = useRef({ titulo: '', contenido: '' })
-  const sucio = useRef(false)
   const temporizador = useRef<number>(undefined)
-  const cola = useRef<Promise<void>>(Promise.resolve())
   const campoContenido = useRef<HTMLTextAreaElement>(null)
   const campoBuscar = useRef<HTMLInputElement>(null)
 
+  /** Lo escrito y su guardado en segundo plano, sin depender del render. */
+  const [borrador] = useState(
+    () =>
+      new BorradorNota(
+        {
+          crear: (c) => window.api.notas.operar('crear', c),
+          actualizar: (id, c) => window.api.notas.operar('actualizar', { id, ...c })
+        },
+        {
+          estado: (e, error) => {
+            setEstado(e)
+            setErrorGuardado(error)
+          },
+          guardada: (nota, nueva) => {
+            if (nueva) setSel((s) => (s === null ? s : nota.id))
+            setNotas((l) => ordenarNotas([nota, ...(l ?? []).filter((n) => n.id !== nota.id)]))
+          }
+        }
+      )
+  )
+
   const cargarEn = useCallback((n: Pick<Nota, 'id' | 'titulo' | 'contenido'> | null) => {
-    idRef.current = n?.id ?? null
-    borrador.current = { titulo: n?.titulo ?? '', contenido: n?.contenido ?? '' }
-    sucio.current = false
+    borrador.cargar(n)
     setSel(n ? n.id : null)
-    setTitulo(borrador.current.titulo)
-    setContenido(borrador.current.contenido)
+    setTitulo(borrador.titulo)
+    setContenido(borrador.contenido)
     setEstado('guardado')
     setErrorGuardado(undefined)
-  }, [])
+  }, [borrador])
 
-  /** Guarda lo pendiente (en orden: un guardado espera al anterior). Devuelve si quedó todo guardado. */
   const guardar = useCallback((): Promise<boolean> => {
     window.clearTimeout(temporizador.current)
-    if (sucio.current) {
-      sucio.current = false
-      cola.current = cola.current.then(async () => {
-        const datos = { ...borrador.current }
-        const id = idRef.current
-        try {
-          if (!id && notaVacia(datos)) return setEstado('guardado')
-          setEstado('guardando')
-          const nota = id ? await window.api.notas.operar('actualizar', { id, ...datos }) : await window.api.notas.operar('crear', datos)
-          if (!id) {
-            idRef.current = nota.id
-            setSel((s) => (s === NUEVA ? nota.id : s))
-          }
-          setNotas((l) => ordenarNotas([nota, ...(l ?? []).filter((n) => n.id !== nota.id)]))
-          setErrorGuardado(undefined)
-          setEstado(sucio.current ? 'pendiente' : 'guardado')
-        } catch (err) {
-          sucio.current = true
-          setErrorGuardado((err as Error).message)
-          setEstado('error')
-        }
-      })
-    }
-    return cola.current.then(() => !sucio.current)
-  }, [])
+    return borrador.guardar()
+  }, [borrador])
 
   const editar = (campo: 'titulo' | 'contenido', valor: string): void => {
-    borrador.current = { ...borrador.current, [campo]: valor }
+    borrador.editar(campo, valor)
     if (campo === 'titulo') setTitulo(valor)
     else setContenido(valor)
-    sucio.current = true
     setEstado('pendiente')
     window.clearTimeout(temporizador.current)
-    temporizador.current = window.setTimeout(() => void guardar(), ESPERA_GUARDADO_MS)
+    temporizador.current = window.setTimeout(() => void borrador.guardar(false), ESPERA_GUARDADO_MS)
   }
+
+  /** Guarda antes de dejar la nota abierta; si no se puede, lo escrito solo se suelta si la persona lo acepta. */
+  const soltar = useCallback(async (etiqueta: string, consecuencia: string): Promise<boolean> => {
+    if (await guardar()) return true
+    return confirmar({
+      titulo: 'La nota no se guardó', tono: 'aviso', etiqueta, cancelar: 'Seguir editando',
+      texto: `No se pudo guardar el último cambio en el servidor. ${consecuencia}`
+    })
+  }, [guardar])
 
   const recargar = useCallback(async (primera = false) => {
     try {
+      await borrador.asentado()
+      const version = borrador.version
       const lista = await window.api.notas.operar('listar', {})
-      setNotas(lista)
       setErrorCarga(undefined)
+      // Mientras llegaba se escribió o se guardó algo: la lista puede ser anterior, así que no toca el editor ni esa nota.
+      if (borrador.version !== version || borrador.sucio) {
+        setNotas((l) => {
+          const abierta = l?.find((n) => n.id === borrador.id)
+          return abierta ? ordenarNotas([abierta, ...lista.filter((n) => n.id !== abierta.id)]) : lista
+        })
+        return
+      }
+      setNotas(lista)
       if (primera) return cargarEn(lista[0] ?? null)
-      // Cambios hechos en otro equipo o en el celular: se ven si la nota abierta no tiene nada sin guardar.
-      const abierta = idRef.current ? lista.find((n) => n.id === idRef.current) : undefined
-      if (abierta && !sucio.current && (abierta.titulo !== borrador.current.titulo || abierta.contenido !== borrador.current.contenido)) cargarEn(abierta)
+      if (!borrador.id) return
+      // Cambios hechos en otro equipo o en el celular.
+      const abierta = lista.find((n) => n.id === borrador.id)
+      if (!abierta) cargarEn(lista[0] ?? null)
+      else if (abierta.titulo !== borrador.titulo.trim() || abierta.contenido !== borrador.contenido) cargarEn(abierta)
     } catch (err) {
       setErrorCarga((err as Error).message)
     }
-  }, [cargarEn])
+  }, [borrador, cargarEn])
 
   useEffect(() => {
     void recargar(true)
@@ -119,13 +127,12 @@ export function Notas({ onCerrar }: { onCerrar: () => void }) {
   }, [recargar])
 
   const abrir = async (n: Nota): Promise<void> => {
-    if (n.id === idRef.current) return
-    await guardar()
-    cargarEn(n)
+    if (n.id === borrador.id) return
+    if (await soltar('Abrir igual', 'Si abres otra nota ahora, se pierde.')) cargarEn(n)
   }
 
   const nueva = async (): Promise<void> => {
-    await guardar()
+    if (!(await soltar('Crear igual', 'Si creas otra nota ahora, se pierde.'))) return
     cargarEn(null)
     setSel(NUEVA)
     setBusqueda('')
@@ -134,7 +141,7 @@ export function Notas({ onCerrar }: { onCerrar: () => void }) {
 
   const fijar = async (): Promise<void> => {
     await guardar()
-    const id = idRef.current
+    const id = borrador.id
     const actual = notas?.find((n) => n.id === id)
     if (!id || !actual) return
     try {
@@ -147,20 +154,22 @@ export function Notas({ onCerrar }: { onCerrar: () => void }) {
   }
 
   const eliminar = async (): Promise<void> => {
-    const id = idRef.current
+    await borrador.asentado() // una nota nueva puede estar creándose ahora mismo
+    const id = borrador.id
     if (!id) {
       // Una nota nueva que aún no se guardó: solo se descarta.
       window.clearTimeout(temporizador.current)
       cargarEn(notas?.[0] ?? null)
       return
     }
-    const nombre = tituloNota(borrador.current)
+    const nombre = tituloNota(borrador)
     if (!(await confirmar({ titulo: 'Eliminar nota', etiqueta: 'Eliminar', texto: `«${nombre}» se borra de tu cuenta: desaparece de todos tus equipos y del celular.` }))) return
     window.clearTimeout(temporizador.current)
-    sucio.current = false
     try {
-      await cola.current
-      await window.api.notas.operar('eliminar', { id })
+      await borrador.asentado()
+      await window.api.notas.operar('eliminar', { id }).catch((err: Error) => {
+        if (!YA_NO_EXISTE.test(err.message)) throw err // ya estaba borrada en otro equipo: es lo que se pedía
+      })
       const resto = (notas ?? []).filter((n) => n.id !== id)
       setNotas(resto)
       cargarEn(resto[0] ?? null)
@@ -171,11 +180,10 @@ export function Notas({ onCerrar }: { onCerrar: () => void }) {
   }
 
   const cerrar = useCallback(async (): Promise<void> => {
-    const ok = await guardar()
-    if (!ok && !(await confirmar({ titulo: 'La nota no se guardó', tono: 'aviso', etiqueta: 'Cerrar igual', cancelar: 'Seguir editando', texto: 'No se pudo guardar el último cambio en el servidor. Si cierras ahora, se pierde.' }))) return
+    if (!(await soltar('Cerrar igual', 'Si cierras ahora, se pierde.'))) return
     setCerrando(true)
     window.setTimeout(onCerrar, 200)
-  }, [guardar, onCerrar])
+  }, [soltar, onCerrar])
 
   // Al desmontarse por otro motivo (cierre de sesión, recarga), lo pendiente se intenta guardar igual.
   useEffect(() => () => void guardar(), [guardar])
@@ -232,7 +240,7 @@ export function Notas({ onCerrar }: { onCerrar: () => void }) {
             {notas !== null && visibles.length === 0 && <p className="notas-vacio">{busqueda ? 'Ninguna nota coincide.' : 'Aún no tienes notas.'}</p>}
             {sel === NUEVA && (
               <button className="notas-item activa" aria-current="true">
-                <strong>{tituloNota(borrador.current) === 'Nota sin título' ? 'Nota nueva' : tituloNota(borrador.current)}</strong>
+                <strong>{tituloNota({ titulo, contenido }) === 'Nota sin título' ? 'Nota nueva' : tituloNota({ titulo, contenido })}</strong>
                 <small>Sin guardar</small>
               </button>
             )}
