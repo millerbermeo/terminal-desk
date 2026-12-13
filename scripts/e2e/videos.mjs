@@ -222,21 +222,21 @@ try {
   await clic('.vd-video-cab button', 'Exportar')
   await hasta(async () => /Exportar a MP4/.test(await texto()), 5000)
   await captura('2-exportar')
+  // Por eventos, no sondeando: con la voz de prueba esa etapa dura milisegundos y el sondeo a veces no la veía.
+  await ev(`void (window.__etapas = [], window.api.videos.onEvento((e) => { if (e.tipo === 'trabajo' && e.trabajo.etapa && !window.__etapas.includes(e.trabajo.etapa)) window.__etapas.push(e.trabajo.etapa) }))`)
   paso('pulsa Exportar en la interfaz', await clic('.vd-exportar button.primario', 'Exportar'))
   let trabajo
   await hasta(async () => { trabajo = (await op('estado', {})).find((t) => t.videoId === video.id); return !!trabajo }, 10000)
-  const etapas = new Set()
   await hasta(async () => {
     const t = (await op('estado', {})).find((x) => x.id === trabajo.id)
-    if (t?.etapa) etapas.add(t.etapa)
     return t && ['terminado', 'error', 'cancelado'].includes(t.estado)
   }, 8 * 60_000, 300)
   await captura('3-montado')
   trabajo = (await op('estado', {})).find((x) => x.id === trabajo.id)
   const tiempoMontaje = Date.now() - tm
   paso('el montaje termina', trabajo.estado === 'terminado', trabajo.error ?? `${tiempoMontaje} ms`)
-  // Las capas tardan ~1 s: el sondeo de 300 ms puede no verlas.
-  paso('pasa por las etapas', ['voz', 'tramos', 'union', 'final', 'comprobar'].every((e) => etapas.has(e)), [...etapas].join(' → '))
+  const etapas = await ev('window.__etapas')
+  paso('pasa por las etapas', ['voz', 'tramos', 'union', 'final', 'comprobar'].every((e) => etapas.includes(e)), etapas.join(' → '))
   const exp = trabajo.exportacion
   if (exp) {
     paso('MP4 en la carpeta de exportación por defecto', exp.ruta.includes('Odesk Code') && existsSync(exp.ruta), exp.ruta.replace(HOME, '~'))
