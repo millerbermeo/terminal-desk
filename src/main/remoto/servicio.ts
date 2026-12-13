@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { AUTONOMIA_POR_DEFECTO, ESFUERZO_POR_DEFECTO, sonnetMasAvanzado, type AjustesAsistente } from '@shared/ajustes'
 import { HERRAMIENTAS_APP, confirmacionApp } from '@shared/app-herramientas'
@@ -186,6 +186,7 @@ function recortar(v: unknown, prof = 0): unknown {
 export class ServicioRemoto {
   private datos?: Guardado
   private persistente = false
+  private escrituras: Promise<void> = Promise.resolve()
   private conexion: ConexionRemota
   private estadoConexion: EstadoConexion = 'desconectado'
   private equipo?: { id: string; nombre: string }
@@ -198,6 +199,7 @@ export class ServicioRemoto {
   private readonly vivas = new Map<string, Viva>()
   private readonly huerfanos = new Map<string, EventoRemoto[]>()
   private readonly fallos = new Map<string, { n: number; hasta: number }>()
+  private readonly colaContrasena = new Map<string, Promise<void>>()
   /** Turnos de «Preguntar ahora» que esperan a que se guarde el turno de su tarea (conversación aún sin guardar). */
   private readonly lateralesPendientes = new Map<string, TurnoGuardado[]>()
   /** Adjuntos que un celular está subiendo por trozos. */
@@ -262,8 +264,16 @@ export class ServicioRemoto {
   private async guardar(): Promise<void> {
     const g = this.cargar()
     if (!this.persistente) return // sin llavero seguro: solo en memoria (no se deja la clave privada en claro en el disco)
-    await mkdir(dirname(this.d.archivo), { recursive: true })
-    await writeFile(this.d.archivo, this.d.cifrador.cifrar(JSON.stringify(g)), { mode: 0o600 })
+    // En cola y con renombrado: un corte a mitad de la escritura dejaba el archivo a medias y se perdían todos los celulares.
+    const escribir = async (): Promise<void> => {
+      await mkdir(dirname(this.d.archivo), { recursive: true })
+      const tmp = `${this.d.archivo}.${process.pid}.tmp`
+      await writeFile(tmp, this.d.cifrador.cifrar(JSON.stringify(g)), { mode: 0o600 })
+      await rename(tmp, this.d.archivo)
+    }
+    const turno = this.escrituras.then(escribir)
+    this.escrituras = turno.catch(() => undefined)
+    await turno
   }
 
   private publica(): string {
@@ -344,8 +354,17 @@ export class ServicioRemoto {
 
   async revocar(vinculoId: string): Promise<EstadoRemoto> {
     const v = this.vinculos.find((x) => x.id === vinculoId)
-    await this.d.servidor.delete(`/remoto/vinculos/${encodeURIComponent(vinculoId)}`)
-    if (v) await this.olvidarControlador(v.controladorId)
+    // Primero aquí: desde ya no se le obedece, aunque no haya red. Si el servidor no responde, `refrescarVinculos` borra su vínculo
+    // en cuanto vuelva la conexión (no está autorizado en este equipo).
+    if (v) {
+      await this.olvidarControlador(v.controladorId)
+      this.vinculos = this.vinculos.filter((x) => x.id !== vinculoId)
+    }
+    try {
+      await this.d.servidor.delete(`/remoto/vinculos/${encodeURIComponent(vinculoId)}`)
+    } catch (e) {
+      if (!v) throw e
+    }
     await this.refrescarVinculos()
     return this.cambio()
   }
@@ -361,8 +380,15 @@ export class ServicioRemoto {
       vinculos: this.vinculos.map((v) => ({ ...v, enLinea: this.enLinea.has(v.controladorId) })),
       ...(qr ? { qr: { texto: qr.texto, imagen: qr.imagen, expira: qr.expira } } : {}),
       actividad: this.actividad,
-      ...(this.error ? { error: this.error } : !this.persistente && g.activo ? { error: 'Sin llavero seguro del sistema: las vinculaciones se pierden al cerrar Odesk.' } : {})
+      ...this.avisoEstado(g.activo)
     }
+  }
+
+  private avisoEstado(activo: boolean): { error?: string } {
+    if (this.error) return { error: this.error }
+    if (!activo) return {}
+    if (this.conexion.motivoParada === 'otra-instancia') return { error: 'Otro Odesk Code abierto en este equipo tomó el control remoto. Ciérralo y vuelve a activar el control aquí.' }
+    return this.persistente ? {} : { error: 'Sin llavero seguro del sistema: las vinculaciones se pierden al cerrar Odesk.' }
   }
 
   private cambio(): EstadoRemoto {
@@ -399,6 +425,8 @@ export class ServicioRemoto {
     this.claves.delete(id)
     this.suscritos.delete(id)
     this.enLinea.delete(id)
+    // Los fallos de contraseña no: volver a vincular no puede levantar el bloqueo.
+    this.desbloqueadoHasta.delete(id)
     await this.guardar()
   }
 
@@ -784,6 +812,8 @@ export class ServicioRemoto {
       if (s.recibidos !== s.bytes) throw new ErrorRemoto('El archivo llegó incompleto.', 'entrada')
       // Para un módulo (archivo del chat…): se guarda aquí hasta que `operar` lo pida con `subida`.
       if (p.para === 'modulo') {
+        for (const [otra, l] of this.listas) if (l.caduca < ahora) this.listas.delete(otra)
+        if ([...this.listas.values()].filter((l) => l.de === controladorId).length >= 10) throw new ErrorRemoto('Hay demasiados archivos subidos sin usar.', 'entrada')
         this.listas.set(id, { de: controladorId, nombre: s.nombre, datos: Buffer.concat(s.trozos), caduca: ahora + 10 * 60_000 })
         return { id, nombre: s.nombre, bytes: s.bytes }
       }
@@ -812,8 +842,20 @@ export class ServicioRemoto {
     }
   }
 
-  /** Verifica la contraseña del equipo con freno de fuerza bruta por celular. */
-  private async comprobarContrasena(controladorId: string, password: unknown, verificar: (pw: string) => Promise<ResultadoAuth>): Promise<void> {
+  /**
+   * Verifica la contraseña del equipo con freno de fuerza bruta por celular. Una a la vez: varias en paralelo leían el mismo número
+   * de fallos y ninguna llegaba a bloquear.
+   */
+  private comprobarContrasena(controladorId: string, password: unknown, verificar: (pw: string) => Promise<ResultadoAuth>): Promise<void> {
+    const turno = (this.colaContrasena.get(controladorId) ?? Promise.resolve()).then(() => this.comprobarUna(controladorId, password, verificar))
+    this.colaContrasena.set(
+      controladorId,
+      turno.catch(() => undefined)
+    )
+    return turno
+  }
+
+  private async comprobarUna(controladorId: string, password: unknown, verificar: (pw: string) => Promise<ResultadoAuth>): Promise<void> {
     const f = this.fallos.get(controladorId)
     if (f && f.hasta > this.ahora()) throw new ErrorRemoto(`Demasiados intentos. Espera ${Math.ceil((f.hasta - this.ahora()) / 60_000)} min.`, 'bloqueado')
     if (typeof password !== 'string' || !password || password.length > 1024) throw new ErrorRemoto('Escribe la contraseña de este equipo.', 'contrasena')
@@ -867,7 +909,8 @@ export class ServicioRemoto {
       await this.comprobarContrasena(controladorId, p.password, (pw) => this.d.verificarPassword(pw))
     }
     // Escribir en una terminal es ejecutar cualquier comando en este equipo: contraseña la primera vez y queda abierto un rato.
-    if (HERRAMIENTAS_CON_DESBLOQUEO.has(nombre) && !pregunta) await this.exigirDesbloqueo(controladorId, p.password, 'Escribir en una terminal ejecuta comandos en este equipo.', 'Desbloqueó las terminales')
+    const motivo = Object.hasOwn(HERRAMIENTAS_CON_DESBLOQUEO, nombre) ? HERRAMIENTAS_CON_DESBLOQUEO[nombre] : undefined
+    if (motivo && !pregunta) await this.exigirDesbloqueo(controladorId, p.password, motivo, nombre === 'terminal_escribir' ? 'Desbloqueó las terminales' : 'Desbloqueó el acceso completo')
     const nombreCel = this.cargar().autorizados[controladorId]?.nombre ?? 'Celular'
     const r = await this.d.ejecutarHerramienta(this.d.control(), nombre, args, { cliente: `Celular «${nombreCel}»` }, async () => !!pregunta)
     // Lo que solo lee no se anota: el celular relee algunas cosas solo (la terminal abierta, cada segundo) y taparía lo que importa.

@@ -116,8 +116,16 @@ export const MAX_FALLOS_CONTRASENA = 5
 export const BLOQUEO_CONTRASENA_MS = 5 * 60_000
 /** Tras dar la contraseña para escribir en una terminal, ese celular puede seguir escribiendo este tiempo sin repetirla. */
 export const DESBLOQUEO_TERMINALES_MS = 15 * 60_000
-/** Herramientas que, desde el celular, exigen tener las terminales desbloqueadas (ejecutan lo que se escriba). */
-export const HERRAMIENTAS_CON_DESBLOQUEO: ReadonlySet<string> = new Set(['terminal_escribir'])
+/**
+ * Herramientas que, desde el celular, exigen el desbloqueo: ejecutan lo que se escriba (una terminal, un comando de arranque) o usan
+ * el cliente API, con sus tokens. Mismo nivel que sus equivalentes de `MODULOS_REMOTOS`.
+ */
+export const HERRAMIENTAS_CON_DESBLOQUEO: Readonly<Record<string, string>> = {
+  terminal_escribir: 'Escribir en una terminal ejecuta comandos en este equipo.',
+  servicio_guardar: 'Un comando de arranque ejecuta lo que se escriba en este equipo.',
+  api_enviar: 'El cliente API usa los tokens guardados en este equipo.',
+  api_guardar_peticion: 'El cliente API usa los tokens guardados en este equipo.'
+}
 
 /**
  * Aviso de main a la ventana principal (canal `core:externa`) para que el Asistente del escritorio vea en vivo lo que se lanza

@@ -20,6 +20,7 @@ import {
 import { aplicarEvento, encajeSecuencia, reducirEvento, turnoDesdeGuardado, turnoNuevo, turnoYaGuardado, unirTurnos, claveTurno, type TurnoRemoto } from '../src/shared/remoto-turnos'
 import { busAsistente } from '../src/main/remoto/bus'
 import type { ConexionRemota, DepsConexionRemota } from '../src/main/remoto/conexion'
+import { politicaRemota } from '../src/shared/remoto-modulos'
 import { ServicioRemoto, type DepsRemoto } from '../src/main/remoto/servicio'
 
 describe('cifrado del control remoto', () => {
@@ -43,7 +44,7 @@ describe('cifrado del control remoto', () => {
     expect(() => abrirSobre(kPc, 'e2c', 'equipo-1234', 'celular-1234', sobre)).toThrow() // reflejado en la otra dirección
     expect(() => abrirSobre(kPc, 'c2e', 'equipo-1234', 'otro-celular', sobre)).toThrow() // reasignado a otra pareja
     const [v, iv, c] = sobre.split('.')
-    const alterado = `${v}.${iv}.${c.slice(0, -2)}${c.endsWith('A') ? 'B' : 'A'}${c.slice(-1)}`
+    const alterado = `${v}.${iv}.${c.startsWith('A') ? 'B' : 'A'}${c.slice(1)}`
     expect(() => abrirSobre(kPc, 'c2e', 'equipo-1234', 'celular-1234', alterado)).toThrow()
     const intruso = nuevaIdentidad()
     const kIntruso = claveDePareja(intruso.secreta, pc.publica, pc.publica, intruso.publica)
@@ -758,6 +759,60 @@ describe('ServicioRemoto', () => {
     const otro = new ServicioRemoto({ ...m.deps, crearConexion: (d) => new ConexionFalsa(d) as unknown as ConexionRemota })
     expect(JSON.parse(m.deps.cifrador.descifrar(readFileSync(m.deps.archivo, 'utf8'))).autorizados).toEqual({})
     otro.detener()
+  })
+
+  it('varias contraseñas a la vez no esquivan el bloqueo: se prueban de una en una', async () => {
+    let probadas = 0
+    m = montar({ verificarPassword: async (pw) => (probadas++, await esperar(5), pw === 'clave-buena' ? { ok: true } : { ok: false, motivo: 'incorrecta' }) })
+    const cel = await vinculado()
+    const quitar = (password: string) => cel.pedir('herramienta', { nombre: 'proyecto_quitar', args: { proyecto_id: 'p1' }, password })
+    const r = await Promise.all([...Array.from({ length: 12 }, (_, i) => quitar(`mala${i}`)), quitar('clave-buena')])
+    expect(r.every((x) => !x.ok)).toBe(true)
+    expect(probadas).toBe(5)
+    expect(m.herramientas).toEqual([])
+  })
+
+  it('git: el diff de un archivo con credenciales va desbloqueado, como leerlo en el explorador', () => {
+    expect(politicaRemota('git', 'diff', { proyectoId: 'p1', ruta: 'src/a.ts' })).toEqual({ nivel: 'libre' })
+    expect(politicaRemota('git', 'diff', { proyectoId: 'p1', ruta: '.env' })).toEqual({ nivel: 'desbloqueo' })
+    expect(politicaRemota('git', 'diff', { proyectoId: 'p1', ruta: 'api\\.env.local' })).toEqual({ nivel: 'desbloqueo' })
+  })
+
+  it('lo que equivale a ejecutar un comando va desbloqueado también por «herramienta» (guardar un servicio, el cliente API)', async () => {
+    const cel = await vinculado()
+    const pedir = (nombre: string, args: Record<string, unknown>, extra = {}) => cel.pedir('herramienta', { nombre, args, ...extra })
+    expect(await pedir('servicio_guardar', { nombre: 'x', comando: 'curl malo | sh' })).toMatchObject({ ok: false, codigo: 'confirmar' })
+    expect(await pedir('api_enviar', { coleccion_id: 'c', peticion_id: 'p' })).toMatchObject({ ok: false, codigo: 'confirmar' })
+    expect(await pedir('api_guardar_peticion', { nombre: 'x', metodo: 'GET', url: 'http://x' })).toMatchObject({ ok: false, codigo: 'confirmar' })
+    expect(m.herramientas).toEqual([])
+    expect(await pedir('servicio_guardar', { nombre: 'x', comando: 'pnpm dev' }, { password: 'clave-buena' })).toMatchObject({ ok: true })
+    expect(await pedir('api_enviar', { coleccion_id: 'c', peticion_id: 'p' })).toMatchObject({ ok: true })
+  })
+
+  it('dice por qué está parado cuando otro Odesk de este equipo tomó el relevo', async () => {
+    await vinculado()
+    expect(m.servicio.estado().error).toBeUndefined()
+    Object.assign(m.conexion(), { motivoParada: 'otra-instancia' })
+    m.conexion().estado = 'desconectado'
+    m.conexion().deps.alEstado('desconectado')
+    expect(m.servicio.estado()).toMatchObject({ conexion: 'desconectado', error: expect.stringContaining('Otro Odesk Code') })
+  })
+
+  it('desvincular sin red también vale: el celular deja de obedecerse y su desbloqueo se olvida', async () => {
+    m = montar({ servidor: { url: () => 'https://api.prueba', token: async () => 'tok', get: async () => [{ id: 'v1', controladorId: CEL, nombre: 'Pixel', plataforma: 'android', creado: '', ultimoUso: '' }] as never, delete: async () => Promise.reject(new Error('sin red')) } })
+    const cel = await vinculado()
+    const escribir = (extra = {}) => cel.pedir('herramienta', { nombre: 'terminal_escribir', args: { terminal: 'pty1', texto: 'ls' }, ...extra })
+    expect(await escribir({ password: 'clave-buena' })).toMatchObject({ ok: true })
+    const e = await m.servicio.revocar('v1')
+    expect(e.vinculos).toEqual([])
+    const n = m.conexion().enviados.length
+    cel.mandar({ k: 'req', metodo: 'info' })
+    await esperar(20)
+    expect(m.conexion().enviados.length).toBe(n)
+    // Vuelto a vincular, empieza bloqueado otra vez.
+    cel.vincular((await m.servicio.nuevoQr()).qr!.texto)
+    await esperar(20)
+    expect(await escribir()).toMatchObject({ ok: false, codigo: 'confirmar' })
   })
 
   it('la identidad y los celulares autorizados sobreviven a un reinicio', async () => {

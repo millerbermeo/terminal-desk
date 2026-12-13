@@ -20,6 +20,8 @@ type Regla = Politica | ((e: E) => Politica)
 const L: Politica = { nivel: 'libre' }
 const D: Politica = { nivel: 'desbloqueo' }
 const C = (aviso: string | ((e: E) => string)): Politica => ({ nivel: 'contrasena', aviso })
+/** Ver el contenido de un archivo con credenciales por su nombre va desbloqueado; el resto, libre. */
+const verArchivo = (e: E): Politica => (esArchivoSensible(s(e.ruta).replace(/\\/g, '/')) ? D : L)
 const s = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '')
 
 export const MODULOS_REMOTOS: Readonly<Record<string, Readonly<Record<string, Regla>>>> = {
@@ -31,7 +33,7 @@ export const MODULOS_REMOTOS: Readonly<Record<string, Readonly<Record<string, Re
   },
   /** Versiones (git) de un proyecto: el PC resuelve la carpeta por el id del proyecto. */
   git: {
-    estado: L, iniciar: L, diff: L, preparar: L, despreparar: L, secretosPreparados: L, historial: L, detalleCommit: L, ramas: L,
+    estado: L, iniciar: L, diff: verArchivo, preparar: L, despreparar: L, secretosPreparados: L, historial: L, detalleCommit: L, ramas: L,
     crearRama: L, cambiarRama: L, fusionar: L, fusionPrevia: L, fusionArchivo: L, fusionAplicar: L, revertir: L, continuar: L,
     remotos: L, agregarRemoto: L, obtener: L, etiquetas: L, crearEtiqueta: L, stashes: L, guardarStash: L, aplicarStash: L,
     identidad: L, fijarIdentidad: L,
@@ -148,9 +150,9 @@ export const MODULOS_REMOTOS: Readonly<Record<string, Readonly<Record<string, Re
   archivos: {
     listar: L, listarTodos: L, estadoGit: L, abrirVscode: L, mostrar: L, rama: L,
     // Buscar devuelve trozos de cualquier archivo (también de los que tienen credenciales): como leer uno sensible, va desbloqueado.
-    buscarTexto: D, contenidoGit: (e) => (esArchivoSensible(s(e.ruta).replace(/\\/g, '/')) ? D : L),
+    buscarTexto: D, contenidoGit: verArchivo,
     reemplazarTexto: C((e) => `Reemplazar «${s(e.consulta)}» por «${s(e.reemplazo)}» en ${Array.isArray(e.rutas) ? e.rutas.length : 0} archivo(s).`),
-    leer: (e) => (esArchivoSensible(s(e.ruta).replace(/\\/g, '/')) ? D : L),
+    leer: verArchivo,
     guardar: D, crear: D, renombrar: D, duplicar: D,
     borrar: C((e) => `Mover ${s(e.ruta)} a la papelera.`)
   },

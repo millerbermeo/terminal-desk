@@ -33,7 +33,7 @@ Mientras haya un celular vinculado y el control esté activado, los dos lados se
 - **Tope para conectar**: si en 15 s no llega `listo`, se descarta el intento y se reintenta (antes se quedaba en «conectando»).
 - **Pausas**: PC 1-2-5-10-15 s, celular 1-2-5-10 s, con algo de azar; tras conectar vuelven a la primera.
 - **Al momento**: el PC reconecta ya al volver de suspensión, al desbloquear la pantalla o al recuperar la red (`powerMonitor`, `net.isOnline()` cada 3 s → `ServicioRemoto.reconectarYa`); el celular, al volver la app al frente (`AppState` → `clienteRemoto.reconectarYa`).
-- **Cuándo deja de intentarlo**: 4001 de sesión no válida (pero 4001 «sin autenticar», que solo es un `auth` tardío por red lenta, se reintenta) y 4009 (otra instancia de Odesk de este equipo tomó el relevo). En el PC, el bucle de la cuenta (30 s, `ServicioRemoto.mantener`) reanuda lo parado por la sesión.
+- **Cuándo deja de intentarlo**: 4001 de sesión no válida (pero 4001 «sin autenticar», que solo es un `auth` tardío por red lenta, se reintenta) y 4009 (otra instancia de Odesk de este equipo tomó el relevo; el panel lo dice). En el PC, el bucle de la cuenta (30 s, `ServicioRemoto.mantener`) reanuda lo parado por la sesión.
 - **Celular durante el corte**: una petición espera hasta 10 s a que vuelva la conexión antes de fallar. Al reconectar se releen las consultas de ese PC y las ejecuciones «en curso» cuyo `fin` se perdió se quitan (`sembrarEjecuciones(…, completa)`); las suscripciones a eventos se renuevan solas.
 - Pruebas: `tests/remoto-conexion.test.ts`.
 
@@ -44,11 +44,13 @@ Mientras haya un celular vinculado y el control esté activado, los dos lados se
 | Token de la cuenta robado | No basta: el PC solo obedece a celulares vinculados por QR (su clave pública, guardada aquí con el llavero). |
 | Servidor comprometido o MITM | El QR lleva la clave pública del PC y un secreto que el servidor nunca ve; el celular prueba conocerlo con HMAC. Todo va en sobres X25519 + HKDF + AES-256-GCM. |
 | Sobre alterado, redirigido o repetido | AAD `dirección|equipo|controlador` y filtro de `id` + `ts` (±5 min). |
-| Acciones peligrosas desde el celular | Toda aprobación del Asistente y toda herramienta de `confirmacionApp` piden la **contraseña del usuario del PC**, verificada en el PC (`sudo -S -k -v`). 5 fallos → bloqueo de 5 min. Rechazar no la pide. |
-| Celular desbloqueado en manos ajenas | Escribir en una terminal (`terminal_escribir`, `HERRAMIENTAS_CON_DESBLOQUEO`) pide la contraseña del PC y deja escribir `DESBLOQUEO_TERMINALES_MS` (15 min) desde ese celular; después la vuelve a pedir. En el shell sigue la barrera de `motivoBloqueoAutonomo`. |
-| Celular perdido | «Desvincular» en el panel del PC (o desde otro celular): deja de enrutarse al momento. |
+| Acciones peligrosas desde el celular | Toda aprobación del Asistente y toda herramienta de `confirmacionApp` piden la **contraseña del usuario del PC**, verificada en el PC (`sudo -S -k -v`). 5 fallos → bloqueo de 5 min; las comprobaciones de un celular van de una en una (en paralelo ninguna llegaba a contar 5) y volver a vincular no levanta el bloqueo. Rechazar no la pide. |
+| Celular desbloqueado en manos ajenas | Lo que ejecuta lo que se escriba o usa tokens del PC (`HERRAMIENTAS_CON_DESBLOQUEO`: `terminal_escribir`, `servicio_guardar`, `api_enviar`, `api_guardar_peticion`) pide la contraseña del PC y queda abierto `DESBLOQUEO_TERMINALES_MS` (15 min) para ese celular; después la vuelve a pedir. Tiene que ser el mismo nivel que su equivalente en `MODULOS_REMOTOS`: `servicio_guardar` estuvo libre aquí y pedía contraseña allí, y con él se podía ejecutar cualquier comando. En el shell sigue la barrera de `motivoBloqueoAutonomo`. |
+| Celular perdido | «Desvincular» en el panel del PC (o desde otro celular): el PC deja de obedecerlo al momento, también sin red (el vínculo del servidor se borra al volver la conexión), y se olvida su desbloqueo. |
 
 ## Protocolo dentro de los sobres
+
+El relevo atiende los mensajes de cada conexión de uno en uno (`Conexion.cola` en el API): cada sobre consulta el vínculo en la base de datos y, en paralelo, dos seguidos podían llegar cambiados.
 
 `{ id, ts, k: 'req', metodo, params }` → `{ id, ts, k: 'res', ref, ok, datos | error, codigo }`; eventos `{ k: 'evt', canal: 'asistente' | 'ejecucion' | 'resuelta', datos }`; `{ k: 'suscribir', activo }`.
 
@@ -104,7 +106,7 @@ suscripción, MCP, memoria, trazas, evals, permisos, comandos «/», programadas
   `desbloqueo` (da acceso a secretos o ejecuta: archivos, cliente API, credenciales, comandos guardados, permisos, navegador) =
   contraseña una vez y 15 min libres, el MISMO desbloqueo que `terminal_escribir`; `contrasena` (borra, descarta, publica, cierra)
   = contraseña cada vez, con un aviso concreto. La política puede depender de la entrada (commit con `permitirSecretos`, leer un
-  `.env`, poner «autónomo»).
+  `.env` o ver su diff, poner «autónomo»).
 - **Archivos binarios**: lo que un módulo devuelve con `datos: Uint8Array` (un adjunto del chat) se convierte en
   `{ descarga: { id, bytes, trozo } }` y el celular lo baja con `descarga { id, n }` (trozos de 255 KB, múltiplo de 3: el base64 se
   junta tal cual; caduca a los 10 min y solo lo baja quien lo pidió). Para subir a un módulo: `adjunto` con `para: 'modulo'` en el
