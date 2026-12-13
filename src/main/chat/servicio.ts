@@ -103,8 +103,8 @@ export class ServicioChat {
 
   private recordar(id: string, a: ArchivoDescargado): void {
     if (a.datos.byteLength > CACHE_MAX_BYTES / 2) return
+    this.bytesCache += a.datos.byteLength - (this.cache.get(id)?.datos.byteLength ?? 0)
     this.cache.set(id, a)
-    this.bytesCache += a.datos.byteLength
     // Se descarta lo más antiguo (el orden de inserción de un Map) hasta volver al límite.
     for (const [k, v] of this.cache) {
       if (this.bytesCache <= CACHE_MAX_BYTES) break
@@ -163,6 +163,12 @@ export class ServicioChat {
     if (this.indice.size > BUSQUEDA_MAX) this.indice.delete(this.indice.keys().next().value!)
   }
 
+  /** El chat se vació (aquí o en otro equipo): lo que tenía deja de salir en la búsqueda. */
+  private desindexar(conversacionId: string): void {
+    for (const [id, r] of this.indice) if (r.conversacionId === conversacionId) this.indice.delete(id)
+    this.indexadas.delete(conversacionId)
+  }
+
   private async pagina(ruta: string): Promise<PaginaMensajes> {
     const p = await this.servidor.get<PaginaMensajes>(ruta)
     return { ...p, mensajes: await Promise.all((p.mensajes ?? []).map((m) => this.abrir(m))) }
@@ -201,13 +207,15 @@ export class ServicioChat {
     for (const c of conversaciones) {
       if (this.indexadas.has(c.id)) continue
       let antes: number | undefined
+      let completo = true
       for (let n = 0; n < BUSQUEDA_POR_CHAT; n += 100) {
         const p = await this.pagina(`/chat/conversaciones/${c.id}/mensajes?limite=100${antes ? `&antes=${antes}` : ''}`).catch(() => undefined)
+        completo = !!p // sin red no se da por bajado: se reintenta en la siguiente búsqueda
         if (!p || p.mensajes.length === 0) break
         antes = p.mensajes[0].seq
         if (!p.hayMas) break
       }
-      this.indexadas.add(c.id)
+      if (completo) this.indexadas.add(c.id)
     }
     const resultados = [...this.indice.values()].filter((r) => normalizar(r.texto).includes(t)).sort((a, b) => b.creado.localeCompare(a.creado)).slice(0, 40)
     return { resultados }
@@ -241,6 +249,9 @@ export class ServicioChat {
           this.deps.conexion.enviar({ t: 'llamada.colgar', llamadaId: e.llamadaId })
           return { t: 'llamada.fin', llamadaId: e.llamadaId, motivo: 'cifrado' }
         }
+      case 'conversacion.cambio':
+        this.desindexar(e.conversacionId)
+        return e
       case 'claves.cambio':
         await this.deps.cifrado.clavesCambiaron(e.usuarioId)
         return e
@@ -340,7 +351,11 @@ export class ServicioChat {
     editar: async (e) => this.editar(e),
     eliminar: async (e) => this.servidor.delete(`/chat/mensajes/${uuid(e.mensajeId, 'El mensaje')}`),
     reaccionar: async (e) => this.abrir(await this.servidor.put<MensajeChat>(`/chat/mensajes/${uuid(e.mensajeId, 'El mensaje')}/reaccion`, { emoji: e.emoji === null ? null : texto(e.emoji, 16, 'La reacción') })),
-    vaciar: async (e) => this.servidor.post(`/chat/conversaciones/${uuid(e.conversacionId, 'La conversación')}/vaciar`),
+    vaciar: async (e) => {
+      const id = uuid(e.conversacionId, 'La conversación')
+      await this.servidor.post(`/chat/conversaciones/${id}/vaciar`)
+      this.desindexar(id)
+    },
     ajustes: async (e) =>
       this.servidor.put(`/chat/conversaciones/${uuid(e.conversacionId, 'La conversación')}/ajustes`, {
         ...(e.silenciada !== undefined ? { silenciada: e.silenciada === true } : {}),

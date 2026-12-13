@@ -244,6 +244,9 @@ export class CifradoChat {
     const respaldo = await envolverPrivada(id.privada, frase, yo, id.claveId)
     const r = await this.deps.servidor.post<ClaveServidor>('/chat/claves/yo', { publica: id.publica.toString('base64'), respaldo, ...(reemplazar ? { reemplazar: true } : {}) })
     if (r.claveId !== id.claveId) throw new ErrorServidor('El servidor devolvió otra clave')
+    // Las que este equipo ya guardaba se conservan: con la clave cambiada en otro equipo aún no están en memoria, y al guardar solo
+    // la nueva se perdían (y con ellas el historial que solo se podía leer aquí).
+    for (const [k, v] of (await this.privadasLocales()).privadas) this.viejas.set(k, v)
     if (this.propia) this.viejas.set(this.propia.claveId, this.propia.privada)
     this.propia = id
     await this.guardarPrivadas()

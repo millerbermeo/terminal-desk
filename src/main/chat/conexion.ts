@@ -28,6 +28,10 @@ export const PAUSAS_REINTENTO = [1000, 2000, 5000, 10_000, 30_000]
 const LATIDO_MS = 25_000
 /** Sin recibir nada (ni el «pong») en este tiempo, la conexión se da por muerta y se reabre. */
 const SILENCIO_MAX_MS = 70_000
+/** Tope para abrir el socket y recibir «listo». */
+const ESPERA_LISTO_MS = 15_000
+/** Al comprobar la conexión (volver de suspensión), lo que se espera la respuesta. */
+const ESPERA_PONG_MS = 10_000
 const ABIERTO = 1
 
 const esperarReal = (ms: number, fn: () => void): (() => void) => {
@@ -47,7 +51,10 @@ export class ConexionChat {
   private intentos = 0
   private cancelarReintento?: () => void
   private cancelarLatido?: () => void
+  private cancelarListo?: () => void
   private ultimoMensaje = 0
+  private recibidos = 0
+  private abriendo = false
   /** Cada apertura tiene su número: lo que llegue de una conexión vieja se ignora. */
   private generacion = 0
 
@@ -66,17 +73,61 @@ export class ConexionChat {
 
   detener(): void {
     this.activa = false
-    this.generacion++
     this.cancelarReintento?.()
+    this.cancelarReintento = undefined
+    this.soltarSocket(1000, 'cierre')
+    this.cambiar('desconectado')
+  }
+
+  /**
+   * Comprueba ya que la conexión siga viva y, si no, la reabre sin esperar la pausa (al volver de suspensión o recuperar la red).
+   */
+  reconectarYa(): void {
+    if (!this.activa) return
+    if (this.estado === 'conectado' && this.socket) {
+      const gen = this.generacion
+      const antes = this.recibidos
+      this.latido(this.socket)
+      this.cancelarLatido?.()
+      this.cancelarLatido = this.esperar(ESPERA_PONG_MS, () => {
+        if (gen !== this.generacion) return
+        if (this.recibidos === antes) return this.descartar()
+        this.iniciarLatido(gen)
+      })
+      return
+    }
+    if (this.socket || this.abriendo) return // se está abriendo: su propio tope (`ESPERA_LISTO_MS`) vigila
+    this.cancelarReintento?.()
+    this.cancelarReintento = undefined
+    this.intentos = 0
+    void this.abrir()
+  }
+
+  /** Suelta el socket sin esperar su `close`: en una conexión muerta (cambio de red, portátil dormido) puede no llegar nunca. */
+  private soltarSocket(codigo: number, motivo: string): void {
+    this.generacion++
+    this.abriendo = false
     this.cancelarLatido?.()
-    this.cancelarReintento = this.cancelarLatido = undefined
+    this.cancelarListo?.()
+    this.cancelarLatido = this.cancelarListo = undefined
     const s = this.socket
     this.socket = undefined
-    if (s) {
-      s.onopen = s.onmessage = s.onclose = s.onerror = null
-      s.close(1000, 'cierre')
+    if (!s) return
+    s.onopen = s.onmessage = s.onclose = s.onerror = null
+    try {
+      s.close(codigo, motivo)
+    } catch {
+      // ya estaba cerrado
     }
-    this.cambiar('desconectado')
+  }
+
+  private descartar(): void {
+    this.soltarSocket(4000, 'sin respuesta')
+    this.reintentar()
+  }
+
+  private latido(s: SocketChat): void {
+    if (s.readyState === ABIERTO) s.send('{"t":"ping"}')
   }
 
   enviar(orden: OrdenTiempoReal): boolean {
@@ -98,9 +149,11 @@ export class ConexionChat {
   private async abrir(): Promise<void> {
     if (!this.activa) return
     const gen = ++this.generacion
+    this.abriendo = true
     const url = this.deps.url().replace(/\/+$/, '')
     const token = await this.deps.token().catch(() => undefined)
     if (!this.activa || gen !== this.generacion) return
+    this.abriendo = false
     // Sin sesión no hay nada que reintentar: `iniciar()` se vuelve a llamar al abrir sesión.
     if (!token) {
       this.activa = false
@@ -119,12 +172,16 @@ export class ConexionChat {
     }
     this.socket = s
     this.ultimoMensaje = Date.now()
+    this.cancelarListo = this.esperar(ESPERA_LISTO_MS, () => {
+      if (gen === this.generacion && this.estado !== 'conectado') this.descartar()
+    })
     s.onopen = () => {
       if (gen === this.generacion) s.send(JSON.stringify({ t: 'auth', token }))
     }
     s.onmessage = (e) => {
       if (gen !== this.generacion) return
       this.ultimoMensaje = Date.now()
+      this.recibidos++
       let m: { t?: unknown }
       try {
         m = JSON.parse(String(e.data)) as { t?: unknown }
@@ -134,6 +191,8 @@ export class ConexionChat {
       if (typeof m.t !== 'string') return
       if (m.t === 'listo') {
         this.intentos = 0
+        this.cancelarListo?.()
+        this.cancelarListo = undefined
         this.iniciarLatido(gen)
         return this.cambiar('conectado')
       }
@@ -142,9 +201,7 @@ export class ConexionChat {
     }
     s.onclose = () => {
       if (gen !== this.generacion) return
-      this.socket = undefined
-      this.cancelarLatido?.()
-      this.reintentar()
+      this.descartar()
     }
     s.onerror = () => {
       // Tras un error siempre llega `onclose`, que es quien reintenta.
@@ -155,12 +212,8 @@ export class ConexionChat {
     this.cancelarLatido?.()
     const latir = (): void => {
       if (gen !== this.generacion || !this.socket) return
-      if (Date.now() - this.ultimoMensaje > SILENCIO_MAX_MS) {
-        // Muerta sin avisar (cambio de red, portátil dormido): se cierra y `onclose` la reabre.
-        this.socket.close(4000, 'sin respuesta')
-        return
-      }
-      if (this.socket.readyState === ABIERTO) this.socket.send('{"t":"ping"}')
+      if (Date.now() - this.ultimoMensaje > SILENCIO_MAX_MS) return this.descartar()
+      this.latido(this.socket)
       this.cancelarLatido = this.esperar(LATIDO_MS, latir)
     }
     this.cancelarLatido = this.esperar(LATIDO_MS, latir)

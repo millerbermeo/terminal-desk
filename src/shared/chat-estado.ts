@@ -53,6 +53,22 @@ export function insertarMensaje(mensajes: MensajeChat[], m: MensajeChat): Mensaj
   return copia.sort((a, b) => orden(a) - orden(b) || a.creado.localeCompare(b.creado))
 }
 
+/**
+ * Une la última página que dio el servidor con lo que ya se veía (tras un corte o un cambio que no se oyó). La página manda; de lo
+ * anterior solo se conserva lo que va justo delante de ella (con un hueco, se sube a buscarlo con `hayMas`), y si la página es todo lo
+ * que hay (`hayMas: false`, p. ej. tras vaciar), nada. Lo que llegó mientras se pedía y lo mío sin confirmar no se pierden.
+ */
+export function fusionarPagina(hilo: HiloChat | undefined, p: { mensajes: MensajeChat[]; hayMas: boolean }): HiloChat {
+  if (!hilo) return { mensajes: p.mensajes, hayMas: p.hayMas }
+  const primero = p.mensajes[0]?.seq ?? 0
+  const ultimo = p.mensajes.at(-1)?.seq ?? 0
+  const anteriores = p.hayMas ? hilo.mensajes.filter((m) => !m.local && m.seq < primero) : []
+  const seguidas = anteriores.length > 0 && anteriores.at(-1)!.seq === primero - 1
+  const llegados = p.mensajes.length ? hilo.mensajes.filter((m) => !m.local && m.seq > ultimo) : []
+  const locales = hilo.mensajes.filter((m) => m.local && !p.mensajes.some((x) => x.clienteId === m.clienteId && x.emisorId === m.emisorId))
+  return { mensajes: [...(seguidas ? anteriores : []), ...p.mensajes, ...llegados, ...locales], hayMas: seguidas ? hilo.hayMas : p.hayMas }
+}
+
 const resumen = (m: MensajeChat): NonNullable<ConversacionChat['ultimo']> => ({ id: m.id, emisorId: m.emisorId, tipo: m.tipo, texto: vistaPrevia(m), seq: m.seq, creado: m.creado })
 
 function conMensajeEnConversaciones(lista: ConversacionChat[], m: MensajeChat, yoId: string | undefined, nuevo: boolean): ConversacionChat[] {
@@ -65,7 +81,8 @@ function conMensajeEnConversaciones(lista: ConversacionChat[], m: MensajeChat, y
         ultimo: esUltimo || c.ultimo?.id === m.id ? resumen(m) : c.ultimo,
         ultimoSeq: Math.max(c.ultimoSeq, m.seq),
         actividad: esUltimo ? m.creado : c.actividad,
-        noLeidos: nuevo && m.emisorId !== yoId && !m.eliminado ? c.noLeidos + 1 : c.noLeidos
+        // Con `seq` ya contado (el mismo evento dos veces, o la lista se pidió después de llegar) no se suma otra vez.
+        noLeidos: nuevo && m.seq > c.ultimoSeq && m.emisorId !== yoId && !m.eliminado ? c.noLeidos + 1 : c.noLeidos
       }
     })
     .sort((a, b) => b.actividad.localeCompare(a.actividad))
@@ -89,7 +106,7 @@ export function aplicarEvento(e: EstadoChat, ev: EventoChat, yoId: string | unde
       return {
         ...e,
         hilos: hilo ? { ...e.hilos, [m.conversacionId]: { ...hilo, mensajes: insertarMensaje(hilo.mensajes, m) } } : e.hilos,
-        conversaciones: conMensajeEnConversaciones(e.conversaciones, m, yoId, !hilo?.mensajes.some((x) => x.id === m.id)),
+        conversaciones: conMensajeEnConversaciones(e.conversaciones, m, yoId, true),
         // Un mensaje de una conversación que aún no se conocía: hay que traer la lista (con el contacto y sus datos).
         recargar: conocida ? e.recargar : { ...e.recargar, conversaciones: true },
         // Quien envía deja de «escribir».
@@ -135,7 +152,8 @@ export function aplicarEvento(e: EstadoChat, ev: EventoChat, yoId: string | unde
     case 'contacto.cambio':
       return { ...e, recargar: { contactos: true, conversaciones: true } }
     case 'conversacion.cambio':
-      return { ...e, recargar: { ...e.recargar, conversaciones: true }, hilos: omitirHilo(e.hilos, ev.conversacionId) }
+      // Silenciada, archivada o vaciada. El hilo lo relee el almacén (`porReleer`): quitarlo dejaba el chat abierto cargando siempre.
+      return { ...e, recargar: { ...e.recargar, conversaciones: true } }
     default:
       return e
   }
@@ -144,12 +162,6 @@ export function aplicarEvento(e: EstadoChat, ev: EventoChat, yoId: string | unde
 function omitir(mapa: Record<string, string>, conversacionId: string, usuarioId: string): Record<string, string> {
   if (mapa[conversacionId] !== usuarioId) return mapa
   const { [conversacionId]: _fuera, ...resto } = mapa
-  void _fuera
-  return resto
-}
-
-function omitirHilo(hilos: Record<string, HiloChat>, id: string): Record<string, HiloChat> {
-  const { [id]: _fuera, ...resto } = hilos
   void _fuera
   return resto
 }

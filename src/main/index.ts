@@ -989,16 +989,20 @@ function iniciarBucleCuenta(): void {
 }
 
 /**
- * Control desde el celular: al volver de suspensión, desbloquear la pantalla o recuperar la red, la conexión con el relevo se
- * comprueba y, si murió, se reabre ya (sin esperar a que el latido lo descubra ni a la pausa de reintento).
+ * Control desde el celular y chat: al volver de suspensión, desbloquear la pantalla o recuperar la red, su conexión se comprueba y, si
+ * murió, se reabre ya (sin esperar a que el latido lo descubra ni a la pausa de reintento).
  */
 function vigilarRedYSuspension(): void {
-  powerMonitor.on('resume', () => servicioRemoto.reconectarYa())
-  powerMonitor.on('unlock-screen', () => servicioRemoto.reconectarYa())
+  const reconectarYa = (): void => {
+    servicioRemoto.reconectarYa()
+    conexionChat.reconectarYa()
+  }
+  powerMonitor.on('resume', reconectarYa)
+  powerMonitor.on('unlock-screen', reconectarYa)
   let enLinea = net.isOnline()
   setInterval(() => {
     const ahora = net.isOnline()
-    if (ahora && !enLinea) servicioRemoto.reconectarYa()
+    if (ahora && !enLinea) reconectarYa()
     enLinea = ahora
   }, 3000).unref()
 }

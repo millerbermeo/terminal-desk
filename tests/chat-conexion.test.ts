@@ -179,4 +179,65 @@ describe('conexión del chat', () => {
     }
     expect(s.cerrado?.codigo).toBe(4000)
   })
+
+  it('una conexión muerta se sustituye sin esperar su cierre (puede no llegar nunca)', async () => {
+    const m = montar()
+    m.c.iniciar()
+    await m.flush()
+    m.sockets[0].abrir()
+    m.sockets[0].recibir({ t: 'listo' })
+    const antes = Date.now
+    Date.now = () => antes() + 80_000
+    try {
+      m.tic()
+    } finally {
+      Date.now = antes
+    }
+    expect(m.c.conexion).toBe('desconectado')
+    m.tic() // la pausa antes de reintentar
+    await m.flush()
+    expect(m.sockets).toHaveLength(2)
+    m.sockets[1].abrir()
+    m.sockets[1].recibir({ t: 'listo' })
+    expect(m.c.conexion).toBe('conectado')
+    m.sockets[0].caer() // el cierre viejo llega tarde: no afecta
+    expect(m.c.conexion).toBe('conectado')
+  })
+
+  it('si el servidor no llega a contestar «listo», se descarta y se reintenta', async () => {
+    const m = montar()
+    m.c.iniciar()
+    await m.flush()
+    m.sockets[0].abrir()
+    m.tic() // tope para recibir «listo»
+    expect(m.c.conexion).toBe('desconectado')
+    m.tic()
+    await m.flush()
+    expect(m.sockets).toHaveLength(2)
+  })
+
+  it('reconectarYa (volver de suspensión): no espera la pausa y, conectada, comprueba que siga viva', async () => {
+    const m = montar()
+    m.c.reconectarYa()
+    await m.flush()
+    expect(m.sockets).toHaveLength(0) // sin iniciar no hace nada
+    m.c.iniciar()
+    await m.flush()
+    m.sockets[0].abrir()
+    m.sockets[0].recibir({ t: 'listo' })
+    m.c.reconectarYa()
+    expect(m.sockets[0].enviados.at(-1)).toBe('{"t":"ping"}')
+    m.tic() // no contestó a tiempo
+    expect(m.c.conexion).toBe('desconectado')
+    m.c.reconectarYa()
+    await m.flush()
+    expect(m.sockets).toHaveLength(2)
+    expect(m.pendientes().length).toBeLessThanOrEqual(1)
+    m.sockets[1].abrir()
+    m.sockets[1].recibir({ t: 'listo' })
+    m.c.reconectarYa()
+    m.sockets[1].recibir({ t: 'pong' })
+    m.tic()
+    expect(m.c.conexion).toBe('conectado')
+  })
 })

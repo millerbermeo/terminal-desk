@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { duracionCorta, partirEnlaces, tamanoLegible, textoLlamada, tipoPorMime, vistaPrevia, type ConversacionChat, type MensajeChat } from '../src/shared/chat'
-import { aplicarEvento, estadoInicial, etiquetaDia, insertarMensaje, marcarFallido, mensajeLocal, textoPresencia, totalNoLeidos } from '../src/shared/chat-estado'
+import { aplicarEvento, estadoInicial, fusionarPagina, etiquetaDia, insertarMensaje, marcarFallido, mensajeLocal, textoPresencia, totalNoLeidos } from '../src/shared/chat-estado'
 
 const YO = 'yo'
 const OTRO = 'otro'
@@ -123,5 +123,33 @@ describe('textos del chat', () => {
     expect(textoPresencia({ enLinea: true }, ahora)).toBe('en línea')
     expect(textoPresencia({}, ahora)).toBe('')
     expect(textoPresencia({ enLinea: false, ultimaConexion: new Date(2026, 10, 13, 9, 5).toISOString() }, ahora)).toMatch(/^últ\. vez hoy a las /)
+  })
+
+  it('un mensaje que la lista de chats ya contaba no se cuenta otra vez aunque el hilo no esté cargado', () => {
+    const e = { ...estadoInicial(), conversaciones: [conv({ ultimoSeq: 3, noLeidos: 1 })] }
+    expect(aplicarEvento(e, { t: 'mensaje.nuevo', mensaje: msg({ seq: 3 }) }, YO).conversaciones[0].noLeidos).toBe(1)
+    expect(aplicarEvento(e, { t: 'mensaje.nuevo', mensaje: msg({ seq: 4 }) }, YO).conversaciones[0].noLeidos).toBe(2)
+  })
+
+  it('releer un hilo: se unen las páginas seguidas, un hueco descarta lo viejo y lo mío sin confirmar se conserva', () => {
+    const seqs = (h: { mensajes: MensajeChat[] }) => h.mensajes.map((m) => m.seq)
+    const local = mensajeLocal({ conversacionId: 'c1', emisorId: YO, tipo: 'text', texto: 'sin enviar', clienteId: 'mio-1' })
+    const hilo = { mensajes: [msg({ seq: 1 }), msg({ seq: 2 }), msg({ seq: 3 }), local], hayMas: false }
+    // Seguidas: se conserva lo anterior y lo repetido se actualiza (una edición que no se oyó).
+    const a = fusionarPagina(hilo, { mensajes: [msg({ seq: 3, texto: 'editado' }), msg({ seq: 4 })], hayMas: true })
+    expect(seqs(a)).toEqual([1, 2, 3, 4, 0])
+    expect(a.mensajes[2].texto).toBe('editado')
+    expect(a.hayMas).toBe(false) // lo de antes ya estaba entero
+    // Hueco entre medias: se queda la página y se puede subir a buscar el resto.
+    const b = fusionarPagina(hilo, { mensajes: [msg({ seq: 50 }), msg({ seq: 51 })], hayMas: true })
+    expect(seqs(b)).toEqual([50, 51, 0])
+    expect(b.hayMas).toBe(true)
+    // Vaciada: la página es todo lo que hay.
+    expect(seqs(fusionarPagina(hilo, { mensajes: [], hayMas: false }))).toEqual([0])
+    expect(seqs(fusionarPagina(hilo, { mensajes: [msg({ seq: 4 })], hayMas: false }))).toEqual([4, 0])
+    // Lo que llegó por evento mientras se pedía la página no se pierde; lo mío ya confirmado no se duplica.
+    const c = fusionarPagina({ mensajes: [msg({ seq: 1 }), msg({ seq: 3 }), local], hayMas: false }, { mensajes: [msg({ seq: 1 }), msg({ seq: 2, emisorId: YO, clienteId: 'mio-1' })], hayMas: false })
+    expect(seqs(c)).toEqual([1, 2, 3])
+    expect(fusionarPagina(undefined, { mensajes: [msg({ seq: 1 })], hayMas: true })).toEqual({ mensajes: [msg({ seq: 1 })], hayMas: true })
   })
 })

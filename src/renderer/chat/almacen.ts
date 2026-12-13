@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { LIMITE_ARCHIVO_CHAT, tipoPorMime, vistaPrevia, type CifradoContacto, type ConversacionChat, type EstadoCifrado, type EventoChat, type MensajeChat, type ResultadoBusqueda } from '@shared/chat'
-import { aplicarEvento, estadoInicial, marcarFallido, mensajeLocal, totalNoLeidos, type EstadoChat } from '@shared/chat-estado'
+import { aplicarEvento, estadoInicial, fusionarPagina, marcarFallido, mensajeLocal, totalNoLeidos, type EstadoChat } from '@shared/chat-estado'
 import { notificacionesActivas } from '../agente/notificaciones'
 
 /** Todo lo que la interfaz sabe del chat: el estado del servidor más lo que es solo de esta pantalla. */
@@ -26,6 +26,7 @@ export const previasLocales = new Map<string, string>()
 
 const MAX_ESPERA_ESCRIBIR_MS = 6000
 const REENVIO_ESCRIBIENDO_MS = 3000
+const MENSAJES_POR_PAGINA = 40
 
 /**
  * Estado del chat en la interfaz. Vive aparte de la pantalla porque los mensajes, las insignias y las llamadas tienen que funcionar
@@ -45,6 +46,11 @@ class AlmacenChat {
   private ultimoAudio = false
   private baja?: () => void
   private recargando = false
+  /**
+   * Hilos en memoria que pueden haber cambiado sin que se oyera (un corte de red, vaciados en otro equipo, o empezados al escribir sin
+   * haber podido bajar el historial): se releen en cuanto se muestran.
+   */
+  private readonly porReleer = new Set<string>()
   /** Se llama con cada evento del servidor (la capa de llamadas lo usa). */
   readonly alEvento = new Set<(e: EventoChat) => void>()
 
@@ -90,6 +96,7 @@ class AlmacenChat {
     this.baja?.()
     // Un estado de una sesión anterior (otra cuenta en el mismo proceso) no debe verse ni un instante.
     this.estado = estadoInicial()
+    this.porReleer.clear()
     this.abierta = null
     this.error = ''
     this.cifrado = null
@@ -120,6 +127,10 @@ class AlmacenChat {
     this.emitir()
     // Al reconectar (o recibir algo que el estado no sabe ubicar) se vuelve a pedir lo que pudo cambiar mientras no se escuchaba.
     if (e.t === 'conexion' && e.estado === 'conectado' && antes.conexion !== 'conectado') void this.resincronizar()
+    if (e.t === 'conversacion.cambio' && this.estado.hilos[e.conversacionId]) {
+      this.porReleer.add(e.conversacionId)
+      if (this.abierta === e.conversacionId) void this.leerHilo(e.conversacionId)
+    }
     if (this.estado.recargar.contactos || this.estado.recargar.conversaciones) void this.refrescarPendientes()
     this.alEvento.forEach((f) => f(e))
   }
@@ -172,21 +183,30 @@ class AlmacenChat {
     }
   }
 
-  /** Tras volver la conexión: lista de chats al día y, en el chat abierto, los mensajes que faltan. */
+  /** Tras volver la conexión: lista de chats al día, el chat abierto releído y los demás, cuando se abran. */
   private async resincronizar(): Promise<void> {
+    for (const id of Object.keys(this.estado.hilos)) this.porReleer.add(id)
     await this.recargarTodo()
     const id = this.abierta
-    if (!id) return
-    const hilo = this.estado.hilos[id]
-    const ultimo = hilo?.mensajes.filter((m) => !m.local).at(-1)?.seq
-    if (hilo && ultimo !== undefined) {
-      try {
-        const p = await window.api.chat.operar('mensajes', { conversacionId: id, desde: ultimo, limite: 100 })
-        for (const m of p.mensajes) this.fijar((s) => aplicarEvento(s, { t: 'mensaje.cambio', mensaje: m }, s.yo?.id))
-        if (this.visible) void this.marcarLeido(id)
-      } catch {
-        /* se reintentará al próximo cambio */
-      }
+    if (id && (await this.leerHilo(id)) && this.visible) void this.marcarLeido(id)
+  }
+
+  /** Baja los últimos mensajes de un chat y los une con lo que ya se veía. Devuelve si se pudo (si no, queda para la próxima vez). */
+  private async leerHilo(id: string): Promise<boolean> {
+    this.porReleer.delete(id)
+    try {
+      const p = await window.api.chat.operar('mensajes', { conversacionId: id, limite: MENSAJES_POR_PAGINA })
+      this.fijar((s) => ({
+        ...s,
+        hilos: { ...s.hilos, [id]: fusionarPagina(s.hilos[id], p) },
+        conversaciones: s.conversaciones.map((c) => (c.id === id ? { ...c, leidoPorOtro: p.leidoPorOtro, entregadoAlOtro: p.entregadoAlOtro, ultimoSeq: Math.max(c.ultimoSeq, p.ultimoSeq) } : c))
+      }))
+      return true
+    } catch (err) {
+      this.porReleer.add(id)
+      // Con algo ya a la vista no se molesta: se reintenta al reconectar o al volver a abrirlo.
+      if (!this.estado.hilos[id]) this.fallo(err)
+      return false
     }
   }
 
@@ -207,6 +227,8 @@ class AlmacenChat {
     } finally {
       this.recargando = false
     }
+    // Algo volvió a cambiar mientras se pedía: lo recibido puede ser anterior.
+    if (this.estado.recargar.contactos || this.estado.recargar.conversaciones) void this.refrescarPendientes()
   }
 
   // ---------------------------------------------------------------- pantalla
@@ -222,19 +244,7 @@ class AlmacenChat {
     this.abierta = id
     this.emitir()
     if (!id) return
-    if (!this.estado.hilos[id]) {
-      try {
-        const p = await window.api.chat.operar('mensajes', { conversacionId: id, limite: 40 })
-        this.fijar((s) => ({
-          ...s,
-          hilos: { ...s.hilos, [id]: { mensajes: p.mensajes, hayMas: p.hayMas } },
-          conversaciones: s.conversaciones.map((c) => (c.id === id ? { ...c, leidoPorOtro: p.leidoPorOtro, entregadoAlOtro: p.entregadoAlOtro, ultimoSeq: Math.max(c.ultimoSeq, p.ultimoSeq) } : c))
-        }))
-      } catch (err) {
-        this.fallo(err)
-        return
-      }
-    }
+    if ((!this.estado.hilos[id] || this.porReleer.has(id)) && !(await this.leerHilo(id))) return
     if (this.visible) void this.marcarLeido(id)
   }
 
@@ -243,7 +253,7 @@ class AlmacenChat {
     const primero = hilo?.mensajes.find((m) => !m.local)?.seq
     if (!hilo || !hilo.hayMas || !primero) return
     try {
-      const p = await window.api.chat.operar('mensajes', { conversacionId: id, antes: primero, limite: 40 })
+      const p = await window.api.chat.operar('mensajes', { conversacionId: id, antes: primero, limite: MENSAJES_POR_PAGINA })
       this.fijar((s) => {
         const actual = s.hilos[id]
         if (!actual) return s
@@ -283,6 +293,7 @@ class AlmacenChat {
   // ---------------------------------------------------------------- envío
 
   private poner(m: MensajeChat): void {
+    if (!this.estado.hilos[m.conversacionId]) this.porReleer.add(m.conversacionId) // falta el historial
     this.fijar((s) => {
       const hilo = s.hilos[m.conversacionId] ?? { mensajes: [], hayMas: false }
       return { ...s, hilos: { ...s.hilos, [m.conversacionId]: { ...hilo, mensajes: [...hilo.mensajes, m] } } }
@@ -291,6 +302,7 @@ class AlmacenChat {
 
   private confirmar(m: MensajeChat): void {
     this.fijar((s) => aplicarEvento(s, { t: 'mensaje.nuevo', mensaje: m }, s.yo?.id))
+    if (this.abierta === m.conversacionId && this.porReleer.has(m.conversacionId)) void this.leerHilo(m.conversacionId)
   }
 
   private fallido(conversacionId: string, clienteId: string, err: unknown): void {

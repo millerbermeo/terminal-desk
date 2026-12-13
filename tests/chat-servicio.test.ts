@@ -140,4 +140,23 @@ describe('operaciones del chat', () => {
     expect(mensajeDeError(new ErrorServidor('Cannot GET /chat/contactos', 404))).toContain('actualiza el backend')
     expect(mensajeDeError(new ErrorServidor('La conversación no existe', 404))).toBe('La conversación no existe')
   })
+
+  it('buscar: lo vaciado desaparece del índice y un chat que no se pudo bajar se vuelve a intentar', async () => {
+    const { svc, respuesta, servidor } = montar()
+    const m = { id: ID2, conversacionId: ID, seq: 1, emisorId: 'o', tipo: 'text', texto: 'La reunión es el lunes', creado: '2026-01-01', clienteId: 'abcdefgh', eliminado: false }
+    respuesta['GET /chat/conversaciones'] = { conversaciones: [{ id: ID, otro: { id: 'o' } }] }
+    const ruta = `GET /chat/conversaciones/${ID}/mensajes?limite=100`
+    const get = servidor.get.getMockImplementation()!
+    servidor.get.mockImplementation(async (r: string) => {
+      if (r.includes('/mensajes')) throw new Error('sin red')
+      return get(r)
+    })
+    expect((await svc.operaciones.buscar({ q: 'reunion' })).resultados).toEqual([])
+    servidor.get.mockImplementation(get)
+    respuesta[ruta] = { mensajes: [m], hayMas: false }
+    expect((await svc.operaciones.buscar({ q: 'reunion' })).resultados).toHaveLength(1)
+    respuesta[ruta] = { mensajes: [], hayMas: false }
+    await svc.operaciones.vaciar({ conversacionId: ID })
+    expect((await svc.operaciones.buscar({ q: 'reunion' })).resultados).toEqual([])
+  })
 })

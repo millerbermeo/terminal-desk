@@ -258,4 +258,17 @@ describe('chat cifrado de extremo a extremo (dos cuentas reales, servidor falso)
     // Este equipo de Beto conserva la clave anterior: sigue leyendo lo de antes.
     expect(p.mensajes.find((m) => m.clienteId === 'cliente-1')).toMatchObject({ texto: 'hola Beto, ¿qué tal? 👋' })
   }, 20_000)
+
+  it('restablecer en un equipo bloqueado no borra las claves anteriores que tenía guardadas', async () => {
+    // Beto restablece en otro equipo: el suyo queda bloqueado. Reinicia la app y, sin saber la frase, restablece aquí.
+    const movil = equipo(srv, B, 'beto-movil')
+    await movil.op.cifradoRestablecer({ frase: 'frase creada en el movil' })
+    const reiniciado = equipo(srv, B, 'beto')
+    expect(await reiniciado.op.cifrado({})).toMatchObject({ estado: 'bloqueado', cambioEnOtroEquipo: true })
+    await reiniciado.op.cifradoRestablecer({ frase: 'la que pongo ahora en el pc' })
+    const otraVez = equipo(srv, B, 'beto')
+    const p = await otraVez.op.mensajes({ conversacionId: CONV })
+    expect(p.mensajes.find((m) => m.clienteId === 'cliente-1')).toMatchObject({ texto: 'hola Beto, ¿qué tal? 👋' })
+    expect(p.mensajes.find((m) => m.clienteId === 'cliente-4')).toMatchObject({ texto: 'con tu clave nueva' })
+  }, 20_000)
 })
