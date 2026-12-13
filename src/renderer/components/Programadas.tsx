@@ -10,7 +10,8 @@ interface Props {
   proyectos: { id: string; nombre: string }[]
   proyectoInicial?: string
   modelos: InfoModelo[]
-  onAbrirSesion: (sesionId: string) => void
+  /** Devuelve `false` si el chat no puede abrirla ahora (está respondiendo). */
+  onAbrirSesion: (sesionId: string) => boolean
   onCerrar: () => void
 }
 
@@ -231,7 +232,7 @@ export function Programadas({ proyectos, proyectoInicial, modelos, onAbrirSesion
   }
 
   return (
-    <div className="modal-fondo" onMouseDown={(e) => e.target === e.currentTarget && onCerrar()}>
+    <div className="modal-fondo" onMouseDown={(e) => e.target === e.currentTarget && !editando && onCerrar() /* un clic fuera no tira lo que se está escribiendo */}>
       <div className="modal pg" role="dialog" aria-modal="true" aria-label="Tareas programadas">
         <div className="modal-cab">
           <h3>{editando ? (editando.id ? 'Editar tarea programada' : 'Nueva tarea programada') : 'Tareas programadas'}</h3>
@@ -299,7 +300,7 @@ export function Programadas({ proyectos, proyectoInicial, modelos, onAbrirSesion
                         </span>
                       ) : t.activa ? (
                         <span className="pg-chip" title={fecha(t.proxima)}>
-                          Próxima {relativo(t.proxima)}
+                          {t.proxima && new Date(t.proxima).getTime() < Date.now() ? 'Pendiente: en cuanto se pueda' : `Próxima ${relativo(t.proxima)}`}
                         </span>
                       ) : (
                         <span className="pg-chip">Pausada</span>
@@ -315,16 +316,18 @@ export function Programadas({ proyectos, proyectoInicial, modelos, onAbrirSesion
                       {t.ultima?.sesionId && (
                         <button
                           onClick={() => {
-                            onAbrirSesion(t.ultima!.sesionId!)
-                            onCerrar()
+                            if (onAbrirSesion(t.ultima!.sesionId!)) onCerrar()
+                            else setError('El chat está respondiendo: espera a que termine para abrir el resultado, o búscalo en el historial.')
                           }}
                         >
                           Ver resultado
                         </button>
                       )}
-                      <button disabled={t.ejecutando} onClick={() => void op(() => window.api.core.programadas({ op: 'ejecutar', id: t.id }))}>
-                        Ejecutar ahora
-                      </button>
+                      {t.ejecutando ? (
+                        <button onClick={() => void op(() => window.api.core.programadas({ op: 'detener', id: t.id }))}>Detener</button>
+                      ) : (
+                        <button onClick={() => void op(() => window.api.core.programadas({ op: 'ejecutar', id: t.id }))}>Ejecutar ahora</button>
+                      )}
                       <button onClick={() => setEditando({ ...t })}>Editar</button>
                       <button className="peligro" onClick={() => void eliminar(t)}>
                         Eliminar

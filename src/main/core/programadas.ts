@@ -22,11 +22,21 @@ export interface DependenciasProgramadas {
   fijarTitulo(sesionId: string, titulo: string): Promise<void>
   nombreProyecto(proyectoId: string): Promise<string | undefined>
   avisar(titulo: string, cuerpo: string): void
+  /** Hay sesión y se sabe qué proyectos hay. Si no, lo que toca queda pendiente hasta la siguiente revisión (no se da por hecho). */
+  disponible?(): Promise<boolean>
   ahora?: () => Date
 }
 
 interface Documento {
   tareas: TareaProgramada[]
+}
+
+/** Una tarea en cola o ejecutándose. */
+interface EnMarcha {
+  /** La pidió la persona («Ejecutar ahora»): se ejecuta aunque no le toque o esté pausada. */
+  aMano: boolean
+  ejecucionId?: string
+  detenida?: boolean
 }
 
 /** Va delante del prompt (no se muestra): sin nadie delante, el modelo no debe quedarse esperando una confirmación. */
@@ -53,7 +63,7 @@ const resumir = (t: string): string => {
  */
 export class ServicioProgramadas {
   private readonly almacen: AlmacenJson<Documento>
-  private readonly enMarcha = new Map<string, string | undefined>() // tarea -> ejecucionId
+  private readonly enMarcha = new Map<string, EnMarcha>()
   private cola: Promise<void> = Promise.resolve()
   private reloj: ReturnType<typeof setInterval> | undefined
 
@@ -81,18 +91,23 @@ export class ServicioProgramadas {
     return resultado
   }
 
-  /** Arranca el reloj (idempotente). */
+  /** Arranca el reloj (idempotente). La primera revisión espera una vuelta: al abrir la app aún no está lista la sesión ni el resto. */
   iniciar(): void {
     if (this.reloj) return
-    this.reloj = setInterval(() => void this.revisar(), REVISION_MS)
+    this.reloj = setInterval(() => void this.revisar().catch(() => undefined), REVISION_MS)
     this.reloj.unref?.()
-    void this.revisar()
   }
 
-  detener(): void {
-    if (this.reloj) clearInterval(this.reloj)
-    this.reloj = undefined
-    for (const id of this.enMarcha.values()) if (id) this.deps.cancelar(id)
+  /** Corta la ejecución en marcha de una tarea, o la saca de la cola si aún esperaba. */
+  private detener(id: string): void {
+    const m = this.enMarcha.get(id)
+    if (!m) return
+    m.detenida = true
+    if (m.ejecucionId) this.deps.cancelar(m.ejecucionId)
+  }
+
+  private toca(t: TareaProgramada): boolean {
+    return t.activa && (!t.proxima || new Date(t.proxima).getTime() <= this.ahora().getTime())
   }
 
   async operar(o: OperacionProgramadas): Promise<TareaProgramada[] | TareaProgramada> {
@@ -103,12 +118,16 @@ export class ServicioProgramadas {
         return this.guardar(o.tarea)
       case 'eliminar':
         await this.escribir((ts) => ts.filter((t) => t.id !== String(o.id)))
+        this.detener(String(o.id))
+        return this.listar()
+      case 'detener':
+        this.detener(String(o.id))
         return this.listar()
       case 'ejecutar': {
         const t = (await this.leer()).find((x) => x.id === String(o.id))
         if (!t) throw new Error('Esa tarea ya no existe.')
         if (this.enMarcha.has(t.id)) throw new Error('Esa tarea ya se está ejecutando.')
-        this.encolar(t.id)
+        this.encolar(t.id, true)
         return { ...t, ejecutando: true }
       }
       default:
@@ -159,17 +178,19 @@ export class ServicioProgramadas {
 
   /** Lanza las que ya tocan. Público para las pruebas. */
   async revisar(): Promise<void> {
-    const ahora = this.ahora().getTime()
-    for (const t of await this.leer()) {
-      if (!t.activa || this.enMarcha.has(t.id)) continue
-      if (!t.proxima || new Date(t.proxima).getTime() <= ahora) this.encolar(t.id)
-    }
+    const tocan = (await this.leer()).filter((t) => this.toca(t) && !this.enMarcha.has(t.id))
+    if (!tocan.length || (this.deps.disponible && !(await this.deps.disponible().catch(() => false)))) return
+    for (const t of tocan) if (!this.enMarcha.has(t.id)) this.encolar(t.id, false)
   }
 
   /** De una en una: dos tareas a la vez competirían por la misma cuenta y el mismo proyecto. */
-  private encolar(id: string): void {
-    this.enMarcha.set(id, undefined)
-    this.cola = this.cola.then(() => this.correr(id)).catch(() => undefined)
+  private encolar(id: string, aMano: boolean): void {
+    const m: EnMarcha = { aMano }
+    this.enMarcha.set(id, m)
+    this.cola = this.cola
+      .then(() => this.correr(id, m))
+      .catch(() => undefined)
+      .finally(() => this.enMarcha.delete(id))
   }
 
   /** Espera a que terminen las encoladas (pruebas). */
@@ -177,26 +198,42 @@ export class ServicioProgramadas {
     return this.cola
   }
 
-  private async correr(id: string): Promise<void> {
-    const tarea = (await this.leer()).find((t) => t.id === id)
-    if (!tarea) return void this.enMarcha.delete(id)
+  /**
+   * Se queda con la ejecución: devuelve la tarea tal como está ahora (pudo esperar hasta media hora en la cola) o nada si ya no hay que
+   * hacerla: la borraron, la pausaron, cambió de hora o ya la empezó otro Odesk abierto con estos mismos datos. La próxima se fija
+   * ANTES de ejecutar: si la app se cierra a mitad, no se repite en bucle al abrirla.
+   */
+  private async tomar(id: string, m: EnMarcha, inicio: Date): Promise<TareaProgramada | undefined> {
+    let tomada: TareaProgramada | undefined
+    await this.almacen.actualizar('tareas', (d) => {
+      const t = d?.tareas.find((x) => x.id === id)
+      if (!d || !t || !(m.aMano || this.toca(t))) return d
+      if (!m.detenida) tomada = t
+      if (m.detenida && !this.toca(t)) return d
+      return { tareas: d.tareas.map((x) => (x.id === id ? { ...x, proxima: siguienteEjecucion(x.frecuencia, inicio, inicio).toISOString() } : x)) }
+    })
+    return tomada
+  }
+
+  private async correr(id: string, m: EnMarcha): Promise<void> {
     const inicio = this.ahora()
-    // La próxima se fija ANTES de ejecutar: si la app se cierra a mitad, no se repite en bucle al abrirla.
-    await this.escribir((ts) => ts.map((t) => (t.id === id ? { ...t, proxima: siguienteEjecucion(t.frecuencia, inicio, inicio).toISOString() } : t)))
+    const tarea = await this.tomar(id, m, inicio)
+    if (!tarea) return
     let ultima: EjecucionProgramada
     try {
-      ultima = await this.ejecutarUna(tarea, inicio)
+      ultima = await this.ejecutarUna(tarea, m, inicio)
     } catch (err) {
       ultima = { inicio: inicio.toISOString(), estado: 'error', resumen: resumir((err as Error).message || 'No se pudo ejecutar.') }
-    } finally {
-      this.enMarcha.delete(id)
     }
-    await this.escribir((ts) => ts.map((t) => (t.id === id ? { ...t, ultima } : t)))
+    const quedan = await this.escribir((ts) => ts.map((t) => (t.id === id ? { ...t, ultima } : t)))
+    if (m.detenida || !quedan.some((t) => t.id === id)) return // la cortó la persona: no hace falta avisarle
     const ok = ultima.estado === 'completado'
     this.deps.avisar(`${ok ? '✓' : '⚠'} Tarea programada: ${tarea.nombre}`, ultima.resumen || (ok ? 'Terminó.' : 'No terminó bien.'))
   }
 
-  private async ejecutarUna(tarea: TareaProgramada, inicio: Date): Promise<EjecucionProgramada> {
+  private async ejecutarUna(tarea: TareaProgramada, m: EnMarcha, inicio: Date): Promise<EjecucionProgramada> {
+    const destino = await this.deps.nombreProyecto(tarea.proyectoId)
+    if (!destino) throw new Error('El proyecto ya no está en este equipo: elige otro en la tarea o elimínala.')
     const eventos: EventoAgente[] = []
     let mensajeId: string | undefined
     let resolver!: (r: ResultadoAgente) => void
@@ -217,7 +254,8 @@ export class ServicioProgramadas {
       },
       alEvento
     )
-    this.enMarcha.set(tarea.id, ejecucionId)
+    m.ejecucionId = ejecucionId
+    if (m.detenida) this.deps.cancelar(ejecucionId)
     let tope: ReturnType<typeof setTimeout> | undefined
     const resultado = await Promise.race([
       terminado,
@@ -233,7 +271,7 @@ export class ServicioProgramadas {
     const turno: TurnoGuardado = {
       prompt: tarea.prompt,
       modo: 'chat',
-      destino: (await this.deps.nombreProyecto(tarea.proyectoId).catch(() => undefined)) ?? 'proyecto',
+      destino,
       raiz: 'asistente',
       eventos,
       estado: resultado.estado,
@@ -249,7 +287,7 @@ export class ServicioProgramadas {
       inicio: inicio.toISOString(),
       estado: resultado.estado,
       sesionId,
-      resumen: resumir(resultado.estado === 'completado' ? resultado.texto : (resultado.error ?? resultado.texto) || 'Sin respuesta.')
+      resumen: resumir((resultado.estado === 'completado' ? resultado.texto : (resultado.error ?? resultado.texto)) || (m.detenida ? 'La detuviste antes de que terminara.' : 'Sin respuesta.'))
     }
   }
 }

@@ -45,6 +45,8 @@ export type OperacionProgramadas =
   | { op: 'guardar'; tarea: NuevaTareaProgramada }
   | { op: 'eliminar'; id: string }
   | { op: 'ejecutar'; id: string }
+  /** Corta la que se está ejecutando (o la saca de la cola). */
+  | { op: 'detener'; id: string }
 
 export const MAX_PROGRAMADAS = 30
 export const MAX_PROMPT_PROGRAMADA = 8_000

@@ -153,12 +153,13 @@ export function crearModulosRemotos(d: DepsModulosRemotos): (modulo: string, op:
       case 'programadasListar':
       case 'programadasGuardar':
       case 'programadasEliminar':
+      case 'programadasDetener':
       case 'programadasEjecutar': {
         const p = d.programadas() ?? sinDatos()
         if (op === 'programadasListar') return p.operar({ op: 'listar', ...(opcional(e.proyectoId) ? { proyectoId: opcional(e.proyectoId)! } : {}) })
         if (op === 'programadasGuardar') return p.operar({ op: 'guardar', tarea: e.tarea as never })
         if (op === 'programadasEliminar') return p.operar({ op: 'eliminar', id: id(e.id) })
-        return p.operar({ op: 'ejecutar', id: id(e.id) })
+        return p.operar({ op: op === 'programadasDetener' ? 'detener' : 'ejecutar', id: id(e.id) })
       }
       case 'worktreesListar':
         return n.listarWorktrees(id(e.proyectoId))

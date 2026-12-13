@@ -1862,6 +1862,7 @@ export function registrarIpcCore(nucleo: Nucleo): { programadas: ServicioProgram
     guardarTranscripcion: (id, turnos, pid) => nucleo.sesiones.guardarTranscripcion(id, turnos, pid),
     fijarTitulo: (id, titulo) => nucleo.sesiones.fijarTitulo(id, titulo),
     nombreProyecto: async (pid) => (await leerProyectos()).proyectos.find((p) => p.id === pid)?.nombre,
+    disponible: async () => (await servidor.estado()).activa && !!(await leerProyectos()),
     avisar: (titulo, cuerpo) => {
       if (Notification.isSupported()) new Notification({ title: titulo.slice(0, 120), body: cuerpo.slice(0, 300) }).show()
     }

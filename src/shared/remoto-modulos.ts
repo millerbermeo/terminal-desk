@@ -137,7 +137,7 @@ export const MODULOS_REMOTOS: Readonly<Record<string, Readonly<Record<string, Re
     evalsSuites: L, evalsEjecutar: L, evalsInformes: L,
     permisosListar: L, permisosEliminar: L, permisosAgregar: D,
     comandosListar: L, comandosEfectivos: L, comandosGuardar: D, comandosEliminar: C((e) => `Borrar el comando «/${s(e.nombre)}».`),
-    programadasListar: L, programadasEjecutar: L, programadasGuardar: D, programadasEliminar: C('Borrar esa tarea programada.'),
+    programadasListar: L, programadasEjecutar: L, programadasDetener: L, programadasGuardar: D, programadasEliminar: C('Borrar esa tarea programada.'),
     worktreesListar: L,
     worktreeDescartar: C('Descartar la rama aislada (worktree) y sus cambios.'),
     worktreePublicar: C('Integrar en el proyecto los cambios de esa rama aislada.'),

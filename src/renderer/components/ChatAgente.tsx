@@ -1378,7 +1378,9 @@ export function ChatAgente({ datos, agente, proyectoFijo }: Props) {
           {...(proyecto ? { proyectoInicial: proyecto.id } : {})}
           modelos={modelos}
           onAbrirSesion={(id) => {
-            if (!agente.enCurso) void agente.abrirSesion(id)
+            if (agente.enCurso) return false
+            void agente.abrirSesion(id)
+            return true
           }}
           onCerrar={() => setVerProgramadas(false)}
         />

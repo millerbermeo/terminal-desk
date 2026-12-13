@@ -45,11 +45,20 @@ describe('ServicioProgramadas', () => {
   let guardados: { id: string; turnos: TurnoGuardado[] }[]
   let avisos: string[]
   let pedirConfirmacion: boolean
+  let disponible: boolean
+  /** Con valor, la ejecución no termina sola: solo al cancelarla o al llamar a lo que se guarda aquí. */
+  let retenida: { terminar?: (estado: 'completado' | 'cancelado') => void } | undefined
+  let cancelados: string[]
 
   const deps = (): DependenciasProgramadas => ({
     ahora: () => ahora,
+    disponible: async () => disponible,
     ejecutar: async (sol, alEvento) => {
       enviados.push(sol)
+      if (retenida) {
+        retenida.terminar = (estado) => alEvento({ ejecucionId: 'e1', agente: 'asistente', profundidad: 0, tipo: 'fin', resultado: { estado, texto: '', mensajes: [], uso: { tokensEntrada: 0, tokensSalida: 0 }, pasos: 0 } } as EventoAgente)
+        return { ejecucionId: 'e1', sesionId: 'ses1' }
+      }
       const base = { ejecucionId: 'e1', agente: 'asistente', profundidad: 0 }
       queueMicrotask(() => {
         alEvento({ ...base, tipo: 'inicio', prompt: sol.prompt, mensajeId: 'm1' } as EventoAgente)
@@ -60,7 +69,10 @@ describe('ServicioProgramadas', () => {
       return { ejecucionId: 'e1', sesionId: 'ses1' }
     },
     responder: (id, d) => (respuestas.push(`${id}:${d.aprobado}`), true),
-    cancelar: () => undefined,
+    cancelar: (id) => {
+      cancelados.push(id)
+      retenida?.terminar?.('cancelado')
+    },
     guardarTranscripcion: async (id, turnos) => void guardados.push({ id, turnos }),
     fijarTitulo: async () => undefined,
     nombreProyecto: async () => 'Web',
@@ -75,6 +87,9 @@ describe('ServicioProgramadas', () => {
     guardados = []
     avisos = []
     pedirConfirmacion = false
+    disponible = true
+    retenida = undefined
+    cancelados = []
   })
   afterEach(() => rm(dir, { recursive: true, force: true }))
 
@@ -120,5 +135,99 @@ describe('ServicioProgramadas', () => {
     expect(enviados).toHaveLength(0)
     await expect(s.guardar({ ...nueva, prompt: ' ' })).rejects.toThrow()
     await expect(s.guardar({ ...nueva, proyectoId: '../x' })).rejects.toThrow()
+  })
+
+  const horas = (n: number): void => void (ahora = new Date(ahora.getTime() + n * 3_600_000 + 1))
+  const hasta = async (f: () => boolean): Promise<void> => {
+    for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 5))
+    expect(f()).toBe(true)
+  }
+
+  it('sin sesión o sin servidor a la hora prevista espera: no da por hecha la ejecución de ese día', async () => {
+    const s = new ServicioProgramadas(dir, deps())
+    const t = await s.guardar(nueva)
+    disponible = false
+    horas(2)
+    await s.revisar()
+    await s.esperar()
+    expect(enviados).toHaveLength(0)
+    expect(avisos).toEqual([])
+    expect((await s.listar())[0]!.proxima).toBe(t.proxima) // sigue pendiente
+    disponible = true
+    await s.revisar()
+    await s.esperar()
+    expect(enviados).toHaveLength(1)
+  })
+
+  it('lo que espera su turno se comprueba otra vez al empezar: pausada, cambiada o borrada ya no se ejecuta', async () => {
+    const s = new ServicioProgramadas(dir, deps())
+    const a = await s.guardar({ ...nueva, nombre: 'a' })
+    const b = await s.guardar({ ...nueva, nombre: 'b' })
+    const c = await s.guardar({ ...nueva, nombre: 'c' })
+    const d = await s.guardar({ ...nueva, nombre: 'd' })
+    horas(2)
+    retenida = {}
+    await s.revisar() // las cuatro en cola; corre «a»
+    await hasta(() => !!retenida?.terminar)
+    await s.guardar({ ...b, activa: false })
+    await s.guardar({ ...c, frecuencia: { tipo: 'intervalo', horas: 9 } })
+    await s.operar({ op: 'eliminar', id: d.id })
+    const terminar = retenida.terminar!
+    retenida = undefined
+    terminar('completado')
+    await s.esperar()
+    expect(enviados).toHaveLength(1)
+    expect((await s.listar()).map((t) => [t.nombre, !!t.ejecutando, !!t.ultima])).toEqual([['a', false, true], ['b', false, false], ['c', false, false]])
+    expect(a.id).toBeTruthy()
+  })
+
+  it('dos Odesk abiertos con los mismos datos la ejecutan una sola vez', async () => {
+    const uno = new ServicioProgramadas(dir, deps())
+    const dos = new ServicioProgramadas(dir, deps())
+    await uno.guardar(nueva)
+    horas(2)
+    retenida = {}
+    await uno.revisar()
+    await hasta(() => !!retenida?.terminar)
+    await dos.revisar()
+    await dos.esperar()
+    expect(enviados).toHaveLength(1)
+    retenida.terminar!('completado')
+    await uno.esperar()
+  })
+
+  it('«Detener» corta la que está en marcha y la que espera; borrarla también, sin avisar de algo que ya no existe', async () => {
+    const s = new ServicioProgramadas(dir, deps())
+    const a = await s.guardar({ ...nueva, nombre: 'a' })
+    const b = await s.guardar({ ...nueva, nombre: 'b' })
+    retenida = {}
+    await s.operar({ op: 'ejecutar', id: a.id })
+    await s.operar({ op: 'ejecutar', id: b.id })
+    await hasta(() => !!retenida?.terminar)
+    await s.operar({ op: 'detener', id: b.id })
+    await s.operar({ op: 'detener', id: a.id })
+    await s.esperar()
+    expect(cancelados).toEqual(['e1'])
+    expect(enviados).toHaveLength(1)
+    expect((await s.listar()).map((t) => [t.nombre, !!t.ejecutando, t.ultima?.estado])).toEqual([['a', false, 'cancelado'], ['b', false, undefined]])
+
+    avisos = []
+    retenida = {}
+    await s.operar({ op: 'ejecutar', id: a.id })
+    await hasta(() => !!retenida?.terminar)
+    await s.operar({ op: 'eliminar', id: a.id })
+    await s.esperar()
+    expect(cancelados).toEqual(['e1', 'e1'])
+    expect(avisos).toEqual([])
+    expect((await s.listar()).map((t) => t.nombre)).toEqual(['b'])
+  })
+
+  it('si el proyecto ya no está en este equipo lo dice claro', async () => {
+    const s = new ServicioProgramadas(dir, { ...deps(), nombreProyecto: async () => undefined })
+    const t = await s.guardar(nueva)
+    await s.operar({ op: 'ejecutar', id: t.id })
+    await s.esperar()
+    expect(enviados).toHaveLength(0)
+    expect((await s.listar())[0]!.ultima).toMatchObject({ estado: 'error', resumen: expect.stringContaining('ya no está en este equipo') })
   })
 })
