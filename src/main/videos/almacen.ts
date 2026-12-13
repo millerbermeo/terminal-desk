@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs'
-import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { extname, join } from 'node:path'
 import { AJUSTES_VIDEOS_POR_DEFECTO, TEMAS_INCLUIDOS, type AjustesVideos, type Tema, type Video } from '@shared/videos'
+import { identidad, sigueVivo, type ProcesoRegistrado } from '../compilaciones/procesos'
 
 /**
  * Dónde vive cada cosa (decidido con el usuario):
@@ -30,14 +31,41 @@ export function carpetasVideos(dirDatos: string, videosSistema: string, casa = h
 const ID = /^[A-Za-z0-9_-]{1,64}$/
 export const idValido = (id: string): boolean => ID.test(id)
 
-async function escribirJson(ruta: string, valor: unknown): Promise<void> {
-  const tmp = `${ruta}.${process.pid}.${Date.now()}.tmp`
+let escrituras = 0
+export async function escribirJson(ruta: string, valor: unknown): Promise<void> {
+  const tmp = `${ruta}.${process.pid}.${Date.now()}.${++escrituras}.tmp`
   await writeFile(tmp, JSON.stringify(valor, null, 1))
   await rename(tmp, ruta)
 }
 
+/**
+ * Lo guardado, o `defecto` si aún no hay nada. Un archivo dañado se aparta (`.danado-<fecha>`) en vez de darlo por vacío: el siguiente
+ * guardado borraba los temas propios y los ajustes.
+ */
+export async function leerJson<T>(ruta: string, defecto: T): Promise<T> {
+  let texto: string
+  try {
+    texto = await readFile(ruta, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return defecto
+    throw err
+  }
+  try {
+    return JSON.parse(texto) as T
+  } catch {
+    await rename(ruta, `${ruta}.danado-${Date.now()}`).catch(() => undefined)
+    return defecto
+  }
+}
+
+const DUENO = 'dueno.json'
+/** Una carpeta de trabajo sin dueño apuntado (de una versión anterior, o de otro Odesk que la acaba de crear) se respeta este tiempo. */
+const SIN_DUENO_MS = 24 * 3600_000
+
 export class AlmacenVideos {
   private cola: Promise<unknown> = Promise.resolve()
+  private readonly propia = `p${process.pid}-${Date.now().toString(36)}-${(++escrituras).toString(36)}`
+  private marcada?: Promise<void>
 
   constructor(readonly c: CarpetasVideos) {}
 
@@ -59,8 +87,46 @@ export class AlmacenVideos {
   get dirCache(): string {
     return join(this.c.cache, 'cache')
   }
+  /**
+   * Lo temporal de ESTE Odesk (capas, montajes, grabaciones sin guardar). Cada proceso tiene la suya: con dos abiertos (instalado +
+   * `pnpm dev`), arrancar el segundo borraba lo que estaba usando el primero.
+   */
   get dirTrabajo(): string {
-    return join(this.c.cache, 'trabajo')
+    return join(this.c.cache, 'trabajo', this.propia)
+  }
+
+  /** Crea la carpeta de trabajo con su dueño apuntado (para que otro Odesk no la dé por abandonada). */
+  prepararTrabajo(): Promise<void> {
+    return (this.marcada ??= (async () => {
+      await mkdir(this.dirTrabajo, { recursive: true })
+      await this.adoptarTrabajo(this.dirTrabajo)
+    })())
+  }
+
+  /** Pasa a ser de este proceso: dos Odesk que arrancan a la vez no recuperan la misma. */
+  async adoptarTrabajo(dir: string): Promise<void> {
+    const yo = await identidad()
+    if (yo) await escribirJson(join(dir, DUENO), yo)
+  }
+
+  /** Carpetas de trabajo de Odesk que ya no están abiertos. */
+  async trabajosAbandonados(): Promise<string[]> {
+    const raiz = join(this.c.cache, 'trabajo')
+    const salida: string[] = []
+    for (const n of await readdir(raiz).catch(() => [] as string[])) {
+      const dir = join(raiz, n)
+      if (dir === this.dirTrabajo) continue
+      const dueno = await readFile(join(dir, DUENO), 'utf8')
+        .then((t) => JSON.parse(t) as ProcesoRegistrado)
+        .catch(() => undefined)
+      if (dueno) {
+        if (!(await sigueVivo(dueno))) salida.push(dir)
+        continue
+      }
+      const s = await stat(dir).catch(() => undefined)
+      if (s && Date.now() - s.mtimeMs > SIN_DUENO_MS) salida.push(dir)
+    }
+    return salida
   }
   get dirModelos(): string {
     return join(this.c.cache, 'modelos')
@@ -82,10 +148,16 @@ export class AlmacenVideos {
 
   async obtener(id: string): Promise<Video> {
     if (!idValido(id)) throw new Error('Id de video no válido.')
+    let texto: string
     try {
-      return JSON.parse(await readFile(join(this.dirVideos, `${id}.json`), 'utf8')) as Video
+      texto = await readFile(join(this.dirVideos, `${id}.json`), 'utf8')
     } catch {
       throw new Error('Ese video ya no existe.')
+    }
+    try {
+      return JSON.parse(texto) as Video
+    } catch {
+      throw new Error(`El archivo de ese video está dañado (${join(this.dirVideos, `${id}.json`)}).`)
     }
   }
 
@@ -118,11 +190,7 @@ export class AlmacenVideos {
   // ── Ajustes ──
 
   async ajustes(): Promise<AjustesVideos> {
-    try {
-      return { ...AJUSTES_VIDEOS_POR_DEFECTO, ...(JSON.parse(await readFile(join(this.c.datos, 'ajustes.json'), 'utf8')) as Partial<AjustesVideos>) }
-    } catch {
-      return { ...AJUSTES_VIDEOS_POR_DEFECTO }
-    }
+    return { ...AJUSTES_VIDEOS_POR_DEFECTO, ...(await leerJson<Partial<AjustesVideos>>(join(this.c.datos, 'ajustes.json'), {})) }
   }
 
   fijarAjustes(parcial: Partial<AjustesVideos>): Promise<AjustesVideos> {
@@ -150,12 +218,7 @@ export class AlmacenVideos {
   // ── Temas ──
 
   async temas(): Promise<Tema[]> {
-    let propios: Tema[] = []
-    try {
-      propios = JSON.parse(await readFile(join(this.c.datos, 'temas.json'), 'utf8')) as Tema[]
-    } catch {
-      // sin temas propios
-    }
+    const propios = await leerJson<Tema[]>(join(this.c.datos, 'temas.json'), [])
     return [...TEMAS_INCLUIDOS.map((t) => ({ ...t, colores: { ...t.colores }, tipografia: { ...t.tipografia } })), ...propios.filter((t) => !TEMAS_INCLUIDOS.some((i) => i.id === t.id))]
   }
 

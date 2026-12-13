@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
-import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ConfigVoz } from '@shared/videos'
 import { lanzar } from '../../plataforma'
+import { escribirEntero } from '../cache'
+import { Cancelado } from '../ffmpeg'
 import type { MotorVoz } from './proveedor'
 
 /**
@@ -36,23 +38,22 @@ const sha256 = (ruta: string): Promise<string> =>
 async function descargar(url: string, destino: string, esperado: string, signal?: AbortSignal): Promise<void> {
   const r = await fetch(url, { redirect: 'follow', ...(signal ? { signal } : {}) })
   if (!r.ok) throw new Error(`No se pudo descargar ${url.split('/').pop()} (HTTP ${r.status}).`)
-  const tmp = `${destino}.parcial`
-  await writeFile(tmp, Buffer.from(await r.arrayBuffer()))
-  const h = await sha256(tmp)
-  if (h !== esperado) {
-    await rm(tmp, { force: true })
-    throw new Error(`La descarga de ${url.split('/').pop()} no coincide con su huella SHA-256: no se usa.`)
-  }
-  await rename(tmp, destino)
+  await escribirEntero(destino, async (tmp) => {
+    await writeFile(tmp, Buffer.from(await r.arrayBuffer()))
+    if ((await sha256(tmp)) !== esperado) throw new Error(`La descarga de ${url.split('/').pop()} no coincide con su huella SHA-256: no se usa.`)
+  })
 }
 
 const correr = (bin: string, args: string[], cwd?: string, entrada?: string, signal?: AbortSignal): Promise<string> =>
   new Promise((resolver, rechazar) => {
+    if (signal?.aborted) return rechazar(new Cancelado())
     const p = lanzar(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, ...(cwd ? { cwd } : {}) })
     let err = ''
     p.stderr.on('data', (b: Buffer) => (err = (err + b.toString()).slice(-4000)))
     p.stdout.on('data', () => undefined)
     signal?.addEventListener('abort', () => p.kill('SIGKILL'), { once: true })
+    // Si el programa muere antes de leer el texto, escribirle falla (EPIPE): el motivo lo da `close`.
+    p.stdin.on('error', () => undefined)
     p.on('error', rechazar)
     p.on('close', (c) => (c === 0 ? resolver(err) : rechazar(new Error(`${args[0] === '-xzf' || args[0] === '-xf' ? 'tar' : 'piper'} falló (código ${c}): ${err.trim().split('\n').slice(-3).join(' | ')}`))))
     if (entrada !== undefined) p.stdin.end(entrada)
@@ -93,20 +94,28 @@ export class VozPiper implements MotorVoz {
   async preparar(voz: string, signal?: AbortSignal): Promise<void> {
     const v = VOCES_PIPER[voz]
     if (!v) throw new Error(`Voz de piper desconocida: ${voz}.`)
+    // Una descarga a la vez, también con varias narraciones esperando.
+    while (this.preparando) await this.preparando.catch(() => undefined)
     if (this.binarioListo() && this.vocesListas().includes(voz)) return
-    if (this.preparando) await this.preparando.catch(() => undefined)
     this.preparando = (async () => {
       if (!this.binarioListo()) {
         const b = BIN[this.plataforma]
         if (!b) throw new Error(`piper no tiene binario para ${this.plataforma}.`)
-        const carpeta = join(this.dir, VERSION)
-        await mkdir(carpeta, { recursive: true })
+        // Se descomprime aparte y se renombra entera: cortarlo a mitad dejaba el binario sin sus bibliotecas y ya contaba como listo.
+        await mkdir(this.dir, { recursive: true })
+        const carpeta = await mkdtemp(join(this.dir, '.instalando-'))
         const paquete = join(carpeta, b.archivo)
-        await descargar(`https://github.com/rhasspy/piper/releases/download/${VERSION}/${b.archivo}`, paquete, b.sha256, signal)
-        // tar viene con Linux, macOS y Windows 10+ (bsdtar también abre .zip).
-        await correr(process.platform === 'win32' ? 'tar.exe' : 'tar', [b.archivo.endsWith('.zip') ? '-xf' : '-xzf', paquete, '-C', carpeta], carpeta)
-        await rm(paquete, { force: true })
-        if (process.platform !== 'win32') await chmod(this.binario, 0o755)
+        try {
+          await descargar(`https://github.com/rhasspy/piper/releases/download/${VERSION}/${b.archivo}`, paquete, b.sha256, signal)
+          // tar viene con Linux, macOS y Windows 10+ (bsdtar también abre .zip).
+          await correr(process.platform === 'win32' ? 'tar.exe' : 'tar', [b.archivo.endsWith('.zip') ? '-xf' : '-xzf', paquete, '-C', carpeta], carpeta)
+          await rm(paquete, { force: true })
+          if (process.platform !== 'win32') await chmod(join(carpeta, 'piper', 'piper'), 0o755)
+          await rm(join(this.dir, VERSION), { recursive: true, force: true })
+          await rename(carpeta, join(this.dir, VERSION))
+        } finally {
+          await rm(carpeta, { recursive: true, force: true })
+        }
       }
       const voces = join(this.dir, 'voces')
       await mkdir(voces, { recursive: true })

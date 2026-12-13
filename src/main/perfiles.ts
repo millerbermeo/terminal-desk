@@ -106,8 +106,10 @@ async function recuperar(dir: string, id: string, conservar?: 'origen'): Promise
  * - `igual`: ya eran suyos.
  * - `adoptado`: no había marca (datos de antes de esta función, o primer uso): pasan a ser de esta cuenta.
  * - `cambiado`: eran de otra cuenta; se apartaron y se recuperaron los de esta. Hay que reiniciar la app para no usar nada cacheado.
+ *
+ * `antesDeMover` corre solo si va a cambiar, con los datos de la otra cuenta aún en su sitio (para terminar lo que los esté usando).
  */
-export async function cambiarPerfil(dir: string, usuarioId: string): Promise<ResultadoPerfil> {
+export async function cambiarPerfil(dir: string, usuarioId: string, antesDeMover?: () => Promise<unknown>): Promise<ResultadoPerfil> {
   if (!esId(usuarioId)) throw new Error('Identificador de cuenta no válido')
   let marca = await leerMarca(dir)
   if (marca?.usuarioId === null && marca.entrando) {
@@ -122,9 +124,11 @@ export async function cambiarPerfil(dir: string, usuarioId: string): Promise<Res
   if (marca.usuarioId === usuarioId) {
     if (!(await entradas(join(dir, CARPETA_PERFILES, usuarioId))).some(personal)) return 'igual'
     // Se cortó mientras se apartaba lo suyo y volvió a entrar la misma cuenta: se devuelve a su sitio.
+    await antesDeMover?.()
     await recuperar(dir, usuarioId, 'origen')
     return 'cambiado'
   }
+  await antesDeMover?.()
   // 1) Apartar lo de la cuenta anterior. Si se corta aquí, la marca sigue siendo suya y se repite sin pisar lo ya apartado.
   await mover(dir, join(dir, CARPETA_PERFILES, marca.usuarioId!), (n) => personal(n) && !n.endsWith('.tmp'), 'destino')
   // 2) Anotar que se está recuperando el de la nueva, y recuperarlo.

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, rm, stat, utimes } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { mkdir, readdir, rename, rm, stat, utimes } from 'node:fs/promises'
+import { dirname, extname, join } from 'node:path'
 
 /**
  * Caché de voz, capas y tramos por huella del contenido: cambiar un texto solo regenera su voz y su tramo. La fecha de modificación
@@ -55,6 +55,23 @@ async function recorrer(dir: string, salida: ArchivoCache[]): Promise<void> {
   }
 }
 
+let parciales = 0
+/**
+ * Escribe un archivo en un parcial con nombre propio y lo renombra al terminar: un fallo, una cancelación o un cierre a mitad no dejan
+ * un archivo a medias que después pase por bueno, y dos a la vez (vista previa + montaje, o dos Odesk) no se pisan el parcial.
+ */
+export async function escribirEntero(ruta: string, f: (parcial: string) => Promise<unknown>): Promise<void> {
+  await mkdir(dirname(ruta), { recursive: true })
+  const parcial = `${ruta}.${process.pid}-${++parciales}.parcial${extname(ruta)}`
+  try {
+    await f(parcial)
+    await rename(parcial, ruta)
+  } catch (e) {
+    await rm(parcial, { force: true }).catch(() => undefined)
+    throw e
+  }
+}
+
 export class CacheVideos {
   /** Rutas que un trabajo en marcha está usando: la limpieza no las toca. */
   readonly enUso = new Set<string>()
@@ -71,10 +88,6 @@ export class CacheVideos {
     const ahora = new Date()
     await utimes(ruta, ahora, ahora).catch(() => undefined)
     return true
-  }
-
-  async preparar(ruta: string): Promise<void> {
-    await mkdir(dirname(ruta), { recursive: true })
   }
 
   async archivos(): Promise<ArchivoCache[]> {

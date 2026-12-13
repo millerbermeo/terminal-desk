@@ -1037,9 +1037,9 @@ function falloSesion(err: unknown): { ok: false; mensaje: string; verificacionPe
  * (cookies, historial) y lo guardado por la interfaz, y hay que reiniciar. Si no se puede, la app se queda sin sesión abierta (la
  * guardada no se toca): con la sesión de una cuenta y los datos de otra se subirían los de una a la otra.
  */
-async function dejarPerfilDe(id: string): Promise<ResultadoPerfil | 'error'> {
+async function dejarPerfilDe(id: string, antesDeMover?: () => Promise<unknown>): Promise<ResultadoPerfil | 'error'> {
   try {
-    const r = await cambiarPerfil(DIR, id)
+    const r = await cambiarPerfil(DIR, id, antesDeMover)
     if (r !== 'cambiado') return r
     await session.fromPartition('persist:navegador').clearStorageData().catch(() => undefined)
     await session.defaultSession.clearStorageData({ storages: ['localstorage', 'indexdb'] }).catch(() => undefined)
@@ -1069,7 +1069,9 @@ async function conSesion(entrar: () => Promise<EstadoSesion>): Promise<Resultado
     if ((await servidor.estado().catch(() => undefined))?.activa) iniciarBucleCuenta() // no cambió nada: sigue la de antes
     return falloSesion(err)
   }
-  const perfil = estado.usuarioId ? await dejarPerfilDe(estado.usuarioId) : 'igual'
+  // `relanzarApp` sale sin pasar por `before-quit`: la compilación y la grabación en marcha se cierran antes de apartar sus datos.
+  const cerrarTrabajos = (): Promise<unknown> => Promise.all([compilaciones.cerrar(15_000), videos.cerrar()]).catch(() => undefined)
+  const perfil = estado.usuarioId ? await dejarPerfilDe(estado.usuarioId, cerrarTrabajos) : 'igual'
   if (perfil === 'error') {
     cambiandoCuenta = false
     servidor.alPerderSesion?.()

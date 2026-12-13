@@ -85,6 +85,9 @@ export function EditorGuion({ video, onGuardado, onIrAGrabar, onSucio }: Props) 
   const [mensaje, setMensaje] = useState<{ tipo: 'ok' | 'error' | 'aviso'; texto: string } | null>(null)
   const [temas, setTemas] = useState<Tema[]>([])
   const [previa, setPrevia] = useState<{ tramoId: string; estado: 'cargando' | 'lista' | 'error'; datos?: VistaPrevia; error?: string } | null>(null)
+  /** Sube con cada cambio: así se sabe si se siguió escribiendo mientras se guardaba. */
+  const version = useRef(0)
+  const enviando = useRef(false)
   const sucioRef = useRef(sucio)
   sucioRef.current = sucio
   useEffect(() => onSucio?.(sucio), [sucio, onSucio])
@@ -109,22 +112,28 @@ export function EditorGuion({ video, onGuardado, onIrAGrabar, onSucio }: Props) 
   )
 
   const cambiar = (f: (x: Guion) => Guion): void => {
+    version.current++
     setG((x) => f(x))
     setSucio(true)
     setMensaje(null)
   }
 
   const guardar = async (): Promise<void> => {
-    if (!validacion.ok) return
+    if (!validacion.ok || enviando.current) return
+    enviando.current = true
     setGuardando(true)
+    const enviada = version.current
     try {
       const r = await window.api.videos.operar('guardarGuion', { id: video.id, guion: g })
-      setSucio(false)
+      // Lo escrito mientras se guardaba sigue en el editor y sin guardar (antes se sustituía por lo guardado y se perdía).
+      const alDia = version.current === enviada
+      if (alDia) setSucio(false)
       onGuardado(r.video)
-      setMensaje(r.avisos.length ? { tipo: 'aviso', texto: r.avisos.join(' · ') } : { tipo: 'ok', texto: 'Guion guardado.' })
+      if (alDia) setMensaje(r.avisos.length ? { tipo: 'aviso', texto: r.avisos.join(' · ') } : { tipo: 'ok', texto: 'Guion guardado.' })
     } catch (err) {
       setMensaje({ tipo: 'error', texto: mensajeError(err) })
     } finally {
+      enviando.current = false
       setGuardando(false)
     }
   }
@@ -143,9 +152,10 @@ export function EditorGuion({ video, onGuardado, onIrAGrabar, onSucio }: Props) 
     setPrevia({ tramoId, estado: 'cargando' })
     try {
       const datos = await window.api.videos.operar('previa', { id: video.id, tramoId })
-      setPrevia({ tramoId, estado: 'lista', datos })
+      // Solo si sigue siendo la pedida: una anterior que tarda más no sustituye a la del tramo que se mira ahora.
+      setPrevia((p) => (p?.tramoId === tramoId ? { tramoId, estado: 'lista', datos } : p))
     } catch (err) {
-      setPrevia({ tramoId, estado: 'error', error: mensajeError(err) })
+      setPrevia((p) => (p?.tramoId === tramoId ? { tramoId, estado: 'error', error: mensajeError(err) } : p))
     }
   }
 

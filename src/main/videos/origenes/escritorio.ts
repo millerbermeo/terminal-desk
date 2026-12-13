@@ -72,6 +72,7 @@ export class OrigenEscritorio implements OrigenGrabacion {
   private error = ''
   private atajo = false
   private pantalla = false
+  alCambio?: () => void
 
   constructor(
     private readonly fuenteId: string,
@@ -99,6 +100,7 @@ export class OrigenEscritorio implements OrigenGrabacion {
     await this.win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(PAGINA)}`)
     this.archivo = join(dir, 'escritorio.webm')
     this.salida = createWriteStream(this.archivo)
+    this.salida.on('error', (e) => this.fallo(`No se pudo escribir la grabación en el disco: ${e.message}`))
     const r = (await this.win.webContents.executeJavaScript(`window.empezar(${JSON.stringify(f.id)}, 30)`, true)) as { ancho: number; alto: number; inicio: number }
     this.inicio = r.inicio
     this.sondeo = setInterval(() => void this.recoger(), 1000)
@@ -111,11 +113,22 @@ export class OrigenEscritorio implements OrigenGrabacion {
     return { descripcion: `${f.id.startsWith('screen:') ? 'Pantalla' : 'Ventana'} «${f.name}» · ${r.ancho}×${r.alto}` }
   }
 
+  private fallo(motivo: string): void {
+    if (this.error) return
+    this.error = motivo
+    this.alCambio?.()
+  }
+
+  /** La ventana que se grababa se cerró (o el disco se llenó): se ve sin esperar a «Detener». */
+  problema(): string | undefined {
+    return this.error ? `${this.error} Pulsa «Detener» para conservar lo grabado hasta ese momento.` : undefined
+  }
+
   private async recoger(): Promise<void> {
     if (!this.win || this.win.isDestroyed()) return
     const r = (await this.win.webContents.executeJavaScript('window.tomar()').catch(() => ({ t: [], error: '' }))) as { t: Uint8Array[]; error: string }
     for (const t of r.t) this.salida?.write(Buffer.from(t))
-    if (r.error) this.error = r.error
+    if (r.error) this.fallo(r.error)
   }
 
   private normalizar(p: Electron.Point): { x: number; y: number } | undefined {
@@ -141,6 +154,7 @@ export class OrigenEscritorio implements OrigenGrabacion {
     if (s === 'windows') {
       const ps = `$t='using System;using System.Runtime.InteropServices;public static class K{[DllImport("user32.dll")]public static extern short GetAsyncKeyState(int v);}';Add-Type -TypeDefinition $t;$a=0;while($true){$b=[K]::GetAsyncKeyState(1) -band 0x8000;if($b -and -not $a){[Console]::Out.WriteLine([DateTimeOffset]::Now.ToUnixTimeMilliseconds());[Console]::Out.Flush()};$a=$b;Start-Sleep -Milliseconds 8}`
       this.clics = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+      this.clics.on('error', () => undefined)
       createInterface({ input: this.clics.stdout! }).on('line', (l) => {
         const ms = Number(l.trim())
         if (Number.isFinite(ms)) this.clic(ms)
@@ -149,6 +163,7 @@ export class OrigenEscritorio implements OrigenGrabacion {
       const xinput = buscarEnPath('xinput')
       if (!xinput) return
       this.clics = spawn(xinput, ['test-xi2', '--root'], { stdio: ['ignore', 'pipe', 'ignore'] })
+      this.clics.on('error', () => undefined)
       let enPulsacion = false
       createInterface({ input: this.clics.stdout! }).on('line', (l) => {
         if (/EVENT type 15 \(RawButtonPress\)/.test(l)) enPulsacion = true
@@ -174,8 +189,14 @@ export class OrigenEscritorio implements OrigenGrabacion {
     if (this.atajo) globalShortcut.unregister(ATAJO_MARCADOR)
     this.clics?.kill()
     if (this.win && !this.win.isDestroyed()) {
-      await this.win.webContents.executeJavaScript('window.parar()').catch(() => undefined)
-      await this.recoger()
+      // Con tope: si la ventana oculta se colgó, «Detener» no puede quedarse esperando (lo recogido cada segundo ya está en el disco).
+      await Promise.race([
+        this.win.webContents
+          .executeJavaScript('window.parar()')
+          .catch(() => undefined)
+          .then(() => this.recoger()),
+        new Promise((r) => setTimeout(r, 8000))
+      ])
       this.win.destroy()
     }
     await new Promise<void>((r) => (this.salida ? this.salida.end(() => r()) : r()))

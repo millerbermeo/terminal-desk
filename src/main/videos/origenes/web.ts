@@ -20,6 +20,8 @@ const SCRIPT = `(() => {
 interface Marco {
   archivo: string
   ms: number
+  /** No se pudo escribir (disco lleno): el anterior dura hasta el siguiente bueno. */
+  perdido?: boolean
 }
 
 /**
@@ -41,6 +43,10 @@ export class OrigenWeb implements OrigenGrabacion {
   private oyente?: (e: Electron.Event, metodo: string, params: Record<string, unknown>) => void
   private conectadoAqui = false
   private preset: PresetWeb
+  private parando = false
+  /** La página dejó de mandar imagen antes de «Detener»: cuándo y por qué. */
+  private corte?: { ms: number; motivo: string }
+  alCambio?: () => void
 
   constructor(
     private readonly navegador: GestorNavegador,
@@ -80,9 +86,22 @@ export class OrigenWeb implements OrigenGrabacion {
       else if (metodo === 'Runtime.bindingCalled' && params.name === BINDING) this.evento(String(params.payload))
     }
     this.wc.debugger.on('message', this.oyente)
+    // Sin esto, al cerrar la pestaña la interfaz seguía diciendo «Grabando» y el clip acababa con una imagen congelada.
+    this.wc.once('destroyed', () => this.cortar('se cerró la página que se estaba grabando'))
+    this.wc.debugger.once('detach', () => this.cortar('el navegador dejó de enviar la imagen'))
     if (this.o.navegadorId === undefined && this.wc.getURL() !== this.o.url) await this.wc.loadURL(this.o.url).catch(() => undefined)
     await this.cdp('Page.startScreencast', { format: 'jpeg', quality: 92, maxWidth: ancho * p.escala, maxHeight: alto * p.escala, everyNthFrame: 1 })
     return { descripcion: `${p.nombre.split(' (')[0]} · ${ancho}×${alto}` }
+  }
+
+  private cortar(motivo: string): void {
+    if (this.parando || this.corte) return
+    this.corte = { ms: Date.now(), motivo }
+    this.alCambio?.()
+  }
+
+  problema(): string | undefined {
+    return this.corte && `La grabación se cortó: ${this.corte.motivo}. Pulsa «Detener» para conservar lo grabado hasta ese momento.`
   }
 
   private fotograma(f: { data: string; sessionId: number; metadata: { timestamp: number } }): void {
@@ -90,8 +109,9 @@ export class OrigenWeb implements OrigenGrabacion {
     const ms = Math.round(f.metadata.timestamp * 1000)
     if (!this.inicio) this.inicio = ms
     const archivo = join(this.dir, `f${String(this.n++).padStart(6, '0')}.jpg`)
-    this.marcos.push({ archivo, ms })
-    this.escrituras.push(writeFile(archivo, Buffer.from(f.data, 'base64')))
+    const marco: Marco = { archivo, ms }
+    this.marcos.push(marco)
+    this.escrituras.push(writeFile(archivo, Buffer.from(f.data, 'base64')).catch(() => void (marco.perdido = true)))
   }
 
   private evento(carga: string): void {
@@ -119,7 +139,8 @@ export class OrigenWeb implements OrigenGrabacion {
   }
 
   private async parar(): Promise<number> {
-    const fin = Date.now()
+    this.parando = true
+    const fin = this.corte?.ms ?? Date.now()
     if (!this.wc || this.wc.isDestroyed()) return fin
     await this.cdp('Page.stopScreencast').catch(() => undefined)
     if (this.oyente) this.wc.debugger.removeListener('message', this.oyente)
@@ -136,7 +157,12 @@ export class OrigenWeb implements OrigenGrabacion {
     const fin = await this.parar()
     await Promise.all(this.escrituras)
     if (!this.marcos.length) throw new Error('El navegador no envió ningún fotograma (¿la ventana estaba minimizada?).')
-    const durs = this.marcos.map((m, i) => ({ ruta: m.archivo, duracionS: Math.max(1 / 120, ((this.marcos[i + 1]?.ms ?? fin) - m.ms) / 1000) }))
+    const marcos = this.marcos.filter((m) => !m.perdido)
+    if (!marcos.length) throw new Error('No se pudo escribir la grabación en el disco (¿queda espacio?).')
+    const perdidos = this.marcos.length - marcos.length
+    // El primero que quedó empieza donde empezó la grabación: los toques van contados desde ahí.
+    marcos[0] = { ...marcos[0]!, ms: this.inicio }
+    const durs = marcos.map((m, i) => ({ ruta: m.archivo, duracionS: Math.max(1 / 120, ((marcos[i + 1]?.ms ?? fin) - m.ms) / 1000) }))
     const lista = join(this.dir, 'fotogramas.txt')
     await writeFile(lista, listaConcat(durs))
     this.sensibles.cerrarTodo(fin - this.inicio, 'campo de contraseña')
@@ -154,7 +180,10 @@ export class OrigenWeb implements OrigenGrabacion {
       rotulo: url,
       eventos: unirEventos(this.lista),
       sensibles: this.sensibles.lista,
-      avisos: []
+      avisos: [
+        ...(this.corte ? [`La grabación se cortó a mitad: ${this.corte.motivo}. El clip solo tiene lo grabado hasta entonces.`] : []),
+        ...(perdidos ? [`${perdidos} fotogramas no se pudieron escribir en el disco (¿queda espacio?).`] : [])
+      ]
     }
   }
 

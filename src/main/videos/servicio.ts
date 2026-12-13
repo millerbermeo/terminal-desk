@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type { BrowserWindow } from 'electron'
 import {
@@ -26,8 +26,8 @@ import { detectarSecretos } from '../core/guardrails/secretos'
 import type { Cifrador } from '../github/token'
 import type { AccionMovil } from '../movil'
 import type { GestorNavegador } from '../navegador'
-import { AlmacenVideos, carpetasVideos, idValido } from './almacen'
-import { CacheVideos } from './cache'
+import { AlmacenVideos, carpetasVideos, escribirJson, idValido } from './almacen'
+import { CacheVideos, escribirEntero } from './cache'
 import { PintorCapas } from './capas'
 import { Cancelado, duracionFlujo, ffmpeg, infoMedio } from './ffmpeg'
 import { Montador, progresoTotal } from './montaje'
@@ -81,7 +81,22 @@ interface GrabacionViva {
   proyectoId: string
 }
 
+/** Grabación ya detenida que aún no es un clip: queda apuntada en su carpeta por si Odesk se cierra mientras se prepara. */
+interface ClipPendiente {
+  videoId: string
+  clipId: string
+  origen: Clip['origen']
+  resultado: ResultadoGrabacion
+  intentos: number
+}
+
 const MB = 1024 * 1024
+const PENDIENTE = 'pendiente.json'
+/** Intentos de terminar un clip cortado, y cuánto se guarda si su video no está (es de otra cuenta de este equipo). */
+const MAX_INTENTOS_CLIP = 3
+const CLIP_AJENO_MS = 7 * 24 * 3600_000
+/** Lo que se espera al cerrar Odesk para traer del teléfono (o soltar) la grabación en marcha. */
+const TOPE_CIERRE_MS = 20_000
 
 /**
  * Módulo Videos: guiones, grabación desde cuatro orígenes, voz, montaje en cola y exportación. Lo usan la interfaz (`videos:operar`),
@@ -99,6 +114,12 @@ export class ServicioVideos {
   private recientes: Trabajo[] = []
   private procesando = false
   private grabacion?: GrabacionViva
+  /** Una grabación que está empezando (el teléfono tarda unos segundos): otra petición a la vez dejaba la primera suelta. */
+  private iniciando?: Promise<unknown>
+  /** Una que se está deteniendo (traer del teléfono): cerrar Odesk la espera. */
+  private deteniendo?: Promise<unknown>
+  /** Corta la preparación de clips al cerrar Odesk: se termina en el siguiente arranque. */
+  private readonly cierre = new AbortController()
 
   constructor(private readonly o: OpcionesModuloVideos) {
     this.almacen = new AlmacenVideos(carpetasVideos(o.dirDatos, o.videosSistema))
@@ -115,16 +136,71 @@ export class ServicioVideos {
   async arrancar(): Promise<void> {
     // Un cierre a mitad de grabación dejó «Mostrar toques» activado: se restaura ahora.
     await this.diario.restaurarPendientes().catch(() => undefined)
-    await rm(this.almacen.dirTrabajo, { recursive: true, force: true }).catch(() => undefined)
+    await this.almacen.prepararTrabajo().catch(() => undefined)
+    for (const dir of await this.almacen.trabajosAbandonados()) await this.recogerAbandonado(dir).catch((e: Error) => this.o.registrar?.('warn', 'videos-recuperar', e.message))
     const a = await this.almacen.ajustes()
     await this.cache.limpiar(a.cacheMaxMb * MB).catch(() => undefined)
   }
 
+  /** Carpeta de trabajo de un Odesk que se cerró: las grabaciones que quedaron sin preparar se terminan; lo demás se borra. */
+  private async recogerAbandonado(dir: string): Promise<void> {
+    let conservar = false
+    await this.almacen.adoptarTrabajo(dir)
+    for (const n of await readdir(dir).catch(() => [] as string[])) {
+      const carpeta = join(dir, n)
+      const p = await readFile(join(carpeta, PENDIENTE), 'utf8')
+        .then((t) => JSON.parse(t) as ClipPendiente)
+        .catch(() => undefined)
+      if (!p || !idValido(p.clipId)) continue
+      const v = await this.almacen.obtener(p.videoId).catch(() => undefined)
+      if (!v) {
+        // Puede ser de otra cuenta de este equipo: se espera unos días antes de darla por perdida.
+        const s = await stat(join(carpeta, PENDIENTE)).catch(() => undefined)
+        if (s && Date.now() - s.mtimeMs < CLIP_AJENO_MS) conservar = true
+        continue
+      }
+      if (v.clips.some((c) => c.id === p.clipId)) continue
+      if (p.intentos >= MAX_INTENTOS_CLIP) {
+        this.o.registrar?.('error', 'videos-recuperar', `No se pudo recuperar una grabación de «${v.titulo}» tras ${MAX_INTENTOS_CLIP} intentos.`)
+        continue
+      }
+      await escribirJson(join(carpeta, PENDIENTE), { ...p, intentos: p.intentos + 1 })
+      try {
+        await this.guardarClip(p.videoId, p.clipId, carpeta, p.origen, p.resultado)
+        this.o.notificar?.('Grabación recuperada', `${v.titulo}: se guardó el clip que quedó a medias al cerrar Odesk.`)
+      } catch (e) {
+        conservar = true
+        this.o.registrar?.('warn', 'videos-recuperar', (e as Error).message)
+      }
+    }
+    if (!conservar) await rm(dir, { recursive: true, force: true })
+  }
+
   async cerrar(): Promise<void> {
     for (const v of this.trabajos.values()) v.control.abort()
-    if (this.grabacion) await this.grabacion.origen.descartar().catch(() => undefined)
+    this.cierre.abort()
+    const tope = new Promise<void>((r) => setTimeout(r, TOPE_CIERRE_MS).unref())
+    await Promise.race([tope, (this.iniciando ?? Promise.resolve()).catch(() => undefined)])
+    // La grabación en marcha no se pierde: se trae del teléfono o se cierra el archivo, y el clip se prepara al volver a abrir.
+    const g = this.grabacion
     this.grabacion = undefined
+    if (g) void this.cerrarGrabacion(g).catch(() => undefined)
+    await Promise.race([tope, (this.deteniendo ?? Promise.resolve()).catch(() => undefined)])
     this.pintor.cerrar()
+    const sinPreparar = (await readdir(this.almacen.dirTrabajo).catch(() => [] as string[])).some((n) => existsSync(join(this.almacen.dirTrabajo, n, PENDIENTE)))
+    if (!sinPreparar) await rm(this.almacen.dirTrabajo, { recursive: true, force: true }).catch(() => undefined)
+  }
+
+  /** Para el origen y deja apuntado lo grabado, aún sin preparar. */
+  private cerrarGrabacion(g: GrabacionViva): Promise<ResultadoGrabacion> {
+    const p = (async () => {
+      const r = await g.origen.detener()
+      const pendiente: ClipPendiente = { videoId: g.info.videoId, clipId: g.clipId, origen: g.info.origen, resultado: r, intentos: 0 }
+      await escribirJson(join(g.dir, PENDIENTE), pendiente)
+      return r
+    })()
+    this.deteniendo = p
+    return p
   }
 
   private emitir(e: EventoVideos): void {
@@ -181,13 +257,29 @@ export class ServicioVideos {
 
   async grabarIniciar(id: string, c: ConfigOrigen): Promise<Grabacion> {
     if (this.grabacion) throw new Error(`Ya hay una grabación en marcha (${this.grabacion.info.descripcion}). Detenla antes.`)
+    if (this.iniciando) throw new Error('Ya se está empezando una grabación: espera a que arranque.')
+    if (this.cierre.signal.aborted) throw new Error('Odesk se está cerrando.')
+    const p = this.empezarGrabacion(id, c)
+    this.iniciando = p
+    try {
+      return await p
+    } finally {
+      this.iniciando = undefined
+    }
+  }
+
+  private async empezarGrabacion(id: string, c: ConfigOrigen): Promise<Grabacion> {
     const v = await this.almacen.obtener(id)
     const clipId = nuevoId().replace(/-/g, '').slice(0, 16)
-    const dir = join(this.almacen.dirClips(v.id), clipId)
+    // Lo crudo va a la carpeta de trabajo; a la de clips del video solo llega el clip terminado.
+    const dir = join(this.almacen.dirTrabajo, `grabacion-${clipId}`)
     const origen = this.fabricarOrigen(c, v.proyectoId)
+    await this.almacen.prepararTrabajo()
     await mkdir(dir, { recursive: true })
     try {
       const r = await origen.iniciar(dir)
+      // Si lo borraron mientras el teléfono arrancaba, no quedaría desde dónde detenerla.
+      await this.almacen.obtener(v.id)
       const viva: GrabacionViva = { info: { videoId: v.id, origen: c.tipo, inicio: Date.now(), descripcion: r.descripcion, eventos: 0, marcadores: 0, partes: 1 }, origen, clipId, dir, proyectoId: v.proyectoId }
       this.grabacion = viva
       // Una parte nueva o un corte (teléfono desconectado) se ven en la interfaz sin esperar a «Detener».
@@ -231,7 +323,7 @@ export class ServicioVideos {
     }
     let r: ResultadoGrabacion
     try {
-      r = await g.origen.detener()
+      r = await this.cerrarGrabacion(g)
     } catch (e) {
       await rm(g.dir, { recursive: true, force: true })
       throw e
@@ -248,31 +340,47 @@ export class ServicioVideos {
     await origen.iniciar()
     const r = await origen.detener()
     const clipId = nuevoId().replace(/-/g, '').slice(0, 16)
-    const dir = join(this.almacen.dirClips(v.id), clipId)
+    await this.almacen.prepararTrabajo()
+    const dir = join(this.almacen.dirTrabajo, `importar-${clipId}`)
     await mkdir(dir, { recursive: true })
     return this.guardarClip(v.id, clipId, dir, 'archivo', r)
   }
 
-  /** Normaliza lo grabado (fotogramas constantes), comprueba si salió negro y lo añade al video. */
+  /**
+   * Normaliza lo grabado (fotogramas constantes), comprueba si salió negro y lo añade al video. `dir` es la carpeta de trabajo de esa
+   * grabación: se borra al terminar, salvo que se corte por cerrar Odesk o por falta de espacio (se termina en otro arranque).
+   */
   private async guardarClip(id: string, clipId: string, dir: string, origen: Clip['origen'], r: ResultadoGrabacion): Promise<{ clip: Clip; video: Video }> {
+    let reintentable = false
+    try {
+      return await this.prepararClip(id, clipId, dir, origen, r)
+    } catch (e) {
+      const cerrando = this.cierre.signal.aborted
+      const sinEspacio = /No space left on device|ENOSPC/.test((e as Error).message)
+      reintentable = existsSync(join(dir, PENDIENTE)) && (cerrando || sinEspacio)
+      if (reintentable && sinEspacio) throw new Error('No queda espacio en el disco para preparar el clip. La grabación se conserva: libera espacio y vuelve a abrir Odesk para terminarla.', { cause: e })
+      throw e
+    } finally {
+      if (!reintentable) await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    }
+  }
+
+  private async prepararClip(id: string, clipId: string, dir: string, origen: Clip['origen'], r: ResultadoGrabacion): Promise<{ clip: Clip; video: Video }> {
     const v = await this.almacen.obtener(id)
     const salida = join(dir, 'clip.mp4')
     const fps = v.guion.resolucion.fps
+    const signal = this.cierre.signal
     try {
-      if (r.listaConcat) await ffmpeg(argsNormalizar({ entrada: r.listaConcat, salida, fps, concat: true, maxLado: 2560 }))
+      if (r.listaConcat) await ffmpeg(argsNormalizar({ entrada: r.listaConcat, salida, fps, concat: true, maxLado: 2560 }), { signal })
       else if (r.archivos.length > 1) {
         const lista = join(dir, 'partes.txt')
         await writeFile(lista, listaConcat(r.archivos.map((ruta) => ({ ruta }))))
-        await ffmpeg(argsNormalizar({ entrada: lista, salida, fps, concat: true, maxLado: 2560 }))
-      } else await ffmpeg(argsNormalizar({ entrada: r.archivos[0]!, salida, fps, maxLado: 2560 }))
+        await ffmpeg(argsNormalizar({ entrada: lista, salida, fps, concat: true, maxLado: 2560 }), { signal })
+      } else await ffmpeg(argsNormalizar({ entrada: r.archivos[0]!, salida, fps, maxLado: 2560 }), { signal })
     } catch (e) {
-      // `dir` es la carpeta propia del clip (el archivo importado de la persona está fuera y no se toca).
-      await rm(dir, { recursive: true, force: true })
       throw new Error(`No se pudo preparar el clip: ${(e as Error).message}`, { cause: e })
     }
-    // Lo crudo ya no hace falta (el archivo importado es de la persona: no se toca).
-    for (const f of await readdir(dir)) if (f !== 'clip.mp4') await rm(join(dir, f), { force: true })
-    const [info, flujo, st] = await Promise.all([infoMedio(salida), duracionFlujo(salida, 'v'), stat(salida)])
+    const [info, flujo, st] = await Promise.all([infoMedio(salida), duracionFlujo(salida, 'v', signal), stat(salida)])
     const avisos = [...r.avisos]
     if (r.revisarNegro) {
       const negro = fraccionNegra((await ffmpeg(argsNegro(salida), { tolerante: true })).stderr, flujo.ms)
@@ -300,7 +408,13 @@ export class ServicioVideos {
       ...(r.uniones ? { uniones: r.uniones } : {}),
       avisos
     }
-    const video = await this.almacen.modificar(id, (x) => ({ ...x, clips: [...x.clips, clip] }))
+    const destino = join(this.almacen.dirClips(id), clipId)
+    const video = await this.almacen.modificar(id, async (x) => {
+      // Dentro de la cola y con el video leído: si lo borraron mientras se preparaba, no queda una carpeta suelta en el disco.
+      await mkdir(destino, { recursive: true })
+      await rename(salida, join(destino, 'clip.mp4'))
+      return { ...x, clips: [...x.clips, clip] }
+    })
     await this.emitirVideo(video)
     for (const a of avisos) this.o.registrar?.('warn', 'videos-clip', a)
     return { clip, video }
@@ -483,7 +597,9 @@ export class ServicioVideos {
         const nombre = String(e.nombre ?? '').trim().slice(0, 80)
         if (!nombre) throw new Error('Pon un nombre.')
         await this.sinCredenciales((await this.almacen.obtener(id)).proyectoId, nombre, 'El nombre')
-        return this.almacen.modificar(id, (x) => ({ ...x, clips: x.clips.map((c) => (c.id === e.clipId ? { ...c, nombre } : c)) }))
+        const n = await this.almacen.modificar(id, (x) => ({ ...x, clips: x.clips.map((c) => (c.id === e.clipId ? { ...c, nombre } : c)) }))
+        await this.emitirVideo(n)
+        return n
       }
       case 'origenes': {
         const android = await dispositivosAndroid()
@@ -539,10 +655,10 @@ export class ServicioVideos {
         const c = v.clips.find((x) => x.id === e.clipId)
         if (!c) throw new Error('Ese clip no existe.')
         const ms = Math.min(Math.max(0, Number(e.ms) || 0), Math.max(0, c.duracionMs - 40))
-        const dir = join(this.almacen.dirTrabajo, 'fotogramas')
-        await mkdir(dir, { recursive: true })
-        const salida = join(dir, `${c.id}-${Math.round(ms)}.png`)
-        if (!existsSync(salida)) await ffmpeg(argsFotograma(join(this.almacen.dirClips(id), c.archivo), ms, salida, 480))
+        await this.almacen.prepararTrabajo()
+        const salida = join(this.almacen.dirTrabajo, 'fotogramas', `${c.id}-${Math.round(ms)}.png`)
+        // Entero o nada: otra petición del mismo fotograma a la vez leía el PNG a medio escribir.
+        if (!existsSync(salida)) await escribirEntero(salida, (parcial) => ffmpeg(argsFotograma(join(this.almacen.dirClips(id), c.archivo), ms, parcial, 480)))
         return { datos: new Uint8Array(await readFile(salida)) }
       }
       case 'montar':

@@ -21,7 +21,7 @@ import {
 import { recorteEfectivo } from '@shared/videos-guion'
 import { calcularLinea, disposicion, frasesSubtitulo, ladoAnillo, marcoDe, muestrasDe, type LineaTiempo, type SegmentoLinea } from '@shared/videos-tiempos'
 import type { AlmacenVideos } from './almacen'
-import { huella, type CacheVideos } from './cache'
+import { escribirEntero, huella, type CacheVideos } from './cache'
 import { recursosDeTema, type PintorCapas } from './capas'
 import { duracionFlujo, ffmpeg } from './ffmpeg'
 import type { ServicioVoz, VozGenerada } from './voz/servicio'
@@ -95,27 +95,11 @@ export class Montador {
     return r
   }
 
-  /**
-   * Genera un archivo de la caché en un parcial y lo renombra al terminar: un fallo o una cancelación no dejan ni el parcial ni un
-   * archivo a medias que después pase por bueno.
-   */
-  private async generar(ruta: string, f: (parcial: string) => Promise<unknown>): Promise<void> {
-    await this.cache.preparar(ruta)
-    const parcial = `${ruta}.parcial.mp4`
-    try {
-      await f(parcial)
-      await rename(parcial, ruta)
-    } catch (e) {
-      await rm(parcial, { force: true }).catch(() => undefined)
-      throw e
-    }
-  }
-
   private async png(clave: unknown, html: () => string, ancho: number, alto: number): Promise<string> {
     const ruta = this.cache.ruta('capas', huella(clave), '.png')
     if (await this.cache.tomar(ruta)) return ruta
-    await this.cache.preparar(ruta)
-    await writeFile(ruta, await this.pintor.renderizar(html(), ancho, alto))
+    const img = await this.pintor.renderizar(html(), ancho, alto)
+    await escribirEntero(ruta, (parcial) => writeFile(parcial, img))
     return ruta
   }
 
@@ -131,9 +115,8 @@ export class Montador {
       await Promise.all(rutas.map((r) => utimes(r, ahora, ahora).catch(() => undefined)))
       return join(dir, 'anillo_%03d.png')
     }
-    await mkdir(dir, { recursive: true })
     const imgs = await this.pintor.secuencia(capaAnillo(tema, lado), lado, n, fps)
-    await Promise.all(imgs.map((b, i) => writeFile(rutas[i]!, b)))
+    await Promise.all(imgs.map((b, i) => escribirEntero(rutas[i]!, (parcial) => writeFile(parcial, b))))
     return join(dir, 'anillo_%03d.png')
   }
 
@@ -165,7 +148,7 @@ export class Montador {
       const ruta = this.cache.ruta('tramos', huella({ k: 'tarjeta', img, d: seg.duracionF, fps, v: 1 }), '.mp4')
       this.cache.enUso.add(img)
       if (await this.cache.tomar(ruta)) return ruta
-      await this.generar(ruta, (parcial) => ffmpeg(argsTarjeta({ imagen: img, duracionF: seg.duracionF, fps, ancho, alto, salida: parcial }), { signal }))
+      await escribirEntero(ruta, (parcial) => ffmpeg(argsTarjeta({ imagen: img, duracionF: seg.duracionF, fps, ancho, alto, salida: parcial }), { signal }))
       return ruta
     }
     const paso = g.pasos[seg.pasoIndice!]!
@@ -191,7 +174,7 @@ export class Montador {
     for (const r of [fondo, mascara, ...arriba.map((a) => a.imagen)]) this.cache.enUso.add(r)
     if (await this.cache.tomar(ruta)) return ruta
     const origen = this.rutaClip(v, clip.id)
-    await this.generar(ruta, (parcial) => ffmpeg(argsTramo({ clip: origen, inicioMs, finMs, velocidad: tramo.velocidad, seg, d, capas: { fondo, mascara, arriba, anillo, ladoAnillo: lado }, fps, salida: parcial }), { signal }))
+    await escribirEntero(ruta, (parcial) => ffmpeg(argsTramo({ clip: origen, inicioMs, finMs, velocidad: tramo.velocidad, seg, d, capas: { fondo, mascara, arriba, anillo, ladoAnillo: lado }, fps, salida: parcial }), { signal }))
     return ruta
   }
 
@@ -208,6 +191,7 @@ export class Montador {
     if (!g.pasos.length) throw new Error('El guion no tiene pasos: añade al menos un tramo antes de generar.')
     a.alEtapa('preparar', 0)
     const ctx = await this.contexto(v, formato, resolucion)
+    await this.almacen.prepararTrabajo()
     const trabajo = join(this.almacen.dirTrabajo, idTrabajo)
     await mkdir(trabajo, { recursive: true })
     try {
@@ -230,7 +214,7 @@ export class Montador {
       const claveUnion = huella({ k: 'union', v: 1, a: archivos, t: linea.transicionF, n: linea.totalF })
       const union = this.cache.ruta('tramos', claveUnion, '.mp4')
       if (!(await this.cache.tomar(union))) {
-        await this.generar(union, (parcial) =>
+        await escribirEntero(union, (parcial) =>
           ffmpeg(
             argsUnion({ segmentos: linea.segmentos.map((s, i) => ({ archivo: archivos[i]!, inicioF: s.inicioF, duracionF: s.duracionF })), transicionF: linea.transicionF, fps: ctx.fps, totalF: linea.totalF, salida: parcial }),
             { signal: a.signal, totalF: linea.totalF, alProgreso: (p) => a.alEtapa('union', p) }
@@ -322,7 +306,7 @@ export class Montador {
     const video = await this.segmento(v, seg, ctx, signal)
     const ruta = this.cache.ruta('previas', huella({ video, voz: voz?.ruta, i: seg.vozInicioF }), '.mp4')
     if (!(await this.cache.tomar(ruta)))
-      await this.generar(ruta, (parcial) => ffmpeg(argsPrevia({ video, ...(voz ? { voz: voz.ruta } : {}), vozInicioF: seg.vozInicioF, fps: ctx.fps, duracionF: seg.duracionF, salida: parcial }), { signal }))
+      await escribirEntero(ruta, (parcial) => ffmpeg(argsPrevia({ video, ...(voz ? { voz: voz.ruta } : {}), vozInicioF: seg.vozInicioF, fps: ctx.fps, duracionF: seg.duracionF, salida: parcial }), { signal }))
     return { ruta, duracionMs: Math.round((seg.duracionF * 1000) / ctx.fps), avisos }
   }
 }

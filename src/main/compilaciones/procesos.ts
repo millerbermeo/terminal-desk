@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { readdir, readFile } from 'node:fs/promises'
+import { uptime } from 'node:os'
 
 /**
  * Procesos que lanza una compilación (Gradle, sus daemons, Metro, Java…). Se registran por PID + hora de inicio mientras corre la
@@ -56,14 +57,27 @@ function procesosPs(): Promise<InfoProceso[]> {
 
 export const listarProcesos = (): Promise<InfoProceso[]> => (WINDOWS ? Promise.resolve([]) : LINUX ? procesosLinux() : procesosPs())
 
-/** Un proceso vivo con su hora de inicio (para no confundir un PID reutilizado). En Windows no se sabe: `undefined`. */
+/** Minuto en que arrancó el equipo. */
+const minutoArranque = (): number => Math.round((Date.now() / 1000 - uptime()) / 60)
+
+/**
+ * Un proceso vivo con su hora de inicio (para no confundir un PID reutilizado). Windows no da la hora sin lanzar otro programa: ahí se
+ * guarda el arranque del equipo, que basta para descartar los PID de antes de reiniciar.
+ */
 export async function identidad(pid: number = process.pid): Promise<ProcesoRegistrado | undefined> {
+  if (WINDOWS) return vive(pid) ? { pid, inicio: `equipo-${minutoArranque()}` } : undefined
   const p = (await listarProcesos()).find((x) => x.pid === pid)
   return p ? { pid: p.pid, inicio: p.inicio } : undefined
 }
 
 /** ¿Sigue vivo ese mismo proceso? */
-export const sigueVivo = async (p: ProcesoRegistrado | undefined): Promise<boolean> => !!p && (await identidad(p.pid))?.inicio === p.inicio
+export async function sigueVivo(p: ProcesoRegistrado | undefined): Promise<boolean> {
+  if (!p) return false
+  const ahora = await identidad(p.pid)
+  if (!ahora) return false
+  if (!WINDOWS) return ahora.inicio === p.inicio
+  return Math.abs(Number(ahora.inicio.slice(7)) - Number(p.inicio.slice(7))) <= 2
+}
 
 /** Descendientes (hijos, nietos…) de `raiz`, sin incluirla. */
 export function descendientes(lista: readonly InfoProceso[], raiz: number): InfoProceso[] {

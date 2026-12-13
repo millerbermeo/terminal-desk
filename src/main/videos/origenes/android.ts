@@ -1,6 +1,6 @@
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { analizarDispositivos, analizarTamano, ayudaEstado } from '@shared/movil'
@@ -8,6 +8,8 @@ import type { DispositivoVideo, EventoClip } from '@shared/videos'
 import { analizarRangos, analizarRotacion, esValorCredencial, eventoDeGesto, LectorGetevent, rechazoCodificador, tamanosScreenrecord, tiempoEnClip, unionesEnClip, unirEventos } from '@shared/videos-eventos'
 import { localizarAdb, type AccionMovil } from '../../movil'
 import { cargarPathShell } from '../../core/suscripcion'
+import { identidad, sigueVivo, type ProcesoRegistrado } from '../../compilaciones/procesos'
+import { escribirJson, leerJson } from '../almacen'
 import { infoMedio } from '../ffmpeg'
 import { RegistroSensible, type OrigenGrabacion, type ResultadoGrabacion } from './tipo'
 
@@ -58,36 +60,51 @@ export async function dispositivosAndroid(): Promise<DispositivoVideo[]> {
   }))
 }
 
+interface ApunteTelefono {
+  valor: string
+  /** El Odesk que está grabando con ese teléfono. */
+  dueno?: ProcesoRegistrado
+}
+
 /**
  * Diario de ajustes del teléfono que se cambian al grabar (`show_touches`): se apunta el valor previo ANTES de cambiarlo, así se
- * restaura aunque la app se cierre de golpe (al arrancar, `restaurarPendientes`).
+ * restaura aunque la app se cierre de golpe (al arrancar, `restaurarPendientes`). Cada apunte lleva su dueño: abrir un segundo Odesk
+ * (instalado + `pnpm dev`) cortaba y borraba la grabación en marcha del primero.
  */
 export class DiarioAjustes {
+  private cola: Promise<unknown> = Promise.resolve()
+
   constructor(private readonly archivo: string) {}
-  private async leer(): Promise<Record<string, string>> {
-    try {
-      return JSON.parse(await readFile(this.archivo, 'utf8')) as Record<string, string>
-    } catch {
-      return {}
-    }
+
+  private async leer(): Promise<Record<string, ApunteTelefono>> {
+    const d = await leerJson<Record<string, ApunteTelefono | string>>(this.archivo, {})
+    // Las versiones anteriores guardaban solo el valor.
+    return Object.fromEntries(Object.entries(d).map(([k, x]) => [k, typeof x === 'string' ? { valor: x } : x]))
+  }
+  private cambiar(f: (d: Record<string, ApunteTelefono>) => void): Promise<void> {
+    const r = this.cola.then(async () => {
+      const d = await this.leer()
+      f(d)
+      await mkdir(dirname(this.archivo), { recursive: true })
+      await escribirJson(this.archivo, d)
+    })
+    this.cola = r.catch(() => undefined)
+    return r
   }
   async apuntar(serie: string, valor: string): Promise<void> {
-    const d = await this.leer()
-    if (d[serie] !== undefined) return
-    d[serie] = valor
-    await mkdir(dirname(this.archivo), { recursive: true })
-    await writeFile(this.archivo, JSON.stringify(d))
+    const dueno = await identidad()
+    // Un apunte anterior sin restaurar conserva su valor (el de ahora ya es el cambiado).
+    await this.cambiar((d) => void (d[serie] = { valor: d[serie]?.valor ?? valor, ...(dueno ? { dueno } : {}) }))
   }
   async quitar(serie: string): Promise<void> {
-    const d = await this.leer()
-    delete d[serie]
-    await writeFile(this.archivo, JSON.stringify(d)).catch(() => undefined)
+    await this.cambiar((d) => void delete d[serie]).catch(() => undefined)
   }
   async restaurarPendientes(): Promise<void> {
     if (!existsSync(this.archivo)) return
     const bin = await adbBinario().catch(() => undefined)
     if (!bin) return
-    for (const [serie, valor] of Object.entries(await this.leer())) {
+    for (const [serie, { valor, dueno }] of Object.entries(await this.leer())) {
+      if (await sigueVivo(dueno)) continue
       try {
         await adb(bin, ['-s', serie, 'shell', 'settings', 'put', 'system', 'show_touches', /^[01]$/.test(valor) ? valor : '0'], 8000)
         await this.quitar(serie)
@@ -130,7 +147,8 @@ export class OrigenAndroid implements OrigenGrabacion {
   private valores: string[] = []
   private readonly id = Date.now().toString(36)
   private readonly avisos: string[] = []
-  private showTouchesPrevio = '0'
+  /** Valor de «Mostrar toques» antes de grabar; sin él (no se llegó a leer) no se toca al parar. */
+  private showTouchesPrevio?: string
   private dir = '.'
   private fallosSeguidos = 0
   private cortada?: string
@@ -174,9 +192,11 @@ export class OrigenAndroid implements OrigenGrabacion {
     this.valores = await this.d.valoresSensibles().catch(() => [])
 
     // show_touches: el valor previo al diario ANTES de cambiarlo.
-    this.showTouchesPrevio = (await this.sh(['shell', 'settings get system show_touches']).catch(() => '0')).trim() || '0'
-    if (this.showTouchesPrevio !== '1') {
-      await this.d.diario.apuntar(this.serie, this.showTouchesPrevio)
+    // Se apunta aunque ya estuviera activado: si Odesk se cierra de golpe, al volver hay que parar la grabación y borrar sus partes.
+    const previo = (await this.sh(['shell', 'settings get system show_touches']).catch(() => '0')).trim() || '0'
+    await this.d.diario.apuntar(this.serie, previo)
+    this.showTouchesPrevio = previo
+    if (previo !== '1') {
       await this.sh(['shell', 'settings put system show_touches 1']).catch(() => this.avisos.push('No se pudo activar «Mostrar toques» (en Xiaomi hace falta «Depuración USB (ajustes de seguridad)»).'))
     }
 
@@ -185,6 +205,7 @@ export class OrigenAndroid implements OrigenGrabacion {
     if (rangos) {
       const lector = new LectorGetevent(rangos, rotacion)
       this.getevent = spawn(this.bin, ['-s', this.serie, 'shell', 'getevent', '-lt'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+      this.getevent.on('error', () => undefined)
       createInterface({ input: this.getevent.stdout! }).on('line', (l) => {
         const g = lector.alimentar(l, Date.now())
         if (g && this.inicio) this.lista.push(eventoDeGesto(g, this.inicio))
@@ -272,16 +293,15 @@ export class OrigenAndroid implements OrigenGrabacion {
     clearTimeout(this.reintento)
     this.dejarDeObservar?.()
     // SIGINT: screenrecord cierra el MP4 bien (con SIGKILL quedaría sin índice).
-    await this.sh(['shell', 'pkill -2 -x screenrecord']).catch(() => undefined)
+    if (this.parte) await this.sh(['shell', 'pkill -2 -x screenrecord']).catch(() => undefined)
     await Promise.race([this.terminoParte, new Promise((r) => setTimeout(r, 6000))])
     this.proceso?.kill()
     this.getevent?.kill()
     await this.sh(['shell', 'pkill -x getevent']).catch(() => undefined)
-    if (this.showTouchesPrevio !== '1') {
+    if (this.showTouchesPrevio !== undefined)
       await this.sh(['shell', `settings put system show_touches ${/^[01]$/.test(this.showTouchesPrevio) ? this.showTouchesPrevio : '0'}`])
         .then(() => this.d.diario.quitar(this.serie))
         .catch(() => this.avisos.push('No se pudo restaurar «Mostrar toques»: se reintentará al volver a abrir Odesk.'))
-    }
   }
 
   async detener(): Promise<ResultadoGrabacion> {

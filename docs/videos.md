@@ -30,6 +30,15 @@ Canales: `videos:operar` (todas las operaciones, `OperacionesVideos`) y `videos:
 - **Clips y caché**: `~/.cache/odesk-videos` (`%LOCALAPPDATA%\odesk-videos`, `~/Library/Caches/odesk-videos`). Fuera de `~/.odesk-agent` a propósito: `cambiarPerfil` movería gigas al cambiar de cuenta. Tope por defecto 20 GB con limpieza LRU (lo que usa el montaje en curso nunca se borra) y botón «Vaciar caché».
 - **Exportaciones**: `~/Vídeos/Odesk Code` (o la carpeta de Ajustes). «Quitar» manda el archivo a la papelera. `abrirCarpeta` solo abre exportaciones conocidas o la carpeta de exportación.
 
+**Carpeta de trabajo.** Lo temporal (capas, montajes, fotogramas y lo crudo de cada grabación) va a `<caché>/trabajo/p<pid>-…/`, una
+por cada Odesk abierto, con `dueno.json` (PID + inicio). Al arrancar se recoge solo la de un Odesk que ya no está abierto; una carpeta
+sin dueño apuntado se borra a las 24 horas.
+
+**Cerrar Odesk grabando.** La grabación se detiene (hasta 20 s) y queda apuntada en `pendiente.json` junto a lo crudo. En el siguiente
+arranque se prepara el clip y sale el aviso «Grabación recuperada». Lo mismo si se cierra mientras se preparaba un clip, si se cambia
+de cuenta o si no quedaba espacio en el disco (3 intentos). Si el video es de otra cuenta del equipo, se guarda 7 días. Un cierre de
+golpe durante la grabación sí la pierde: al volver se restaura «Mostrar toques» y se borran sus partes del teléfono.
+
 ## Montaje
 
 Etapas: `preparar → voz → capas → tramos → union → audio → final → comprobar`, en una cola (un montaje a la vez, cancelable).

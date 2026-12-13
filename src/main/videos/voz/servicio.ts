@@ -1,7 +1,7 @@
 import { readFile, rm } from 'node:fs/promises'
 import { argsVozA48k } from '@shared/videos-ffmpeg'
 import { VOCES, vozRespaldo, type AjustesVideos, type ConfigVoz, type EstadoVoz, type ProveedorVoz } from '@shared/videos'
-import { huella, type CacheVideos } from '../cache'
+import { escribirEntero, huella, type CacheVideos } from '../cache'
 import { ffmpeg } from '../ffmpeg'
 import { duracionWav, type MotorVoz } from './proveedor'
 import type { VozAzure } from './azure'
@@ -57,15 +57,16 @@ export class ServicioVoz {
     if (motor.externo && !(await this.ajustes()).envioExternoAceptado) throw new SinConsentimiento()
     const d = await motor.disponible(voz.voz)
     if (!d.ok) throw new Error(d.motivo)
-    await this.cache.preparar(ruta)
-    const crudo = `${ruta}.crudo.wav`
-    try {
-      // La velocidad ya la aplica el motor (prosody / length_scale): aquí solo se pasa a 48 kHz y se quitan los silencios de los bordes.
-      await motor.sintetizar(texto, voz, crudo, signal)
-      await ffmpeg(argsVozA48k(crudo, ruta), signal ? { signal } : {})
-    } finally {
-      await rm(crudo, { force: true })
-    }
+    await escribirEntero(ruta, async (parcial) => {
+      const crudo = `${parcial}.crudo.wav`
+      try {
+        // La velocidad ya la aplica el motor (prosody / length_scale): aquí solo se pasa a 48 kHz y se quitan los silencios de los bordes.
+        await motor.sintetizar(texto, voz, crudo, signal)
+        await ffmpeg(argsVozA48k(crudo, parcial), signal ? { signal } : {})
+      } finally {
+        await rm(crudo, { force: true })
+      }
+    })
     return { ruta, ms: duracionWav(await readFile(ruta)), proveedor: voz.proveedor, voz: voz.voz }
   }
 
