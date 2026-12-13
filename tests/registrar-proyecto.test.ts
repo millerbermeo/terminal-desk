@@ -89,6 +89,9 @@ describe('claveRepo', () => {
     for (const u of ['https://github.com/Ana/Web.git', 'git@github.com:ana/web.git', 'git@github-miller:ana/web', 'ssh://git@github.com/ana/web.git/', 'https://github.com/ana/web']) expect(proyectos.claveRepo(u), u).toBe(k)
     expect(proyectos.claveRepo('')).toBeUndefined()
     expect(proyectos.claveRepo('solo-un-nombre')).toBeUndefined()
+    expect(proyectos.claveRepo('/copias/Ana/web.git')).toBe('/copias/Ana/web') // una carpeta no es el «ana/web» de GitHub
+    expect(proyectos.claveRepo('file:///copias/ana/web/')).toBe('/copias/ana/web')
+    expect(proyectos.claveRepo('C:\\copias\\ana\\web')).toBe('C:\\copias\\ana\\web')
   })
 })
 

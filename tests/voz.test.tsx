@@ -251,7 +251,16 @@ describe('grabadora de voz', () => {
   })
 })
 
+/** Audio con señal (el silencio digital no llega a Whisper). */
+const conVoz = (n: number): Float32Array => new Float32Array(n).fill(0.1)
+
 describe('ServicioVoz (proceso principal)', () => {
+  it('un audio en silencio total no se transcribe: Whisper se inventa una palabra', async () => {
+    const m = motor(async () => 'y')
+    expect(await new ServicioVoz(m).transcribir(new Float32Array(32_000), 2000)).toMatchObject({ ok: false, codigo: 'VOZ_VACIO' })
+    expect(m.transcribir).not.toHaveBeenCalled()
+  })
+
   const motor = (transcribir: MotorVoz['transcribir'] = async () => 'hola', listo = true): MotorVoz & { transcribir: ReturnType<typeof vi.fn> } =>
     ({ listo: () => listo, transcribir: vi.fn(transcribir) }) as never
 
@@ -262,10 +271,10 @@ describe('ServicioVoz (proceso principal)', () => {
 
   it('transcribe en local y devuelve el texto literal', async () => {
     const m = motor(async () => 'arregla el login')
-    expect(await new ServicioVoz(m).transcribir(new Float32Array(32_000), 2000)).toEqual({ ok: true, texto: 'arregla el login' })
+    expect(await new ServicioVoz(m).transcribir(conVoz(32_000), 2000)).toEqual({ ok: true, texto: 'arregla el login' })
     expect(m.transcribir).toHaveBeenCalledTimes(1)
-    expect(await new ServicioVoz(motor(async () => '')).transcribir(new Float32Array(32_000), 2000)).toMatchObject({ ok: false, codigo: 'VOZ_VACIO' })
-    expect(await new ServicioVoz(motor(async () => Promise.reject(new Error('x')))).transcribir(new Float32Array(32_000), 2000)).toMatchObject({ ok: false, codigo: 'VOZ_ERROR' })
+    expect(await new ServicioVoz(motor(async () => '')).transcribir(conVoz(32_000), 2000)).toMatchObject({ ok: false, codigo: 'VOZ_VACIO' })
+    expect(await new ServicioVoz(motor(async () => Promise.reject(new Error('x')))).transcribir(conVoz(32_000), 2000)).toMatchObject({ ok: false, codigo: 'VOZ_ERROR' })
   })
 
   it('no procesa nada inválido', async () => {
@@ -290,7 +299,7 @@ describe('dictado desde el celular (audio comprimido)', () => {
     await Promise.resolve()
     expect(pedido?.audio).toEqual(new Uint8Array([1, 2, 3]))
     dec.responder('otro', new Float32Array(10)) // id desconocido: se ignora
-    dec.responder(pedido!.id, new Float32Array(32_000))
+    dec.responder(pedido!.id, conVoz(32_000))
     expect(await r).toEqual({ ok: true, texto: 'abre el proyecto' })
     expect(m.transcribir).toHaveBeenCalledWith(expect.any(Float32Array), 'english')
   })

@@ -119,6 +119,7 @@ function principal(ev) {
 }
 
 let crudo = ''
+process.stdin.setEncoding('utf8') // un trozo puede acabar a mitad de un carácter (una ruta con acentos salía con «�»)
 process.stdin.on('data', (d) => (crudo += d))
 process.stdin.on('end', () => {
   try {
@@ -204,6 +205,7 @@ function principal(ev) {
 }
 
 let crudo = ''
+process.stdin.setEncoding('utf8') // un trozo puede acabar a mitad de un carácter (una ruta con acentos salía con «�»)
 process.stdin.on('data', (d) => (crudo += d))
 process.stdin.on('end', () => {
   try {

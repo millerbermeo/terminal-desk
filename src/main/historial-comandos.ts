@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { analizarHistorialShell, comandoRegistrable, sinRepetidos } from '@shared/sugerencias'
@@ -10,14 +10,22 @@ const MAX_LECTURA = 1024 * 1024 // de cada archivo de historial del shell solo s
 /** Archivos de historial que dejan los shells (bash y zsh solo al cerrar la sesión; fish al momento). */
 const ARCHIVOS_SHELL = ['.bash_history', '.zsh_history', join('.local', 'share', 'fish', 'fish_history')]
 
-async function leerFinal(ruta: string): Promise<string> {
+/** El último `MAX_LECTURA` de un archivo, desde el comienzo de una línea (sin cargarlo entero: hay historiales de cientos de MB). */
+export async function leerFinal(ruta: string, max = MAX_LECTURA): Promise<string> {
+  const f = await open(ruta, 'r').catch(() => undefined)
+  if (!f) return ''
   try {
-    const texto = await readFile(ruta, 'utf8')
-    if (texto.length <= MAX_LECTURA) return texto
-    const corte = texto.slice(-MAX_LECTURA)
-    return corte.slice(corte.indexOf('\n') + 1) // sin la línea cortada por la mitad
+    const { size } = await f.stat()
+    const desde = Math.max(0, size - max)
+    const trozo = Buffer.alloc(size - desde)
+    let leidos = 0
+    for (let n = 1; n > 0 && leidos < trozo.length; leidos += n) n = (await f.read(trozo, leidos, trozo.length - leidos, desde + leidos)).bytesRead
+    const datos = trozo.subarray(0, leidos)
+    return (desde ? datos.subarray(datos.indexOf(10) + 1) : datos).toString('utf8') // sin la línea cortada por la mitad
   } catch {
     return ''
+  } finally {
+    await f.close().catch(() => undefined)
   }
 }
 

@@ -1,6 +1,8 @@
+import { randomBytes } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
 import { chmod, cp, mkdir, open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, relative, sep } from 'node:path'
+import { createContext, runInContext } from 'node:vm'
 import { LIMITES_EDITOR, type CambioArchivo, type EntradaArchivo, type MarcaGit, type ResultadoGuardar, type ResultadoImagen, type ResultadoLeer } from '@shared/archivos'
 import {
   TOPES_BUSQUEDA,
@@ -8,6 +10,7 @@ import {
   crearPatron,
   filtroRutas,
   reemplazarEnTexto,
+  type CoincidenciaTexto,
   type OpcionesBusquedaProyecto,
   type ResultadoBusquedaProyecto,
   type ResultadoReemplazoProyecto
@@ -26,6 +29,28 @@ const TIPOS_IMAGEN: Record<string, string> = {
   '.bmp': 'image/bmp', '.ico': 'image/x-icon', '.avif': 'image/avif', '.svg': 'image/svg+xml'
 }
 const MAX_IMAGEN = 10 * 1024 * 1024
+
+const DEMASIADO = new Error('La expresión regular tarda demasiado: hazla más sencilla')
+/**
+ * Ejecuta con un tope (por archivo y en total) lo que usa la expresión regular que escribió la persona. Una como `(a+)+$` no termina
+ * nunca y, como corre en el proceso principal, dejaba congelada toda la app; `vm` es lo único que puede cortarla desde fuera.
+ */
+function topeDeTiempo(porArchivo = 1_000, total = 15_000): <T>(f: () => T) => T {
+  let queda = total
+  return <T>(f: () => T): T => {
+    const inicio = performance.now()
+    let salida: { valor: T } | undefined
+    const contexto = createContext({ f: () => void (salida = { valor: f() }) })
+    try {
+      runInContext('f()', contexto, { timeout: Math.max(1, Math.ceil(Math.min(porArchivo, queda))) })
+    } catch (e) {
+      throw (e as { code?: string }).code === 'ERR_SCRIPT_EXECUTION_TIMEOUT' ? DEMASIADO : e
+    } finally {
+      queda -= performance.now() - inicio
+    }
+    return salida!.valor
+  }
+}
 
 /** Texto UTF-8 de un archivo para buscar en él, o null si es binario, grande o no es UTF-8. */
 async function textoParaBuscar(abs: string): Promise<string | null> {
@@ -168,7 +193,7 @@ export class GestorArchivos {
     const destino = actual ? await realpath(abs) : abs
     const texto = actual && !contenido.startsWith('\uFEFF') && (await empiezaConBom(destino)) ? `\uFEFF${contenido}` : contenido
     await mkdir(dirname(destino), { recursive: true })
-    const tmp = join(dirname(destino), `.${basename(destino)}.${process.pid}.tmp`)
+    const tmp = join(dirname(destino), `.${basename(destino)}.${process.pid}-${randomBytes(3).toString('hex')}.tmp`)
     await writeFile(tmp, texto, 'utf8')
     if (actual) await chmod(tmp, actual.mode & 0o777).catch(() => undefined) // conserva los permisos (p. ej. ejecutable)
     await rename(tmp, destino)
@@ -256,6 +281,7 @@ export class GestorArchivos {
     const archivos: ResultadoBusquedaProyecto['archivos'] = []
     let total = 0
     let truncado = false
+    const conTope = opciones.regex ? topeDeTiempo() : undefined
     for (let i = 0; i < rutas.length && !truncado; i += 16) {
       const lote = rutas.slice(i, i + 16)
       const textos = await Promise.all(lote.map((r) => rutaSegura(raiz, r).then(textoParaBuscar, () => null)))
@@ -263,7 +289,14 @@ export class GestorArchivos {
         const texto = textos[j]
         if (texto == null) continue
         const quedan = TOPES_BUSQUEDA.coincidencias - total
-        const coincidencias = buscarEnTexto(texto, patron, Math.min(TOPES_BUSQUEDA.porArchivo, quedan))
+        const buscar = (): CoincidenciaTexto[] => buscarEnTexto(texto, patron, Math.min(TOPES_BUSQUEDA.porArchivo, quedan))
+        let coincidencias: CoincidenciaTexto[]
+        try {
+          coincidencias = conTope ? conTope(buscar) : buscar()
+        } catch (err) {
+          if (err !== DEMASIADO) throw err
+          return { archivos, total, truncado: true, error: `${DEMASIADO.message} (en «${lote[j]!}»).` }
+        }
         if (coincidencias.length === 0) continue
         archivos.push({ ruta: lote[j]!, coincidencias })
         total += coincidencias.length
@@ -282,11 +315,13 @@ export class GestorArchivos {
     if (!(patron instanceof RegExp)) throw new Error(patron.error)
     const { raiz } = await this.abs(proyectoId, '')
     const res: ResultadoReemplazoProyecto = { archivos: 0, reemplazos: 0, errores: [] }
+    const conTope = opciones.regex ? topeDeTiempo() : undefined
     for (const ruta of [...new Set(rutas)]) {
       try {
         const texto = await textoParaBuscar(await rutaSegura(raiz, ruta))
         if (texto == null) throw new Error('No es un archivo de texto editable')
-        const r = reemplazarEnTexto(texto, patron, reemplazo, Boolean(opciones.regex))
+        const cambiar = (): { texto: string; cuenta: number } => reemplazarEnTexto(texto, patron, reemplazo, Boolean(opciones.regex))
+        const r = conTope ? conTope(cambiar) : cambiar()
         if (r.cuenta === 0) continue
         const g = await this.guardar(proyectoId, ruta, r.texto)
         if (!g.ok) throw new Error(g.mensaje ?? g.motivo)

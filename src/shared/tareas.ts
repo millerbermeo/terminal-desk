@@ -327,7 +327,8 @@ export function validarEstados(estados: readonly EstadoTarea[]): string | null {
 }
 
 const MAX_REFERENCIAS = 5
-const REF_HASH = /(?:^|[^\w&#])#(\d{1,5})(?![\w])/g
+// Ni colores CSS (`color: #333`, `1px solid #222`) ni PR o incidencias de GitHub («PR #12», «issue #7», «org/repo#3»).
+const REF_HASH = /(?<!\b(?:PRs?|pull(?:\s+requests?)?|MRs?|issues?|incidencias?|commits?)\s*)(?<!(?:colou?r|background|bg|border|fill|stroke|outline|shadow|solid|dashed|dotted)[\w-]*["']?\s*[:=]?\s*["']?)(?<![\w&#/])#(\d{1,5})(?!\w)/gi
 const REF_PALABRA = /\btareas?\s+(?:n[úu]m(?:ero)?s?\.?\s*|n[º°o]\.?\s*)?#?(\d{1,5}(?:\s*(?:,|y|e)\s*#?\d{1,5})*)\b/gi
 
 /**

@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -201,6 +201,23 @@ describe('gancho de la guardia: archivos de credenciales por nombre y Grep', () 
     expect(await ejecutar({ tool_name: 'Grep', tool_input: { pattern: 'x', glob: '**/.env*' } })).toBe('ask')
     expect(await ejecutar({ tool_name: 'Grep', tool_input: { pattern: 'x', path: 'src' } })).toBeUndefined()
     expect(await ejecutar({ tool_name: 'Read', tool_input: { file_path: '.env.example' } })).toBeUndefined()
+  })
+
+  it('una ruta con acentos partida entre dos trozos de la entrada sigue siendo la misma', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'gancho-trozos-'))
+    const script = join(dir, 'secretos.cjs')
+    await writeFile(script, archivosGuardia()['hooks/secretos.cjs']!)
+    await writeFile(join(dir, 'año.txt'), `clave = ${'sk-ant-' + 'api03-'}${'a1B2'.repeat(12)}\n`)
+    const entrada = Buffer.from(JSON.stringify({ cwd: dir, tool_name: 'Read', tool_input: { file_path: 'año.txt' } }))
+    const corte = entrada.indexOf(Buffer.from('ñ')) + 1 // a mitad de la «ñ»
+    const h = spawn(process.execPath, [script])
+    let salida = ''
+    h.stdout.on('data', (d) => (salida += d))
+    h.stdin.write(entrada.subarray(0, corte))
+    await new Promise((r) => setTimeout(r, 300))
+    h.stdin.end(entrada.subarray(corte))
+    await new Promise((r) => h.on('close', r))
+    expect(salida).toContain('"ask"')
   })
 
   it('el gancho de secretos también está en Grep', () => {

@@ -100,6 +100,21 @@ describe('Nucleo: rotación de sesión para no arrastrar contexto enorme', () =>
     return eventos
   }
 
+  it('avisa una sola vez de que el contexto es grande, y al borrar la conversación olvida su sesión del CLI', async () => {
+    const nucleo = new Nucleo()
+    await nucleo.preferencias.fijar('suscripcion')
+    vi.stubEnv('FALSO_CTX', '145000')
+    vi.stubEnv('FALSO_SID', 'cli-aviso')
+    const avisos: number[] = []
+    for (const p of ['uno', 'dos', 'tres']) avisos.push((await ejecutar(nucleo, 's-aviso', p)).filter((e) => e.tipo === 'aviso_consumo').length)
+    expect(avisos).toEqual([1, 0, 0])
+    const guardadas = async (): Promise<Record<string, string>> => JSON.parse(await readFile(join(home, '.odesk-agent', 'sesiones-cli.json'), 'utf8')) as Record<string, string>
+    await nucleo.sesiones.guardarTranscripcion('s-aviso', [turno('uno')], 'p1')
+    expect(await guardadas()).toHaveProperty('s-aviso')
+    await nucleo.sesiones.borrar('s-aviso') // lo que hace la poda, sin pasar por `Nucleo.borrarSesion`
+    await vi.waitFor(async () => expect(await guardadas()).not.toHaveProperty('s-aviso'))
+  })
+
   it('con el contexto grande abre una sesión nueva con un resumen; luego vuelve a reanudar', async () => {
     await writeFile(volcado, '')
     const nucleo = new Nucleo()

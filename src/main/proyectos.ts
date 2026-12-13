@@ -381,9 +381,14 @@ export async function agregarProyectos(sol: SolicitudAgregar): Promise<Resultado
   return { datos: await leerProyectos(), errores, ...(reanudados.length ? { reanudados } : {}), ...(avisos.length ? { avisos } : {}) }
 }
 
-/** `propietario/repositorio` en minúsculas de una URL de git (https, ssh o alias SSH): dos remotos del mismo repo dan la misma clave. */
+/**
+ * `propietario/repositorio` en minúsculas de una URL de git (https, ssh o alias SSH): dos remotos del mismo repo dan la misma clave. Un
+ * remoto que es una carpeta no tiene propietario: su clave es la ruta entera (`/copias/ana/web` pasaba por el `ana/web` de GitHub).
+ */
 export function claveRepo(url: string): string | undefined {
-  const m = /([^/:\s]+)\/([^/:\s]+?)(?:\.git)?\/?$/.exec(url.trim())
+  const u = url.trim()
+  if (/^(?:\/|~|\.{1,2}[\\/]|[a-z]:[\\/]|\\\\|file:)/i.test(u)) return u.replace(/^file:\/\//i, '').replace(/[\\/]+$/, '').replace(/\.git$/, '') || undefined
+  const m = /([^/:\s]+)\/([^/:\s]+?)(?:\.git)?\/?$/.exec(u)
   return m ? `${m[1]}/${m[2]}`.toLowerCase() : undefined
 }
 

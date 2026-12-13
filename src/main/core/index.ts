@@ -194,8 +194,12 @@ export class Nucleo {
     else {
       void borrarNavegadorSesion(id)
       this.sesionesNavegador.olvidar(id)
+      void this.sesionesCli.olvidar(id).catch(() => undefined)
+      this.avisadasContexto.delete(id)
     }
   })
+  /** Conversaciones a las que ya se avisó de que su contexto es grande. */
+  private readonly avisadasContexto = new Set<string>()
   /** Cookies del navegador de Playwright de la IA guardadas entre conversaciones (`mcp/sesiones-navegador.ts`). */
   readonly sesionesNavegador = new SesionesNavegador()
   readonly memoria = new MemoriaLargoPlazo(join(DIR, 'memoria'))
@@ -942,7 +946,9 @@ export class Nucleo {
             }).catch(() => undefined)
             // Si el turno sigue solo, la próxima ejecución debe restar también lo de esta (si no, su gasto se contaría dos veces).
             meta = (await this.metaCli.obtener(sesionId)) ?? meta
-            if (r.contexto >= AVISO_CONTEXTO) emitir({ tipo: 'aviso_consumo', motivo: 'contexto', tokens: r.contexto })
+            // Una vez por conversación: entre este aviso y la rotación (160 k) salía en cada mensaje. Si el contexto baja, vuelve a avisar.
+            if (r.contexto < AVISO_CONTEXTO) this.avisadasContexto.delete(sesionId)
+            else if (!this.avisadasContexto.has(sesionId) && this.avisadasContexto.add(sesionId)) emitir({ tipo: 'aviso_consumo', motivo: 'contexto', tokens: r.contexto })
             if (eraNueva && r.resultado.estado === 'completado') void this.titular(sesionId, sol.prompt, r.resultado.texto, this.cuentas.carpetaDe(cuenta))
           }
           this.trazador.anotarUso(id, r.resultado.uso)

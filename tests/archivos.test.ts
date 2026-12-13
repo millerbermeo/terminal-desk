@@ -73,6 +73,12 @@ describe('leer', () => {
 })
 
 describe('guardar', () => {
+  it('dos guardados a la vez del mismo archivo no se pisan el temporal', async () => {
+    const r = await Promise.all(Array.from({ length: 8 }, (_, i) => g.guardar('p', 'README.md', `versión ${i}\n`.repeat(2000))))
+    expect(r.every((x) => x.ok)).toBe(true)
+    expect(new Set((await readFile(join(dir, 'README.md'), 'utf8')).trim().split('\n')).size).toBe(1)
+    expect((await readdir(dir)).filter((f) => f.endsWith('.tmp'))).toEqual([])
+  })
   it('escribe de forma atómica (sin temporales), conserva permisos y crea carpetas que falten', async () => {
     await chmod(join(dir, 'src/index.ts'), 0o755)
     const r = await g.guardar('p', 'src/index.ts', 'nuevo\n')

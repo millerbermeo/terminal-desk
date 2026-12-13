@@ -287,6 +287,9 @@ describe('ejecutarPeticion (servidor HTTP local)', () => {
   })
 
   it('tampoco manda credenciales si la redirección cambia de esquema o de puerto en el mismo dominio', () => {
+    const claves: [string, string][] = [['X-API-Key', 'k'], ['apikey', 'k'], ['X-Auth-Token', 't'], ['Proxy-Authorization', 'p'], ['X-Client-Secret', 's']]
+    expect(cabecerasAlRedirigir([...claves, ['X-Pagina', '2']], new URL('https://a.com/x'), new URL('https://b.com/x'))).toEqual([['X-Pagina', '2']])
+    expect(cabecerasAlRedirigir(claves, new URL('https://a.com/x'), new URL('https://a.com/y'))).toEqual(claves)
     const cab: [string, string][] = [['Authorization', 'Bearer x'], ['Cookie', 'sid=1'], ['Accept', '*/*']]
     expect(cabecerasAlRedirigir(cab, new URL('https://api.ejemplo.com/a'), new URL('http://api.ejemplo.com/b'))).toEqual([['Accept', '*/*']])
     expect(cabecerasAlRedirigir(cab, new URL('http://api.ejemplo.com/a'), new URL('http://api.ejemplo.com:8080/b'))).toEqual([['Accept', '*/*']])

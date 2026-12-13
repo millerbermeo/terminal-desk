@@ -137,6 +137,8 @@ export class ServicioVoz {
     if (pcm.length === 0) return mal('VOZ_VACIO', 'La grabación está vacía.')
     if (pcm.length > MAX_MUESTRAS_VOZ || duracionMs > LIMITES_GRABACION.maxMs + 5_000) return mal('VOZ_DURACION', 'La grabación es demasiado larga.')
     if (pcm.length < (LIMITES_GRABACION.minMs / 1000) * MUESTREO_VOZ * 0.5) return mal('VOZ_VACIO', 'La grabación es demasiado corta.')
+    // Silencio digital (micrófono apagado o sin señal): Whisper se inventa una palabra («y», «Gracias»).
+    if (!pcm.some((m) => Math.abs(m) > 1e-4)) return mal('VOZ_VACIO', 'No se oyó nada: revisa que el micrófono esté encendido.')
     try {
       const codigo = esIdiomaVoz(idioma) ? idioma : IDIOMA_VOZ_POR_DEFECTO
       const texto = await this.motor.transcribir(pcm, IDIOMAS_VOZ[codigo].whisper)

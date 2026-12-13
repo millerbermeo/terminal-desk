@@ -121,6 +121,18 @@ describe('GestorArchivos: búsqueda, reemplazo, HEAD, rama e imágenes', () => {
     return { d, g, anotados }
   }
 
+  it('una expresión regular que no termina se corta y se explica, sin congelar la app', async () => {
+    const { d, g } = await repo()
+    await writeFile(join(d, 'src/largo.txt'), 'a'.repeat(40) + '!\n')
+    const inicio = Date.now()
+    const r = await g.buscarTexto('p', '(a+)+$', { regex: true, incluir: 'src/largo.txt' })
+    expect(r.error).toMatch(/tarda demasiado.*largo\.txt/)
+    const c = await g.reemplazarTexto('p', '(a+)+$', { regex: true }, 'x', ['src/largo.txt'])
+    expect(c).toMatchObject({ archivos: 0, errores: [{ ruta: 'src/largo.txt' }] })
+    expect(Date.now() - inicio).toBeLessThan(6_000)
+    expect((await g.buscarTexto('p', 'h(o)la', { regex: true })).total).toBeGreaterThan(0)
+  })
+
   it('busca en los archivos de texto, respeta .gitignore y salta binarios', async () => {
     const { g } = await repo()
     const r = await g.buscarTexto('p', 'hola', {})

@@ -131,11 +131,11 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
       </button>
     )
   // Cerrar una celda o una pestaña duplicada: si algo trabaja (un programa en una de sus terminales, una tarea de su Asistente) se pregunta antes.
-  const nombreCelda = (t: TerminalInfo): string => t.titulo.split(' · ')[0] ?? t.titulo
+  const nombreCelda = (t: TerminalInfo): string => (t.arranque ? t.titulo : (t.titulo.split(' · ')[0] ?? t.titulo)) // de un servicio, el proyecto y cuál es
   const trabaja = (t: TerminalInfo, pestana?: string): boolean => !!asistenteDe(claveAsistente(t.id, pestana))?.trabajando
   const pedirCerrar = (t: TerminalInfo): void => {
     if (t.suelta) return onCerrar(t.id) // la ✕ de una pestaña suelta la devuelve a su celda: no corta nada
-    const terminalesCelda = [{ nombre: tituloPestana('terminal', 1), ptyId: t.ptyId }, ...extrasDe(t.extras, 'terminal').map((x) => ({ nombre: tituloPestana('terminal', x.n), ptyId: x.ptyId }))]
+    const terminalesCelda = [{ nombre: t.arranque ? (t.titulo.split(' · ').slice(1).join(' · ') || t.titulo) : tituloPestana('terminal', 1), ptyId: t.ptyId }, ...extrasDe(t.extras, 'terminal').map((x) => ({ nombre: tituloPestana('terminal', x.n), ptyId: x.ptyId }))]
     const asistentes = [...(trabaja(t) ? [tituloPestana('asistente', 1)] : []), ...extrasDe(t.extras, 'asistente').filter((x) => trabaja(t, x.id)).map((x) => tituloPestana('asistente', x.n))]
     void confirmarCierre(`celda:${t.id}`, nombreCelda(t), terminalesCelda, asistentes).then((ok) => ok && onCerrar(t.id))
   }

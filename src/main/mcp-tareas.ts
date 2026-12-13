@@ -17,7 +17,8 @@ const autonomo = process.env.ODESK_AUTONOMO || undefined
 if (process.argv[2] === 'hook-bash') {
   // Gancho de Claude Code antes de cada comando: en terminales sin confirmación, deniega lo catastrófico. Un fallo nunca bloquea.
   let texto = ''
-  process.stdin.on('data', (d) => (texto = (texto + d.toString()).slice(0, 2_000_000)))
+  process.stdin.setEncoding('utf8')
+  process.stdin.on('data', (d) => (texto = (texto + String(d)).slice(0, 2_000_000)))
   process.stdin.on('end', () => {
     try {
       const r = respuestaGanchoBash(texto)

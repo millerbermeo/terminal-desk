@@ -506,7 +506,9 @@ export function useAgente(
     setTraspasando(true)
     try {
       const r = await window.api.core.traspasar(sesionId)
+      const fijo = fijadoRef.current
       nuevaConversacion()
+      setFijado(fijo) // como al ramificar: sigue el contexto fijado
       setHerencia({ resumen: r.resumen, titulo: r.titulo, conModelo: r.conModelo })
     } catch (err) {
       throw new Error((err as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))

@@ -154,11 +154,12 @@ function unaPeticion(url: URL, metodo: string, cabeceras: [string, string][], cu
 
 /**
  * Las credenciales (`Authorization`, `Cookie`) no viajan a otro origen al redirigir: otro servidor, otro puerto u otro esquema.
- * Con solo el `host`, un salto de https a http en el mismo dominio las mandaba en claro (curl también compara el esquema).
+ * Con solo el `host`, un salto de https a http en el mismo dominio las mandaba en claro (curl también compara el esquema). Tampoco las
+ * cabeceras propias con una clave (`X-API-Key`, `X-Auth-Token`…).
  */
 export function cabecerasAlRedirigir(cabeceras: [string, string][], desde: URL, hacia: URL): [string, string][] {
   if (desde.origin === hacia.origin) return cabeceras
-  return cabeceras.filter(([k]) => !['authorization', 'cookie'].includes(k.toLowerCase()))
+  return cabeceras.filter(([k]) => !/^(proxy-)?authorization$|^cookie$|api[-_]?key|[-_]token$|^token$|secret/i.test(k))
 }
 
 /** Ejecuta una petición HTTP(S): redirecciones, descompresión, tiempo total, límite de tamaño y cancelación. */

@@ -142,7 +142,7 @@ describe('dictado en tiempo real', () => {
 
 describe('idioma del dictado', () => {
   const motor = (): MotorVoz & { transcribir: ReturnType<typeof vi.fn> } => ({ listo: () => true, transcribir: vi.fn(async () => 'hola') }) as never
-  const pcm = new Float32Array(32_000)
+  const pcm = new Float32Array(32_000).fill(0.1)
 
   it('usa español por defecto y el idioma pedido cuando es válido', async () => {
     const m = motor()

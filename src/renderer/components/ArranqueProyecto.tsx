@@ -15,6 +15,7 @@ import {
 import type { Proyecto } from '@shared/modelos'
 import { EstadoVacio } from './EstadoVacio'
 import { IconoAbrirTodas, IconoBasura, IconoDetener, IconoLapiz, IconoReiniciar, IconoRayo, IconoCerrar } from './Iconos'
+import { confirmar } from '../confirmar'
 import { cadaVisible } from '../sondeo'
 
 interface Props {
@@ -23,6 +24,9 @@ interface Props {
   /** Cierra esta ventana y lleva a la sección «Servicios», donde viven las terminales de los comandos. */
   onVer: () => void
 }
+
+/** Solo cifras y un punto («1.2.3» llegaba a guardarse como un número que no es). */
+const soloDecimal = (t: string): string => t.replace(/,/g, '.').replace(/[^0-9.]/g, '').replace(/^([^.]*\.)(.*)$/, (_, a: string, b: string) => a + b.replace(/\./g, ''))
 
 interface Formulario {
   id: string
@@ -151,12 +155,16 @@ export function ArranqueProyecto({ proyecto, onCerrar, onVer }: Props) {
     }
   }
   const mover = (id: string, indice: number): Promise<void> => intentar(async () => setComandos(await window.api.arranque.operar('mover', { proyectoId: proyecto.id, id, indice })))
-  const eliminar = (id: string): Promise<void> =>
-    intentar(async () => {
+  const eliminar = async (id: string): Promise<void> => {
+    const c = comandos.find((x) => x.id === id)
+    const ok = await confirmar({ titulo: `¿Eliminar «${c?.nombre ?? 'este comando'}»?`, texto: 'Se quita de la cuenta, así que también de tus otros equipos. Si está en marcha aquí, se detiene.', etiqueta: 'Eliminar', tono: 'peligro' })
+    if (!ok) return
+    await intentar(async () => {
       setComandos(await window.api.arranque.operar('eliminar', { proyectoId: proyecto.id, id }))
       setEstados((x) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== id)))
       if (f.id === id) setF(vacio())
     })
+  }
 
   const lanzar = async (ids: string[] | undefined, resoluciones: Record<string, Resolucion> = {}): Promise<void> => {
     setError('')
@@ -325,7 +333,7 @@ export function ArranqueProyecto({ proyecto, onCerrar, onVer }: Props) {
                   placeholder={f.esperar === 'tiempo' ? `Segundos (${esperaPorDefecto('tiempo') / 1000})` : `Máx. segundos (${esperaPorDefecto(f.esperar) / 1000})`}
                   inputMode="decimal"
                   value={f.segundos}
-                  onChange={(e) => setF({ ...f, segundos: e.target.value.replace(/[^0-9.]/g, '') })}
+                  onChange={(e) => setF({ ...f, segundos: soloDecimal(e.target.value) })}
                   style={{ maxWidth: 150 }}
                   aria-label={f.esperar === 'tiempo' ? 'Segundos de pausa' : 'Segundos máximos de espera'}
                 />

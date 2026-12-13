@@ -446,8 +446,24 @@ export class ServicioTareas {
       this.aplicarEstado(d, t, estado, motivo, reg)
       const columna = d.tareas.filter((x) => x.estado === t.estado && x.id !== t.id).sort((a, b) => a.orden - b.orden)
       const i = antesDe ? columna.findIndex((x) => x.id === antesDe) : -1
-      columna.splice(i < 0 ? columna.length : i, 0, t)
-      columna.forEach((x, j) => (x.orden = (j + 1) * 10))
+      const pos = i < 0 ? columna.length : i
+      // Solo cambia la que se mueve (entre sus vecinas) y se anota como cambio: sin eso el orden no llegaba a los demás equipos.
+      const antes = columna[pos - 1]?.orden
+      const despues = columna[pos]?.orden
+      const hueco = antes === undefined ? (despues ?? 20) - 10 : despues === undefined ? antes + 10 : Math.floor((antes + despues) / 2)
+      const ahora = Date.now()
+      if ((antes === undefined || hueco > antes) && (despues === undefined || hueco < despues)) {
+        if (t.orden !== hueco) t.actualizada = ahora
+        t.orden = hueco
+        return t
+      }
+      // Sin hueco entre las dos: se numera la columna otra vez.
+      columna.splice(pos, 0, t)
+      columna.forEach((x, j) => {
+        if (x.orden === (j + 1) * 10) return
+        x.orden = (j + 1) * 10
+        x.actualizada = ahora
+      })
       return t
     })
   }
@@ -476,8 +492,13 @@ export class ServicioTareas {
         if (!x) throw new Error(`No existe el ${nombre} «${ref}» en ${corto(t)}.`)
         return x
       }
+      // Terminada exige todo cumplido (`evaluarTransicion`): no se le añade ni se le desmarca nada sin reabrirla.
+      const terminada = (): void => {
+        if (categoriaDe(d.estados, t.estado) === 'hecha') throw new Error(`${corto(t)} está terminada: reábrela antes de ${e.accion === 'anadir' ? 'añadir' : 'desmarcar'} un ${nombre} sin cumplir.`.replace('un subtarea', 'una subtarea'))
+      }
       switch (e.accion) {
         case 'anadir': {
+          terminada()
           if (lista.length >= MAX_ITEMS) throw new Error(`Máximo ${MAX_ITEMS} elementos por lista.`)
           const nuevo = item(e.texto)
           lista.push(nuevo)
@@ -486,6 +507,7 @@ export class ServicioTareas {
         }
         case 'marcar': {
           const x = buscarItem()
+          if (e.hecho === false && x.hecho) terminada()
           x.hecho = e.hecho !== false
           reg(tipo, `${x.hecho ? 'Cumplió' : 'Reabrió'} ${nombre} de ${corto(t)}: ${x.texto}`, t)
           break
@@ -635,9 +657,12 @@ export class ServicioTareas {
         if (hasta === undefined || t.actualizada > hasta || (soloSinProyecto && t.proyectoId)) return true
         return false
       })
-      for (const t of d.tareas) t.dependeDe = t.dependeDe.filter((id) => !porId.has(id) || d.tareas.some((x) => x.id === id))
       n = antes - d.tareas.length
-      return n ? d : actual
+      if (!n) return actual
+      const quedan = new Set(d.tareas.map((t) => t.id))
+      // Tareas nuevas, no cambiadas en el sitio: `actual` es lo que se compara para saber qué subir.
+      d.tareas = d.tareas.map((t) => (t.dependeDe.every((id) => !porId.has(id) || quedan.has(id)) ? t : { ...t, dependeDe: t.dependeDe.filter((id) => !porId.has(id) || quedan.has(id)) }))
+      return d
     })
     if (n) this.ctx.alCambiar?.()
     return n

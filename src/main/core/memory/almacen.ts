@@ -105,7 +105,8 @@ export class AlmacenJson<T> {
         this.avisar(id, undefined, previo)
         return undefined
       }
-      await mkdir(this.dir, { recursive: true })
+      // Con archivos privados (0600), la carpeta que se cree también: los nombres ya dicen algo.
+      await mkdir(this.dir, { recursive: true, ...(this.modo === 0o600 ? { mode: 0o700 } : {}) })
       const tmp = this.ruta(id) + `.${process.pid}.tmp`
       await writeFile(tmp, JSON.stringify(nuevo, null, 2) + '\n', { encoding: 'utf8', ...(this.modo ? { mode: this.modo } : {}) })
       await rename(tmp, this.ruta(id))

@@ -98,6 +98,9 @@ describe('reglas puras', () => {
     expect(referenciasTareas('haz las tareas 3, 5 y 7 y luego #12')).toEqual([3, 5, 7, 12])
     expect(referenciasTareas('tarea nº 4, tarea #9 y otra vez la tarea 4')).toEqual([4, 9])
     expect(referenciasTareas('el color #fff, issue&#20 y el paso 3')).toEqual([])
+    expect(referenciasTareas('pon color: #333; border: 1px solid #222 y fill="#111"; revisa el PR #12, el issue #7 y org/repo#3')).toEqual([])
+    expect(referenciasTareas('haz estas: #12 y #13; el color de la #8 está mal')).toEqual([12, 13, 8])
+    expect(referenciasTareas('#4 y (#5), luego #6.')).toEqual([4, 5, 6])
   })
 
   it('el «#» del chat sugiere tareas por número o título y deja «#N »', () => {
@@ -205,6 +208,36 @@ describe('ServicioTareas', () => {
     await s.crear({ titulo: 'Con criterio', criterios: ['x'] }, 'usuario')
     await expect(s.mover('4', 'completada', 'usuario')).rejects.toThrow(/criterios/)
     expect(ids).toHaveLength(3)
+  })
+
+  it('mover anota como cambiada solo la que se mueve (si no, el orden no llega a los demás equipos) y renumera si no cabe', async () => {
+    for (const n of ['A', 'B', 'C']) await s.crear({ titulo: n }, 'usuario')
+    const por = async (): Promise<Record<string, Tarea>> => Object.fromEntries((await s.leer()).tareas.map((t) => [t.titulo, structuredClone(t)]))
+    const antes = await por()
+    await new Promise((r) => setTimeout(r, 5))
+    await s.mover('3', 'pendiente', 'usuario', antes.B!.id)
+    const despues = await por()
+    expect(despues.C!.actualizada).toBeGreaterThan(antes.C!.actualizada)
+    expect([despues.A, despues.B]).toEqual([antes.A, antes.B])
+    expect(Object.values(despues).sort((a, b) => a.orden - b.orden).map((t) => t.titulo)).toEqual(['A', 'C', 'B'])
+    // Entre dos vecinas se acaba el hueco: sigue quedando donde se suelta.
+    for (let i = 0; i < 12; i++) {
+      const orden = [...(await s.leer()).tareas].sort((a, b) => a.orden - b.orden)
+      await s.mover(String(orden[2]!.numero), 'pendiente', 'usuario', orden[1]!.id)
+      expect([...(await s.leer()).tareas].sort((a, b) => a.orden - b.orden).map((t) => t.id)).toEqual([orden[0]!.id, orden[2]!.id, orden[1]!.id])
+    }
+  })
+
+  it('a una tarea terminada no se le añade ni se le desmarca nada sin reabrirla', async () => {
+    await s.crear({ titulo: 'T', criterios: ['x'] }, 'usuario')
+    await s.item({ tarea: '1', lista: 'criterios', accion: 'marcar', itemId: '1' }, 'ia')
+    await s.estado('1', 'completada', 'ia')
+    await expect(s.item({ tarea: '1', lista: 'criterios', accion: 'marcar', itemId: '1', hecho: false }, 'ia')).rejects.toThrow(/reábrela/)
+    await expect(s.item({ tarea: '1', lista: 'checklist', accion: 'anadir', texto: 'otra' }, 'usuario')).rejects.toThrow(/una subtarea/)
+    await s.item({ tarea: '1', lista: 'criterios', accion: 'editar', itemId: '1', texto: 'x bis' }, 'ia')
+    await s.estado('1', 'en-progreso', 'ia', 'faltaba algo')
+    await s.item({ tarea: '1', lista: 'checklist', accion: 'anadir', texto: 'otra' }, 'ia')
+    expect((await s.obtener('1')).tarea.checklist).toHaveLength(1)
   })
 
   it('las listas de criterios y subtareas se gestionan por posición o id', async () => {

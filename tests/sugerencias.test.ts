@@ -2,7 +2,7 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { HistorialComandos } from '../src/main/historial-comandos'
+import { HistorialComandos, leerFinal } from '../src/main/historial-comandos'
 import { analizarHistorialShell, buscarSugerencia, comandoRegistrable, escritoEnLinea, primeraPalabra, sinRepetidos, terminaEnPrompt } from '../src/shared/sugerencias'
 
 describe('sugerencias de historial: lógica pura', () => {
@@ -66,6 +66,14 @@ describe('sugerencias de historial: lógica pura', () => {
 })
 
 describe('HistorialComandos', () => {
+  it('de un historial enorme lee solo el final, sin la línea cortada ni caracteres partidos', async () => {
+    const ruta = join(await mkdtemp(join(tmpdir(), 'hc-fin-')), 'h')
+    await writeFile(ruta, 'uno\necho ñandú\ngit status\n')
+    expect(await leerFinal(ruta)).toBe('uno\necho ñandú\ngit status\n')
+    for (const max of [12, 14, 15, 16]) expect(await leerFinal(ruta, max)).toBe('git status\n')
+    expect(await leerFinal(join(ruta, 'no-existe'))).toBe('')
+  })
+
   it('une lo ejecutado en la app (primero) con el historial del shell, sin repetidos y sin secretos', async () => {
     const casa = await mkdtemp(join(tmpdir(), 'hc-casa-'))
     const dir = await mkdtemp(join(tmpdir(), 'hc-dir-'))
