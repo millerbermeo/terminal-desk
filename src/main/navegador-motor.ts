@@ -52,6 +52,8 @@ interface Punto {
   x: number
   y: number
   desc: string
+  /** Lo que se pulsa de verdad (el botón que contiene al elemento) con su texto visible. */
+  activa?: string
   tapa: string | null
   deshabilitado: boolean
   archivo: boolean
@@ -73,9 +75,19 @@ export async function enPagina(c: CanalPagina, funcion: string, ...args: unknown
   return r.ok
 }
 
-/** Descripción de un elemento por su ref (para avisos y confirmaciones antes de actuar). */
+/** Descripción de un elemento por su ref (para avisos y confirmaciones antes de actuar), con el botón que lo contiene y su texto visible. */
 export async function describirRef(c: CanalPagina, ref: string): Promise<string> {
-  return ((await enPagina(c, 'punto', ref)) as Punto).desc
+  const p = (await enPagina(c, 'punto', ref)) as Punto
+  return p.activa || p.desc
+}
+
+/**
+ * Qué activaría pulsar Intro (o Espacio) en un campo, o en lo que tiene el foco si no se da `ref`: el botón enfocado o el botón por
+ * defecto del formulario. '' si nada que se sepa (p. ej. un chat que envía con Intro desde su propio JavaScript).
+ */
+export async function describirActivacion(c: CanalPagina, ref: string | null, espacio = false): Promise<string> {
+  const r = await enPagina(c, 'alActivar', ref, espacio)
+  return typeof r === 'string' ? r : ''
 }
 
 /** Estado de la página tras actuar: dónde está, si navegó, errores nuevos en la consola o en la red. */

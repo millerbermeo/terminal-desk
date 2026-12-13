@@ -45,7 +45,7 @@ function montar(o: { url?: string; desc?: string; decision?: DecisionSitio; conf
     }
   }
   const preguntarSitio = vi.fn(async () => o.decision ?? 'sesion')
-  const confirmar = vi.fn(async () => o.confirma ?? true)
+  const confirmar = vi.fn(async (_pregunta: string, _cliente?: string) => o.confirma ?? true)
   const ia = new ChromeIA({ puente: puente as unknown as PuenteChrome, preguntarSitio, confirmar })
   return { ia, puente, datos, pedidos, preguntarSitio, confirmar }
 }
@@ -91,6 +91,13 @@ describe('ChromeIA', () => {
     expect(n.pedidos.some((p) => p.op === 'aislado')).toBe(false)
   })
 
+  it('dos acciones a la vez en el mismo sitio preguntan una sola vez', async () => {
+    const m = montar({ decision: 'no' })
+    const r = await Promise.allSettled([m.ia.ejecutar('chrome_abrir', { url: 'https://tienda.example/a' }), m.ia.ejecutar('chrome_abrir', { url: 'https://tienda.example/b' })])
+    expect(r.map((x) => x.status)).toEqual(['rejected', 'rejected'])
+    expect(m.preguntarSitio).toHaveBeenCalledTimes(1)
+  })
+
   it('localhost no pregunta; abrir autoriza el destino antes de crear la pestaña', async () => {
     const l = montar({ url: 'http://localhost:5173/' })
     await l.ia.ejecutar('chrome_instantanea', {})
@@ -105,6 +112,11 @@ describe('ChromeIA', () => {
     const e = montar({ confirma: false })
     await expect(e.ia.ejecutar('chrome_evaluar', { codigo: 'document.cookie' })).rejects.toThrow(/no autorizó/)
     expect(e.pedidos.some((p) => p.datos.metodo === 'Runtime.evaluate')).toBe(false)
+
+    // El diálogo enseña el principio: si no cabe entero, lo dice (lo peligroso podría ir después).
+    const largo = montar()
+    await largo.ia.ejecutar('chrome_evaluar', { codigo: `${'a();'.repeat(500)}robar()` })
+    expect(largo.confirmar.mock.calls[0]![0]).toMatch(/y 507 caracteres más que no se muestran/)
 
     const compra = montar({ desc: 'botón «Comprar ahora»', confirma: false })
     await expect(compra.ia.ejecutar('chrome_clic', { ref: 'e3' })).rejects.toThrow(/no autorizó el clic/)

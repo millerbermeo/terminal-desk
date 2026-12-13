@@ -108,7 +108,8 @@
 .ini-vacio { margin: auto; max-width: 440px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 12vh; }
 .ini-vacio h2 { margin: 0; font-size: 28px; letter-spacing: -0.03em; }
 .ini-vacio p { margin: 0; color: var(--texto-suave); }
-.item-inicio { margin: 2px 8px 6px; width: calc(100% - 16px); }
+.item-inicio, .item-notas { margin: 2px 8px; width: calc(100% - 16px); }
+.item-notas { margin-bottom: 6px; }
 
 /* Inicio ocupa todo el ancho (anula el ancho de lectura centrado de sistema.css) */
 .config.ini > :not(.modal-fondo) { max-width: none; margin-inline: 0; }

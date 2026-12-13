@@ -282,6 +282,7 @@ export class PuenteChrome {
         d.vetadas = d.vetadas.filter((o) => o !== nuevo.origen)
       })
     } else return rechazar('saludo')
+    if (!ws.abierta) return // se cerró mientras se guardaba: quedaría como conexión una que ya no existe
     registro.ultimoUso = Date.now()
     registro.nombre = navegador
     void this.guardar().catch(() => undefined)

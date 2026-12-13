@@ -39,6 +39,10 @@ const PAGINA = `<!doctype html><html><head><title>Prueba Odesk</title></head><bo
 <button id="guardar" onclick="document.getElementById('salida').textContent='Guardado: '+document.getElementById('nombre').value; console.error('error de prueba')">Guardar</button>
 <button id="borrar" onclick="document.getElementById('salida').textContent = confirm('¿Borrar todo?') ? 'borrado' : 'no borrado'">Quitar</button>
 <p id="salida">nada</p>
+<form onsubmit="event.preventDefault(); document.getElementById('salida').textContent='pedido hecho'">
+<label>Cupón <input id="cupon"></label><button aria-label="Siguiente">Comprar ahora</button></form>
+<form onsubmit="event.preventDefault(); document.getElementById('salida').textContent='buscado'">
+<label>Consulta <input id="consulta"></label><button>Buscar</button></form>
 </body></html>`
 
 /** CDP mínimo sobre el WebSocket de un objetivo. */
@@ -71,6 +75,7 @@ describe.skipIf(!CHROMIUM)('Chrome real con la extensión (e2e)', () => {
   let ia: ChromeIA
   let urlPagina = ''
   const confirmaciones: string[] = []
+  let permitir = true
 
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), 'chrome-e2e-'))
@@ -86,7 +91,7 @@ describe.skipIf(!CHROMIUM)('Chrome real con la extensión (e2e)', () => {
     await puente.iniciar()
     expect(puente.puerto).not.toBeNull()
     expect(puente.puerto).not.toBe(ajeno.puerto)
-    ia = new ChromeIA({ puente, preguntarSitio: async () => 'sesion', confirmar: async (p) => (confirmaciones.push(p), true) })
+    ia = new ChromeIA({ puente, preguntarSitio: async () => 'sesion', confirmar: async (p) => (confirmaciones.push(p), permitir) })
 
     // Emparejamiento automático: host nativo en el perfil de Chromium y los dos Odesk publicados; el «ajeno» con un secreto viejo (de
     // una ejecución anterior que se cerró de golpe): la extensión lo prueba primero, la rechaza y pasa al siguiente.
@@ -203,8 +208,37 @@ describe.skipIf(!CHROMIUM)('Chrome real con la extensión (e2e)', () => {
     await expect(ia.ejecutar('chrome_cerrar', { pestana: 999_999 })).rejects.toThrow(/no está en el grupo/)
   })
 
+  it('enviar un formulario o activar un botón con el teclado se confirma igual que el clic', async () => {
+    const foto = await ia.ejecutar('chrome_instantanea', {})
+    const ref = (re: RegExp): string => /\[ref=(e\d+)\]/.exec(foto.texto.split('\n').find((l) => re.test(l)) ?? '')![1]!
+    permitir = false
+    confirmaciones.length = 0
+    await expect(ia.ejecutar('chrome_escribir', { ref: ref(/textbox "Cupón"/), texto: 'X', enviar: true })).rejects.toThrow(/no autorizó/)
+    await ia.ejecutar('chrome_escribir', { ref: ref(/textbox "Cupón"/), texto: 'X' })
+    expect(confirmaciones).toHaveLength(1) // solo escribir no pregunta
+    await expect(ia.ejecutar('chrome_tecla', { tecla: 'Enter' })).rejects.toThrow(/no autorizó/) // Intro en el campo envía el formulario
+    await ia.ejecutar('chrome_tecla', { tecla: 'Tab' })
+    await expect(ia.ejecutar('chrome_tecla', { tecla: 'Space' })).rejects.toThrow(/no autorizó/) // el botón tiene el foco
+    await expect(ia.ejecutar('chrome_clic', { ref: ref(/button "Siguiente"/) })).rejects.toThrow(/no autorizó/) // su etiqueta dice otra cosa que lo que se ve
+    expect(confirmaciones.every((c) => c.includes('Comprar ahora'))).toBe(true)
+    expect((await ia.ejecutar('chrome_instantanea', {})).texto).not.toContain('pedido hecho')
+    confirmaciones.length = 0
+    await ia.ejecutar('chrome_escribir', { ref: ref(/textbox "Consulta"/), texto: 'hola', enviar: true })
+    await ia.ejecutar('chrome_esperar', { texto: 'buscado' })
+    expect(confirmaciones).toHaveLength(0)
+    permitir = true
+  }, 60_000)
+
+  it('abrir varias pestañas a la vez no pierde ninguna', async () => {
+    const ids = (await Promise.all(Array.from({ length: 6 }, (_, i) => ia.ejecutar('chrome_abrir', { url: `${urlPagina}?n=${i}` })))).map((r) => Number(/Pestaña (\d+)/.exec(r.texto)![1]))
+    const lista = (await ia.ejecutar('chrome_pestanas', {})).texto
+    for (const id of ids) expect(lista).toContain(`pestaña ${id}:`)
+    for (const id of ids) await ia.ejecutar('chrome_cerrar', { pestana: id })
+  }, 60_000)
+
   it('cierra la pestaña', async () => {
-    const r = await ia.ejecutar('chrome_cerrar', {})
+    const lista = (await ia.ejecutar('chrome_pestanas', {})).texto
+    const r = await ia.ejecutar('chrome_cerrar', { pestana: Number(/pestaña (\d+):/.exec(lista)![1]) })
     expect(r.texto).toMatch(/cerrada/)
     expect((await ia.ejecutar('chrome_pestanas', {})).texto).toContain('No hay pestañas')
   })

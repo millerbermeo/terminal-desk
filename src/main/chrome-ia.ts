@@ -1,13 +1,15 @@
 import type { ResultadoHerramienta } from '@shared/core/herramientas'
 import { AVISO_CONTENIDO_WEB, PREFIJO_CHROME } from '@shared/chrome-herramientas'
 import { clicSensible, esLocal, origenDe, type PestanaChrome } from '@shared/chrome'
-import { normalizarUrl } from '@shared/navegador'
+import { analizarTecla, normalizarUrl } from '@shared/navegador'
 import type { PuenteChrome, EventoPagina } from './chrome/puente'
 import type { ControlNavegador } from './core/herramientas-odesk'
 import type { MensajeConsola, PeticionRed } from './navegador'
-import { ACCIONES_MOTOR, describirRef, ejecutarAccion, espera, pie, type CanalPagina, type E } from './navegador-motor'
+import { ACCIONES_MOTOR, describirActivacion, describirRef, ejecutarAccion, espera, pie, type CanalPagina, type E } from './navegador-motor'
 
 const MAX_REGISTROS = 300
+/** Lo que se enseña del JavaScript al confirmar; si es más largo, el diálogo dice cuánto falta. */
+const MAX_CODIGO_PREGUNTA = 1500
 
 /** Respuesta de la persona a «¿dejas que la IA use este sitio?». */
 export type DecisionSitio = 'no' | 'sesion' | 'siempre'
@@ -57,6 +59,8 @@ export class ChromeIA implements ControlNavegador {
   private readonly registros = new Map<number, Registros>()
   private readonly sesion = new Set<string>()
   private readonly negadosSesion = new Set<string>()
+  /** Preguntas abiertas por sitio: dos acciones a la vez comparten la respuesta en vez de preguntar dos veces. */
+  private readonly preguntando = new Map<string, Promise<DecisionSitio>>()
   private readonly colas = new Map<number, Promise<unknown>>()
 
   constructor(private readonly d: DepsChromeIA) {
@@ -122,7 +126,10 @@ export class ChromeIA implements ControlNavegador {
     }
     if (esLocal(origen) || this.sesion.has(origen) || (await this.d.puente.leerDatos()).sitios.includes(origen)) return
     if (this.negadosSesion.has(origen)) throw new Error(`El usuario no autorizó usar ${origen} en esta sesión. No lo intentes por otra vía.`)
-    const r = await this.d.preguntarSitio(origen, cliente)
+    const abierta = this.preguntando.get(origen)
+    const pregunta = abierta ?? this.d.preguntarSitio(origen, cliente).finally(() => this.preguntando.delete(origen))
+    if (!abierta) this.preguntando.set(origen, pregunta)
+    const r = await pregunta
     if (r === 'no') {
       this.negadosSesion.add(origen)
       throw new Error(`El usuario no autorizó que uses ${origen}. No lo intentes por otra vía.`)
@@ -166,13 +173,21 @@ export class ChromeIA implements ControlNavegador {
       entrada = { ...e, url: n.url }
     }
     if (accion === 'evaluar') {
-      const codigo = String(e.codigo).slice(0, 1500)
+      const entero = String(e.codigo)
+      const codigo = entero.length > MAX_CODIGO_PREGUNTA ? `${entero.slice(0, MAX_CODIGO_PREGUNTA)}\n\n⚠ … y ${entero.length - MAX_CODIGO_PREGUNTA} caracteres más que no se muestran aquí.` : entero
       if (!(await this.d.confirmar(`Ejecutar JavaScript en tu Chrome, en ${origenDe(ahora) ?? ahora}:\n\n${codigo}`, cliente))) throw new Error('El usuario no autorizó ejecutar ese JavaScript. No lo intentes por otra vía.')
     }
     if (accion === 'clic' && typeof e.ref === 'string') {
       const desc = await describirRef(c, e.ref)
       if (clicSensible(desc) && !(await this.d.confirmar(`Clic en ${desc}\nen ${ahora}\n\nPuede comprar, pagar, publicar, enviar o borrar algo.`, cliente)))
         throw new Error(`El usuario no autorizó el clic en ${desc}. Pregúntale qué quiere hacer.`)
+    }
+    // Con el teclado se llega a lo mismo que con un clic: Intro envía el formulario y el botón enfocado se activa con Intro o Espacio.
+    const tecla = accion === 'tecla' && typeof e.tecla === 'string' ? analizarTecla(e.tecla).key : undefined
+    if (tecla === 'Enter' || tecla === ' ' || (accion === 'escribir' && e.enviar === true && typeof e.ref === 'string')) {
+      const desc = await describirActivacion(c, accion === 'escribir' ? String(e.ref) : null, tecla === ' ')
+      if (clicSensible(desc) && !(await this.d.confirmar(`Pulsar ${tecla === ' ' ? 'Espacio' : 'Intro'} activa ${desc}\nen ${ahora}\n\nPuede comprar, pagar, publicar, enviar o borrar algo.`, cliente)))
+        throw new Error(`El usuario no autorizó activar ${desc}. Pregúntale qué quiere hacer.`)
     }
     const r = await ejecutarAccion(c, accion, entrada)
     // Tras navegar o hacer clic, la página puede estar en otro sitio: si no está autorizado, la próxima acción preguntará.

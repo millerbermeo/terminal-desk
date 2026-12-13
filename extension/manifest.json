@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Odesk Code · Chrome",
   "short_name": "Odesk",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Deja que el Asistente de Odesk Code (y los asistentes conectados a Odesk) use tu Chrome: solo en las pestañas del grupo «Odesk» y en los sitios que autorices.",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArigbJEH9j05OuILo7a4N1eXLJvXklVTtEct0n2rrs04aPGFanfJNgVR1Y0p8xkDcpGh+U0QvzRCZ9d/EaD7I2XYuUY7fHnTfEqU/AjnEeiKe9+Y0/9S6YSpkCpGmAtZ2W4VzxDmt1pt9GUfzoPH16Is+QAZsBNYknTDov0pq9hvXfDMLpEy84MHHxHk8sn1V67ziEpuD7l1VIUhFVyP9f9mAx8Ga84nQdRFfldS8qXFPETj8/GlWid4Oa6nUZVhl9O3KgnNsqjajcQziQC5y0a8KB9EIgDUazfcbIGhDq2F4XulhInoCz7+FVUSXjxNUNOHZOagj9qpCO0AKk4rSPwIDAQAB",

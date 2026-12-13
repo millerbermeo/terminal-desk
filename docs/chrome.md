@@ -35,14 +35,17 @@ sigue estando el navegador integrado (`navegador_*`); `chrome_*` es para cuando 
   `ODESK_CHROME_NATIVO=0` no registra nada.
 - **Id fijo**: `key` en `extension/manifest.json` → id `dlmeppiljbddiieclgjlbnheoboijgoj` en cualquier carpeta. La clave privada no está
   en el repositorio. Si la Chrome Web Store asigna otro id, hay que añadirlo a `IDS_EXTENSION_CHROME` y poner `URL_TIENDA_CHROME`.
-- **Pestañas**: la extensión solo obedece en las pestañas del grupo morado «Odesk» (las que abre la IA o las que el usuario comparte desde el
+- **Pestañas**: los cambios de la lista van en cola (`background.js#cambiarSesion`): abrir varias a la vez perdía alguna. La extensión solo obedece en las pestañas del grupo morado «Odesk» (las que abre la IA o las que el usuario comparte desde el
   botón). Sacar una pestaña del grupo la deja de compartir. Lo comprueba la extensión, no Odesk.
 - **Métodos de DevTools**: lista cerrada en la extensión (`METODOS`: ratón/teclado, captura, métricas, diálogos, `Runtime.evaluate`). Nada
   de cookies, almacenamiento ni cuerpos de red; los eventos de red y consola salen recortados y sin cabeceras.
 - **Sitios**: cada origen nuevo se autoriza en Odesk antes de leerlo o tocarlo (diálogo nativo: no / esta sesión / siempre). `localhost` y
   `127.0.0.1` no preguntan. «No» vale para toda la sesión. Los «siempre» se ven y se quitan en el panel.
-- **Acciones**: `chrome_evaluar` siempre se confirma; un clic cuyo texto suena a comprar, pagar, publicar, enviar o borrar
-  (`shared/chrome.ts#clicSensible`) también. Los `confirm()`/`prompt()`/`beforeunload` de la página se **rechazan** (en el integrado se
+- **Acciones**: `chrome_evaluar` siempre se confirma (el diálogo enseña 1500 caracteres y dice cuántos faltan si hay más); un clic cuyo
+  texto suena a comprar, pagar, publicar, enviar o borrar (`shared/chrome.ts#clicSensible`) también. Se mira el nombre accesible, el
+  texto visible y el botón que contiene al elemento (`navegador-pagina.ts#queActiva`). Con el teclado, igual: Intro en un campo (o
+  `chrome_escribir` con `enviar`) mira el botón por defecto del formulario, e Intro/Espacio, el botón enfocado (`alActivar`). No cubre
+  un chat que envía con Intro desde su propio JavaScript sin formulario. Los `confirm()`/`prompt()`/`beforeunload` de la página se **rechazan** (en el integrado se
   aceptan) y quedan en la consola; los `alert()` se aceptan.
 - **Inyección de instrucciones**: lo que se lee de la página (instantánea, JS) va precedido de `AVISO_CONTENIDO_WEB`.
 - **Parar**: «Apagar» en el panel; «Pausar» en la extensión; o «Cancelar» en la barra de depuración de Chrome (pausa).

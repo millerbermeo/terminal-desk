@@ -112,6 +112,6 @@ export function esLocal(origen: string): boolean {
  * Conservador: preguntar de más cuesta un clic; de menos, una compra.
  */
 const SENSIBLE =
-  /\b(compra\w*|comprar|pag(ar|o|ue)\w*|checkout|finalizar pedido|realizar pedido|confirmar|transferi\w*|enviar|env[ií]a\w*|publicar|publica\w*|borrar|elimina\w*|suprimir|darse de baja|cancelar (la )?suscripci[oó]n|suscrib\w*|donar|aceptar y pagar|buy|purchase|pay|place order|checkout|confirm|send|submit|post|publish|tweet|delete|remove|unsubscribe|transfer|donate)\b/i
+  /\b(compra\w*|comprar|pag(ar|o|ue)\w*|checkout|finalizar pedido|realizar pedido|confirmar|transferi\w*|enviar|env[ií]a\w*|publicar|publica\w*|borrar|elimina\w*|suprimir|darse de baja|cancelar (la )?suscripci[oó]n|suscrib\w*|donar|vaciar|desactivar|cerrar (la |tu |mi )?cuenta|aceptar y pagar|buy|purchase|pay|place (your )?order|order now|subscribe|deactivate|close (my |your )?account|checkout|confirm|send|submit|post|publish|tweet|delete|remove|unsubscribe|transfer|donate)\b/i
 
 export const clicSensible = (descripcion: string): boolean => SENSIBLE.test(descripcion)

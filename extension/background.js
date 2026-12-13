@@ -38,6 +38,21 @@ const sesion = async () => {
   return { pestanas: new Set(s.pestanas ?? []), grupos: s.grupos ?? {} }
 }
 const guardarSesion = (s) => chrome.storage.session.set({ pestanas: [...s.pestanas], grupos: s.grupos })
+let colaSesion = Promise.resolve()
+/**
+ * Leer, cambiar y guardar la sesión, de uno en uno: el almacenamiento es asíncrono y dos cambios a la vez se pisaban (al abrir varias
+ * pestañas seguidas se perdía alguna y Odesk decía que no estaba en el grupo). Dentro de `f` no se llama a otra función que la use.
+ */
+function cambiarSesion(f) {
+  const p = colaSesion.then(async () => {
+    const s = await sesion()
+    const r = await f(s)
+    await guardarSesion(s)
+    return r
+  })
+  colaSesion = p.catch(() => undefined)
+  return p
+}
 const pausado = async () => (await local(['pausado'])).pausado === true
 
 function nombreNavegador() {
@@ -247,17 +262,18 @@ function programarReintento() {
 // ───────────────────────── Pestañas del grupo «Odesk» ─────────────────────────
 
 async function listar() {
-  const s = await sesion()
   const lista = []
-  for (const id of s.pestanas) {
+  const cerradas = []
+  await colaSesion // lo que se esté guardando ahora mismo ya cuenta
+  for (const id of (await sesion()).pestanas) {
     try {
       const t = await chrome.tabs.get(id)
       lista.push({ id, url: t.url || t.pendingUrl || '', titulo: t.title || '', cargando: t.status === 'loading', activa: t.active })
     } catch {
-      s.pestanas.delete(id)
+      cerradas.push(id)
     }
   }
-  await guardarSesion(s)
+  if (cerradas.length) await cambiarSesion((s) => cerradas.forEach((id) => s.pestanas.delete(id)))
   return lista
 }
 
@@ -268,34 +284,33 @@ function enviarPestanas() {
 }
 
 async function comprobar(id) {
+  await colaSesion
   if (typeof id !== 'number' || !(await sesion()).pestanas.has(id)) throw new Error('Esa pestaña no está compartida con Odesk (no está en el grupo «Odesk»).')
 }
 
 /** Mete la pestaña en el grupo «Odesk» de su ventana (lo crea si hace falta). */
 async function agrupar(tab) {
-  const s = await sesion()
-  let grupo = s.grupos[tab.windowId]
-  if (grupo !== undefined) {
-    try {
-      await chrome.tabGroups.get(grupo)
-    } catch {
-      grupo = undefined
+  await cambiarSesion(async (s) => {
+    let grupo = s.grupos[tab.windowId]
+    if (grupo !== undefined) {
+      try {
+        await chrome.tabGroups.get(grupo)
+      } catch {
+        grupo = undefined
+      }
     }
-  }
-  if (grupo === undefined) {
-    grupo = await chrome.tabs.group({ tabIds: [tab.id], createProperties: { windowId: tab.windowId } })
-    await chrome.tabGroups.update(grupo, { title: 'Odesk', color: 'purple' })
-  } else await chrome.tabs.group({ tabIds: [tab.id], groupId: grupo })
-  s.grupos[tab.windowId] = grupo
-  s.pestanas.add(tab.id)
-  await guardarSesion(s)
+    if (grupo === undefined) {
+      grupo = await chrome.tabs.group({ tabIds: [tab.id], createProperties: { windowId: tab.windowId } })
+      await chrome.tabGroups.update(grupo, { title: 'Odesk', color: 'purple' })
+    } else await chrome.tabs.group({ tabIds: [tab.id], groupId: grupo })
+    s.grupos[tab.windowId] = grupo
+    s.pestanas.add(tab.id)
+  })
   enviarPestanas()
 }
 
 async function soltar(id) {
-  const s = await sesion()
-  s.pestanas.delete(id)
-  await guardarSesion(s)
+  await cambiarSesion((s) => s.pestanas.delete(id))
   if (depurando.has(id)) await chrome.debugger.detach({ tabId: id }).catch(() => undefined)
   depurando.delete(id)
   await chrome.tabs.ungroup(id).catch(() => undefined)
@@ -444,15 +459,12 @@ async function fijarPausa(valor) {
 // ───────────────────────── Eventos del navegador ─────────────────────────
 
 chrome.tabs.onRemoved.addListener(async (id) => {
-  const s = await sesion()
   depurando.delete(id)
-  if (s.pestanas.delete(id)) {
-    await guardarSesion(s)
-    enviarPestanas()
-  }
+  if (await cambiarSesion((s) => s.pestanas.delete(id))) enviarPestanas()
 })
 
 chrome.tabs.onUpdated.addListener(async (id, cambio) => {
+  await colaSesion
   const s = await sesion()
   if (!s.pestanas.has(id)) return
   // El usuario la sacó del grupo «Odesk»: deja de estar compartida.
@@ -460,11 +472,11 @@ chrome.tabs.onUpdated.addListener(async (id, cambio) => {
   if (cambio.status || cambio.title || cambio.url) enviarPestanas()
 })
 
-chrome.tabGroups.onRemoved.addListener(async (grupo) => {
-  const s = await sesion()
-  for (const [ventana, g] of Object.entries(s.grupos)) if (g === grupo.id) delete s.grupos[ventana]
-  await guardarSesion(s)
-})
+chrome.tabGroups.onRemoved.addListener((grupo) =>
+  cambiarSesion((s) => {
+    for (const [ventana, g] of Object.entries(s.grupos)) if (g === grupo.id) delete s.grupos[ventana]
+  })
+)
 
 // Despertar periódico: si Odesk se abrió después que Chrome, se conecta solo.
 chrome.alarms.create('odesk-conectar', { periodInMinutes: 0.5 })

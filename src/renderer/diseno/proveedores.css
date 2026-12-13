@@ -59,7 +59,9 @@
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: 11.5px/1.4 var(--fuente-mono); color: var(--texto-suave); background: none; padding: 0; border: 0;
 }
-.prov-nota { white-space: normal; }
+/* Prosa con <code> dentro: con el flex de `.prov-detalle` cada trozo de texto salía en su propia columna. */
+.prov-detalle.prov-nota { display: block; white-space: normal; overflow-wrap: anywhere; }
+.prov-nota code { white-space: normal; }
 .prov-etiqueta { flex: none; padding: 1px 7px; border-radius: var(--radio-pildora); font-size: var(--t-micro); font-weight: 600; color: var(--texto-suave); background: var(--bg-hover); }
 
 /* ---------- estado ---------- */

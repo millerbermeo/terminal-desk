@@ -197,6 +197,25 @@ if (!window.__odesk) window.__odesk = (() => {
     for (let x = otro; x; x = x.parentElement || (x.getRootNode && x.getRootNode().host)) if (x === el) return true
     return false
   }
+  // Lo que se pulsa de verdad al actuar sobre «el»: él, o el botón o enlace que lo contiene (el icono de «Comprar» es «Comprar»), con su
+  // texto visible además del nombre accesible (una página puede ponerle una aria-label que diga otra cosa).
+  const ACTIVABLE = 'a[href],button,summary,[role="button"],[role="link"],[role="menuitem"],input[type="submit"],input[type="button"],input[type="image"]'
+  const queActiva = (el) => {
+    const a = (el.closest && el.closest(ACTIVABLE)) || el
+    const textos = [describir(el), a === el ? '' : describir(a), a.matches && a.matches(ACTIVABLE) ? limpio(a.innerText || a.value, 100) : '']
+    return textos.filter((t, i) => t && !textos.slice(0, i).some((x) => x.includes(t))).join(' · ')
+  }
+  // Lo que pasaría al pulsar Intro (o Espacio) en un campo (ref) o en lo que tiene el foco: un botón se activa y un campo envía su
+  // formulario con el botón por defecto. '' = nada que se sepa.
+  function alActivar(ref, espacio) {
+    let el = ref ? buscar(ref) : document.activeElement
+    while (!ref && el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement
+    if (!el || el === document.body) return ''
+    if (el.matches(ACTIVABLE)) return queActiva(el)
+    if (espacio || el.tagName !== 'INPUT' || !el.form) return ''
+    const boton = [...el.form.elements].find((b) => !b.disabled && ((b.tagName === 'BUTTON' && b.type === 'submit') || (b.tagName === 'INPUT' && (b.type === 'submit' || b.type === 'image'))))
+    return boton ? queActiva(boton) : ''
+  }
   function punto(ref) {
     const el = buscar(ref)
     el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
@@ -210,6 +229,7 @@ if (!window.__odesk) window.__odesk = (() => {
     return {
       x, y,
       desc: describir(el),
+      activa: queActiva(el),
       tapa: libre ? null : describir(enPunto),
       deshabilitado: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
       archivo: el.tagName === 'INPUT' && el.type === 'file'
@@ -277,6 +297,6 @@ if (!window.__odesk) window.__odesk = (() => {
     m.__t = setTimeout(() => { m.style.opacity = '0' }, 2500)
   }
 
-  return { instantanea, punto, rect, seleccionarTodo, elegir, llevar, tieneTexto, marcar }
+  return { instantanea, punto, alActivar, rect, seleccionarTodo, elegir, llevar, tieneTexto, marcar }
 })()
 `

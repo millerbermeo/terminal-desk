@@ -29,6 +29,7 @@ export function ChromeReal() {
   // Cuenta atrás del código (y que desaparezca al caducar).
   useEffect(() => {
     if (!estado?.codigo) return
+    setAhora(Date.now()) // al llegar un código: con la hora de cuando se abrió el panel salía «caduca en 5:19»
     const id = setInterval(() => setAhora(Date.now()), 1000)
     return () => clearInterval(id)
   }, [estado?.codigo])
