@@ -67,8 +67,7 @@ export interface UsoPlan {
 export const MODELOS_CONOCIDOS: readonly InfoModelo[] = [
   { id: 'claude-haiku-5-5', nombre: 'Claude Haiku 5.5', ventana: 200_000 },
   { id: 'claude-sonnet-5-5', nombre: 'Claude Sonnet 5.5', ventana: 200_000 },
-  { id: 'claude-opus-5-5', nombre: 'Claude Opus 5.5', ventana: 200_000 },
-  { id: 'claude-fable-5-1', nombre: 'Claude Fable 5.1', ventana: 200_000 }
+  { id: 'claude-opus-5-5', nombre: 'Claude Opus 5.5', ventana: 200_000 }
 ]
 
 export const VENTANA_POR_DEFECTO = 200_000

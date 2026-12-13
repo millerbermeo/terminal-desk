@@ -553,16 +553,9 @@ export async function enlazarCarpetaExistente(entrada: { ruta: string; proyectoI
   const v = await validarRuta(entrada.ruta)
   if (!v.ok) throw new Error(v.mensaje) // no existe, no es carpeta o ya es otro proyecto de este equipo
   const avisos: string[] = []
-  const previo = await leerVinculo(v.ruta)
-  if (previo && previo !== entrada.proyectoId) {
-    try {
-      const otro = await servidor.get<{ name: string }>(`/projects/${encodeURIComponent(previo)}`)
-      throw new Error(`Esa carpeta ya está enlazada a otro proyecto de tu cuenta («${otro.name}»): no es la de este proyecto.`)
-    } catch (err) {
-      if (!(err instanceof ErrorServidor) || err.estado !== 404) throw err
-      avisos.push('La carpeta trae el id de un proyecto que ya no existe en tu cuenta; se sustituirá por el de este proyecto.')
-    }
-  }
+  const otro = await otroProyectoDe(v.ruta, entrada.proyectoId)
+  if (otro?.nombre) throw new Error(`Esa carpeta ya está enlazada a otro proyecto de tu cuenta («${otro.nombre}»): no es la de este proyecto.`)
+  if (otro) avisos.push('La carpeta trae el id de un proyecto que ya no existe en tu cuenta; se sustituirá por el de este proyecto.')
   const local = await repoDe(v.ruta)
   const esperado = entrada.repo ? claveRepo(entrada.repo) : undefined
   const encontrado = local ? claveRepo(local) : undefined
@@ -570,6 +563,28 @@ export async function enlazarCarpetaExistente(entrada: { ruta: string; proyectoI
   if (avisos.length > 0 && !entrada.confirmar) throw new Error(`${REQUIERE_CONFIRMACION} ${avisos.join('\n')}`)
   await vincularCarpetaAProyecto(v.ruta, entrada.proyectoId)
   return { ruta: v.ruta }
+}
+
+/** Si el `.odesk/project.json` de la carpeta es de otro proyecto: su nombre, o sin nombre si ese proyecto ya no existe en la cuenta. */
+async function otroProyectoDe(ruta: string, proyectoId: string): Promise<{ nombre?: string } | null> {
+  const previo = await leerVinculo(ruta)
+  if (!previo || previo === proyectoId) return null
+  try {
+    return { nombre: (await servidor.get<{ name: string }>(`/projects/${encodeURIComponent(previo)}`)).name }
+  } catch (err) {
+    if (err instanceof ErrorServidor && err.estado === 404) return {}
+    throw err
+  }
+}
+
+/**
+ * Por qué un repositorio recién clonado no se puede enlazar a este proyecto (ya trae, subido a git, el enlace de otro proyecto vivo de la
+ * cuenta), o `null`. Antes se sobrescribía sin avisar y el cambio quedaba listo para subirse y mover el proyecto en los demás equipos.
+ */
+export async function conflictoDeClon(ruta: string, proyectoId: string): Promise<string | null> {
+  const nombre = (await otroProyectoDe(ruta, proyectoId))?.nombre
+  if (!nombre) return null
+  return `Ese repositorio ya está enlazado a otro proyecto de tu cuenta («${nombre}», en su .odesk/project.json). No se clonó para no cambiar ese enlace. Si son el mismo proyecto, usa «${nombre}» y quita este de la lista; si no, borra .odesk/project.json del repositorio y vuelve a clonarlo.`
 }
 
 /**

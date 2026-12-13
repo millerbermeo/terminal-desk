@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { DatosProyectos } from '@shared/modelos'
-import { ESTADOS_POR_DEFECTO, evaluarTransicion, fechaCorta, haceCiclo, referenciasTareas, siguienteTarea, validarEstados, type Tarea } from '@shared/tareas'
+import { avisoBloqueadas, ESTADOS_POR_DEFECTO, evaluarTransicion, fechaCorta, haceCiclo, referenciasTareas, resumirTareas, siguienteTarea, validarEstados, type Tarea } from '@shared/tareas'
 import { aplicarMencionTarea, detectarMencionTarea, opcionesTarea } from '../src/renderer/agente/tareas-chat'
 import { HERRAMIENTAS_ODESK } from '@shared/herramientas-odesk'
 import { HERRAMIENTAS_TAREAS } from '@shared/tareas-herramientas'
@@ -68,6 +68,18 @@ describe('reglas puras', () => {
     const c = base({ id: 'c' })
     expect(haceCiclo('c', ['a'], [a, b, c])).toBe(true)
     expect(haceCiclo('a', ['c'], [a, b, c])).toBe(false)
+  })
+
+  it('el aviso de Inicio separa las bloqueadas de las que solo esperan a otra', () => {
+    const dep = base({ id: 'd', numero: 1 })
+    const atascada = base({ id: 'b', numero: 2, estado: 'bloqueada' })
+    const espera = (n: number): Tarea => base({ id: `e${n}`, numero: n, dependeDe: ['d'] })
+    const aviso = (...t: Tarea[]) => avisoBloqueadas(resumirTareas(t, t, ESTADOS_POR_DEFECTO))
+    expect(aviso(dep)).toBeUndefined()
+    expect(aviso(dep, atascada)).toEqual({ texto: '1 tarea bloqueada', bloqueadas: 1 })
+    expect(aviso(dep, espera(3))).toEqual({ texto: '1 tarea espera a otras', bloqueadas: 0 })
+    expect(aviso(dep, espera(3), espera(4))).toEqual({ texto: '2 tareas esperan a otras', bloqueadas: 0 })
+    expect(aviso(dep, atascada, espera(3), espera(4))).toEqual({ texto: '1 tarea bloqueada · 2 esperan a otras', bloqueadas: 1 })
   })
 
   it('la siguiente tarea es la abierta, sin bloqueos, con más prioridad y lo que ya está en curso primero', () => {

@@ -21,6 +21,7 @@ import {
   type ConfigAcceso,
   type DisponibilidadAislamiento,
   type EstadoAcceso,
+  type GitProtegido,
   type RespaldoAcceso
 } from '@shared/acceso-equipo'
 import { comando, materializarPlugin } from './guardia'
@@ -148,6 +149,55 @@ export function carpetaDeSesion(env: NodeJS.ProcessEnv = process.env): { carpeta
   }
   const conservar = [env.SSH_AUTH_SOCK ?? '', wayland, ...pnpm].filter((r) => r && isAbsolute(r) && existsSync(r)).map(resolverReal)
   return { carpeta, conservar }
+}
+
+const MAX_REPOS = 60
+
+/**
+ * Lo de git que un comando aislado no puede cambiar en estas carpetas y hasta dos niveles por debajo (una carpeta con varios repositorios
+ * dentro), con sus submódulos. Un repositorio creado por el propio comando queda protegido a partir del siguiente.
+ */
+export function gitProtegido(raices: readonly string[]): GitProtegido {
+  const r: GitProtegido = { carpetas: [], soloLectura: [] }
+  const vistas = new Set<string>()
+  const proteger = (git: string): void => {
+    for (const n of ['config', 'config.worktree', 'hooks']) if (tipo(join(git, n))) r.soloLectura.push(join(git, n))
+  }
+  /** `.git/modules/<nombre>`: el nombre de un submódulo puede llevar barras. */
+  const submodulos = (carpeta: string, nivel: number): void => {
+    for (const d of subcarpetas(carpeta)) {
+      if (tipo(join(carpeta, d, 'config')) === 'archivo') {
+        proteger(join(carpeta, d))
+        submodulos(join(carpeta, d, 'modules'), 0)
+      } else if (nivel < 3) submodulos(join(carpeta, d), nivel + 1)
+    }
+  }
+  const mirar = (carpeta: string, nivel: number): void => {
+    if (vistas.has(carpeta) || r.carpetas.length >= MAX_REPOS) return
+    vistas.add(carpeta)
+    const git = join(carpeta, '.git')
+    const que = tipo(git)
+    if (que === 'archivo') r.soloLectura.push(git) // worktree o submódulo: dice dónde está su repositorio
+    else if (que === 'carpeta') {
+      r.carpetas.push(git)
+      proteger(git)
+      submodulos(join(git, 'modules'), 0)
+    }
+    if (nivel < 2) for (const d of subcarpetas(carpeta)) if (d !== 'node_modules' && !d.startsWith('.')) mirar(join(carpeta, d), nivel + 1)
+  }
+  for (const raiz of raices) mirar(raiz, 0)
+  return r
+}
+
+/** Subcarpetas reales (sin enlaces). */
+function subcarpetas(ruta: string): string[] {
+  try {
+    return readdirSync(ruta, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -488,6 +538,7 @@ export class ServicioAcceso {
           ocultarCarpetas: [...CARPETAS_SENSIBLES.map(enHome), ...(carpeta ? [carpeta] : [])].filter((r) => tipo(r) === 'carpeta'),
           ocultarArchivos: ARCHIVOS_SENSIBLES.map(enHome).filter((r) => tipo(r) === 'archivo'),
           conservar,
+          git: gitProtegido([...proyecto, ...this.actual().carpetas]),
           entorno: entornoAislado(this.home),
           ...(d.python ? { landlock: d.python } : {})
         })

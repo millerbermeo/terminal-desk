@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, stat, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
@@ -352,6 +352,10 @@ describe('clonar automático: proyectos de la cuenta que faltan en este equipo',
         if ((await leerVinculo(ruta)) !== id) await vincularProyectoLocal(ruta, id)
         await rutas.fijar(id, ruta)
         vinculados.push({ ruta, id })
+      },
+      conflictoDeClon: async (ruta, id) => {
+        const previo = await leerVinculo(ruta)
+        return previo && previo !== id ? 'ya está enlazado a otro proyecto de tu cuenta («Otro»)' : null
       }
     })
     const e = await nuevo({ pendientes: async () => pendientes, clonarProyecto: (x) => gh.clonarProyecto(x) })
@@ -369,6 +373,22 @@ describe('clonar automático: proyectos de la cuenta que faltan en este equipo',
     expect(await leerVinculo(ruta)).toBe(P1)
     expect(await rutas.obtener(P1)).toBe(ruta)
     expect((await stat(join(ruta, '.odesk', 'project.json'))).isFile()).toBe(true)
+  })
+
+  it('un repositorio que trae el enlace de otro proyecto vivo no se enlaza ni deja la carpeta a medias', async () => {
+    const { bare } = await repoConRemoto()
+    const otra = join(await carpeta('eq-otra-'), 'clon')
+    sh(tmpdir(), 'clone', '-q', bare, otra)
+    await vincularProyectoLocal(otra, P2)
+    sh(otra, 'add', '-f', '.odesk/project.json')
+    sh(otra, '-c', 'user.name=a', '-c', 'user.email=a@b.c', 'commit', '-qm', 'enlace')
+    sh(otra, 'push', '-q')
+    const { s, rutas, vinculados } = await entorno([{ id: P1, nombre: 'Tienda', repo: bare }])
+    const padre = await carpeta('eq-padre-')
+    await expect(s.clonarPendiente({ proyectoId: P1, carpetaPadre: padre })).rejects.toThrow(/otro proyecto de tu cuenta/)
+    expect(vinculados).toEqual([])
+    expect(await rutas.obtener(P1)).toBeUndefined()
+    expect(await readdir(padre)).toEqual([])
   })
 
   it('enlazar una carpeta que ya existe: llama a enlazarCarpeta con el repo del proyecto, hidrata su contexto y solo vale para proyectos pendientes', async () => {

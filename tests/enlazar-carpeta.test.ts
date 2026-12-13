@@ -81,6 +81,16 @@ describe('enlazar una carpeta que ya existe con un proyecto de la cuenta (sin cl
     expect(await leerVinculo(dir)).toBe(P_DUENO) // sigue como estaba
   })
 
+  it('un clon con el enlace de otro proyecto vivo es un conflicto; con el suyo, con uno que ya no existe o sin enlace, no', async () => {
+    const dir = await carpetaGit('clon', 'https://github.com/ana/ajeno.git')
+    expect(await proyectos.conflictoDeClon(dir, P_AJENO)).toBeNull()
+    await vincularProyectoLocal(dir, P_DUENO)
+    expect(await proyectos.conflictoDeClon(dir, P_AJENO)).toMatch(/otro proyecto de tu cuenta \(«Dueño»/)
+    expect(await proyectos.conflictoDeClon(dir, P_DUENO)).toBeNull()
+    await vincularProyectoLocal(dir, ID_MUERTO)
+    expect(await proyectos.conflictoDeClon(dir, P_AJENO)).toBeNull()
+  })
+
   it('si el id que trae la carpeta ya no existe en la cuenta (se vació la base), pide confirmación y entonces lo sustituye', async () => {
     const dir = await carpetaGit('id-muerto', 'https://github.com/ana/ya-aqui.git')
     await vincularProyectoLocal(dir, ID_MUERTO)

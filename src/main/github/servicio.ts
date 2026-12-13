@@ -48,6 +48,8 @@ export interface DepsGitHub {
   oauth?: string
   /** Deja una carpeta ya clonada enlazada a un proyecto que ya existe en la cuenta (escribe `.odesk/project.json` y la ruta de este equipo). */
   vincular?(ruta: string, proyectoId: string): Promise<void>
+  /** Por qué un repositorio recién clonado no se puede enlazar a ese proyecto, o `null`. */
+  conflictoDeClon?(ruta: string, proyectoId: string): Promise<string | null>
   /** Proyectos de este equipo (para saber cuáles de tus repositorios de GitHub ya están aquí). */
   proyectos?(): Promise<{ id: string; nombre: string }[]>
   /** Pausa entre consultas del inicio de sesión por código (pruebas). */
@@ -460,6 +462,11 @@ export class ServicioGitHub {
     if (!this.d.vincular) throw new Error('Este equipo no puede enlazar proyectos de la cuenta.')
     const repo = await this.repoParaClonar(sinSalto(entrada.repo, 'el repositorio', 500))
     const { destino } = await this.clonarEnCarpeta({ repo, carpetaPadre: entrada.carpetaPadre, protocolo: entrada.protocolo })
+    const conflicto = await this.d.conflictoDeClon?.(destino, id)
+    if (conflicto) {
+      await rm(destino, { recursive: true, force: true }).catch(() => undefined) // lo acaba de crear este clonado
+      throw new Error(conflicto)
+    }
     await this.d.vincular(destino, id)
     return { ruta: destino }
   }

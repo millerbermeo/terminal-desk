@@ -17,7 +17,9 @@ describe('modo autónomo: comandos que nunca se aprueban solos', () => {
   it('push forzado en cualquier orden', () => {
     for (const c of ['git push --force', 'git push origin main --force', 'git push -f origin main', 'git push origin HEAD -uf', 'git -C . push --force', 'git push origin +main', 'git push --mirror', 'cd repo && git push origin main --force'])
       bloquea(c)
-    for (const c of ['git push', 'git push origin main', 'git push -u origin feature', 'git push --force-with-lease origin main', 'git status --force']) deja(c)
+    for (const c of ['git push', 'git push origin main', 'git push -u origin feature', 'git status --force', 'git push origin arreglo-force-with-lease']) deja(c)
+    // También la variante «con cuidado»: reescribe igual lo que ya está en el remoto (decisión del 13-12-2026).
+    for (const c of ['git push --force-with-lease origin main', 'git push origin main --force-with-lease=main:abc123', 'git push --force-if-includes --force-with-lease', 'cd repo && git push --force-with-lease']) bloquea(c)
   })
   it('borrados de la raíz, el HOME o carpetas del sistema', () => {
     for (const c of ['rm -rf /', 'rm -fr /', 'rm -r -f /', 'rm --recursive --force /', 'rm -rf ~', 'rm -rf ~/', 'rm -rf "$HOME"', 'rm -rf ${HOME}/', 'rm -rf /usr', 'rm -rf /etc/', 'rm -rf /*', 'rm -rf ./build /', 'rm -rf ..', 'rm -rf ../..', 'rm --no-preserve-root -rf /', 'chmod -R 777 /', 'chown -R a:b ~'])

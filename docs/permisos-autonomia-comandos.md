@@ -44,7 +44,7 @@ permisos valen en los tres modos, y **lo destructivo siempre pide confirmación*
 - **Suscripción (`claude -p`)**: la tabla de arriba es la del modo API. Con suscripción, «Autónomo» aprueba todo `Bash` salvo lo catastrófico
   (`guardrails/autonomo.ts#motivoBloqueoAutonomo`): `sudo`/`su`, borrar la raíz, el HOME (también por su ruta absoluta, `~usuario`, `~/.` o lo que lo
   contiene), una carpeta del sistema o hacia arriba (`..`, `../*`), `find … -delete|-exec rm` desde ahí, `cd ~ && rm -rf *` (un `cd` a uno de esos sitios
-  hace catastrófico el borrado de `*`/`.` que le sigue en la misma línea), push forzado (`--force-with-lease` se deja pasar a propósito), discos, apagar,
+  hace catastrófico el borrado de `*`/`.` que le sigue en la misma línea), push forzado (también `--force-with-lease`), discos, apagar,
   `curl|sh`… en cadenas, subshells, `bash -c` y tras `npx`/`pnpm exec|dlx`.
 - **Archivos protegidos dentro del proyecto** (suscripción, `shared/acceso-equipo.ts#motivoProtegidaEnProyecto`): escribir con `Edit`/`Write` en `.git/` o en
   los ajustes y ganchos de Claude Code (`.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/`) pide la contraseña del equipo cada vez

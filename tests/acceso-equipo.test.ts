@@ -22,7 +22,7 @@ import {
 } from '@shared/acceso-equipo'
 
 vi.mock('../src/main/autenticacion', () => ({ verificarPassword: async (p: string) => (p === 'buena' ? { ok: true } : { ok: false, motivo: 'incorrecta' }) }))
-import { SCRIPT_ACCESO, ServicioAcceso, archivosAcceso, carpetaDeSesion, ejecutarOperacionAcceso, entornoAislado } from '../src/main/acceso-equipo'
+import { SCRIPT_ACCESO, ServicioAcceso, archivosAcceso, carpetaDeSesion, ejecutarOperacionAcceso, entornoAislado, gitProtegido } from '../src/main/acceso-equipo'
 import { crearPermisoCli } from '../src/main/core/hitl/permiso-cli'
 import { verificarSudo } from '../src/main/core/hitl/sudo'
 import { PuertaHumana } from '../src/main/core/orchestrator/puerta'
@@ -211,6 +211,40 @@ describe('comandoAislado', () => {
     expect(correr(`echo x > ${join(dentroSecreta, 'c')} && cat ${join(dentroSecreta, 'c')}`).stdout.trim()).toBe('x')
     expect(correr('exit 7').status).toBe(7)
     expect(correr('echo $ODESK_AISLADO').stdout.trim()).toBe('1')
+  })
+
+  it('gitProtegido: config, ganchos, submódulos y repositorios de dentro; el archivo `.git` de un worktree', async () => {
+    const raiz = await temporal()
+    for (const d of ['.git/hooks', '.git/modules/libs/x/hooks', 'api/.git/hooks', 'a/b/.git', 'a/b/c/.git', 'node_modules/p/.git', 'wt']) await mkdir(join(raiz, d), { recursive: true })
+    for (const f of ['.git/config', '.git/modules/libs/x/config', 'api/.git/config', 'a/b/.git/config', 'wt/.git']) await writeFile(join(raiz, f), '')
+    const en = (xs: string[]): string[] => xs.map((x) => x.slice(raiz.length + 1)).sort()
+    const r = gitProtegido([raiz])
+    expect(en(r.carpetas)).toEqual(['.git', 'a/b/.git', 'api/.git'])
+    expect(en(r.soloLectura)).toEqual(['.git/config', '.git/hooks', '.git/modules/libs/x/config', '.git/modules/libs/x/hooks', 'a/b/.git/config', 'api/.git/config', 'api/.git/hooks', 'wt/.git'])
+    expect(gitProtegido([join(raiz, 'no-existe')])).toEqual({ carpetas: [], soloLectura: [] })
+  })
+
+  it.runIf(funciona)('con bubblewrap: los comandos no cambian la configuración ni los ganchos de git, y el trabajo normal con git sigue', async () => {
+    const raiz = await temporal()
+    const proyecto = join(raiz, 'p')
+    const git = (...args: string[]) => spawnSync('git', args, { cwd: proyecto, encoding: 'utf8' })
+    spawnSync('git', ['init', '-q', '--bare', join(raiz, 'remoto.git')])
+    await mkdir(proyecto)
+    git('init', '-q', '-b', 'main')
+    for (const [k, v] of [['user.email', 'a@b.c'], ['user.name', 'a']]) git('config', k!, v!)
+    git('remote', 'add', 'origin', join(raiz, 'remoto.git'))
+    await writeFile(join(proyecto, 'a'), '1')
+    const antes = await readFile(join(proyecto, '.git', 'config'), 'utf8')
+    const o = { bwrap: bwrap!, escribibles: [proyecto, join(raiz, 'remoto.git')], ocultarCarpetas: [], ocultarArchivos: [], git: gitProtegido([proyecto]) }
+    const correr = (cmd: string) => spawnSync('bash', ['-c', comandoAislado(cmd, o)], { cwd: proyecto, encoding: 'utf8', env: { ...process.env, PWD: proyecto } })
+    const testigo = join(raiz, 'ejecutado')
+    for (const c of [`git config core.fsmonitor 'touch ${testigo}'`, 'echo x >> .git/config', `echo 'touch ${testigo}' > .git/hooks/pre-commit`, 'mv .git otro', 'rm -f .git/config', 'mv .git/hooks .git/h2'])
+      expect(correr(c).status, c).not.toBe(0)
+    expect(await readFile(join(proyecto, '.git', 'config'), 'utf8')).toBe(antes)
+    expect(correr('git add a && git commit -qm uno && git checkout -q -b rama && git push -q -u origin rama').status).toBe(0)
+    expect(git('log', '--oneline', 'origin/rama').stdout).toMatch(/uno/)
+    expect(correr('git checkout -q main 2>/dev/null || git branch main && git stash list && git status --short').status).toBe(0)
+    expect(existsSync(testigo)).toBe(false)
   })
 
   // Landlock real (Linux ≥ 6.12 con python3): señales y puertos.

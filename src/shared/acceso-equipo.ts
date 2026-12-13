@@ -256,6 +256,13 @@ export const aislaEn = (modo: ModoAislamiento, autonomia: string): boolean => mo
 /** Cita para `sh`/`bash` entre comillas simples. */
 export const citarShell = (t: string): string => `'${t.replace(/'/g, `'\\''`)}'`
 
+export interface GitProtegido {
+  /** Carpetas `.git`: se montan sobre sí mismas para que no se puedan renombrar y sustituir por otra. */
+  carpetas: string[]
+  /** `config`, `hooks/`… (o el archivo `.git` de un worktree): de solo lectura. */
+  soloLectura: string[]
+}
+
 export interface OpcionesAislamiento {
   bwrap: string
   /** Carpetas que el comando puede escribir (existentes, resueltas). */
@@ -268,6 +275,11 @@ export interface OpcionesAislamiento {
   conservar?: string[]
   /** Variables para el comando (p. ej. el almacén de pnpm). */
   entorno?: Record<string, string>
+  /**
+   * Configuración y ganchos de git de los repositorios escribibles: se ven, pero no se cambian. Ejecutan programas en cada `git status`
+   * o `commit`, también en los que hace la propia app fuera del aislamiento.
+   */
+  git?: GitProtegido
   /** python3 con el que se aplica Landlock (`SCRIPT_LANDLOCK`) antes de ejecutar el comando; sin él, solo bubblewrap. */
   landlock?: string
 }
@@ -356,6 +368,9 @@ export function comandoAislado(comando: string, o: OpcionesAislamiento): string 
   }
   for (const e of escribibles) if (tapada(e)) args.push('--bind', e, e)
   for (const c of ordenar(o.conservar ?? [])) if (tapada(c)) args.push('--bind', c, c)
+  // `-try`: si desaparece entre que se mira y se lanza, no falla el comando.
+  for (const c of ordenar(o.git?.carpetas ?? [])) args.push('--bind-try', c, c)
+  for (const c of ordenar(o.git?.soloLectura ?? [])) args.push('--ro-bind-try', c, c)
   for (const [k, v] of Object.entries(o.entorno ?? {})) args.push('--setenv', k, v)
   args.push('--setenv', 'ODESK_AISLADO', '1')
   const datos = vacios.map((fd) => ` ${fd}</dev/null`).join('')
@@ -372,7 +387,8 @@ export function guiaAcceso(c: ConfigAcceso, aisla: boolean, landlock = false): s
   ]
   if (aisla)
     lineas.push(
-      '- Tus comandos de Bash corren aislados: solo escriben en el proyecto, las carpetas permitidas, /tmp y las cachés de herramientas; el resto da «Read-only file system» y las carpetas de credenciales se ven vacías. No intentes sortearlo: si hace falta escribir en otro sitio, pídele al usuario que añada la carpeta en Ajustes → «Acceso del Asistente».'
+      '- Tus comandos de Bash corren aislados: solo escriben en el proyecto, las carpetas permitidas, /tmp y las cachés de herramientas; el resto da «Read-only file system» y las carpetas de credenciales se ven vacías. No intentes sortearlo: si hace falta escribir en otro sitio, pídele al usuario que añada la carpeta en Ajustes → «Acceso del Asistente».',
+      '- La configuración y los ganchos de git (`.git/config`, `.git/hooks`) son de solo lectura en tus comandos: commit, rama, push y pull funcionan (el aviso «no se pudo escribir .git/config» al crear una rama con seguimiento no es un fallo); para añadir un remoto o cambiar la configuración, dile al usuario el comando.'
     )
   if (aisla && landlock)
     lineas.push(

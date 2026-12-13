@@ -28,7 +28,7 @@ import { AVISO_CONTEXTO, AVISO_COSTO_TURNO, bloqueContextoPrevio, bloqueLaterale
 import { prepararRotacion } from './rotacion'
 import { Bitacora, preguntaSobreTarea } from './bitacora'
 import { leerProveedores } from '../proveedores'
-import { DIR, carpetaDeProyecto, esProyectoLocal, leerProyectos, registrarProyecto, vincularCarpetaAProyecto } from '../proyectos'
+import { DIR, carpetaDeProyecto, conflictoDeClon, esProyectoLocal, leerProyectos, registrarProyecto, vincularCarpetaAProyecto } from '../proyectos'
 import { Agente } from './agents/agente'
 import { Harness, type Aprobador, type Validador } from './agents/harness'
 import { MODELO_POR_DEFECTO, ProveedorAnthropic } from './agents/llm/anthropic'
@@ -283,6 +283,7 @@ export class Nucleo {
       carpetaDe: carpetaDeProyecto,
       agregarProyecto: registrarProyecto,
       vincular: vincularCarpetaAProyecto,
+      conflictoDeClon,
       proyectos: async () => (await leerProyectos()).proyectos.map((p) => ({ id: p.id, nombre: p.nombre })),
       dirDatos: DIR
     })
@@ -765,6 +766,7 @@ export class Nucleo {
           reglas: () => this.permisos.efectivas(sol.proyectoId),
           guardarRegla: async (r) => void (await this.permisos.agregar(r, sol.proyectoId ?? 'global')),
           autonomia,
+          cwd,
           // La contraseña se pide una vez por conversación (en memoria; reiniciar la app la vuelve a pedir).
           credenciales: { autorizadas: () => this.credencialesAutorizadas.has(sesionId), autorizar: () => void this.credencialesAutorizadas.add(sesionId) },
           ...(acceso ? { acceso: acceso.acceso } : {})

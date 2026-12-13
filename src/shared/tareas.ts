@@ -159,7 +159,8 @@ export interface ResumenTareas {
   progreso: number
   abiertas: number
   hechas: number
-  bloqueadas: { id: string; numero: number; titulo: string; motivo: string }[]
+  /** Abiertas que no se pueden empezar. `espera`: no está bloqueada, solo depende de otras sin terminar. */
+  bloqueadas: { id: string; numero: number; titulo: string; motivo: string; espera?: boolean }[]
   vencidas: { id: string; numero: number; titulo: string; vence: number }[]
   /** Abiertas sin criterios de aceptación (mal definidas). */
   sinCriterios: { id: string; numero: number; titulo: string }[]
@@ -261,7 +262,7 @@ export function resumirTareas(tareas: readonly Tarea[], todas: readonly Tarea[],
       continue
     }
     const deps = dependenciasAbiertas(t, todas, estados)
-    if (deps.length) bloqueadas.push({ id: t.id, numero: t.numero, titulo: t.titulo, motivo: `espera a ${deps.map((d) => `#${d.numero}`).join(', ')}` })
+    if (deps.length) bloqueadas.push({ id: t.id, numero: t.numero, titulo: t.titulo, motivo: `espera a ${deps.map((d) => `#${d.numero}`).join(', ')}`, espera: true })
   }
   const siguiente = siguienteTarea(tareas, todas, estados)
   return {
@@ -275,6 +276,16 @@ export function resumirTareas(tareas: readonly Tarea[], todas: readonly Tarea[],
     sinCriterios: abiertas.filter((t) => t.criterios.length === 0).map((t) => ({ id: t.id, numero: t.numero, titulo: t.titulo })),
     ...(siguiente ? { siguiente: { id: siguiente.id, numero: siguiente.numero, titulo: siguiente.titulo, prioridad: siguiente.prioridad } } : {})
   }
+}
+
+/** Aviso de Inicio: las bloqueadas de verdad aparte de las que solo esperan a otra tarea (`bloqueadas`: cuántas hay de las primeras). */
+export function avisoBloqueadas(r: Pick<ResumenTareas, 'bloqueadas'>): { texto: string; bloqueadas: number } | undefined {
+  const esperan = r.bloqueadas.filter((b) => b.espera).length
+  const bloqueadas = r.bloqueadas.length - esperan
+  const partes: string[] = []
+  if (bloqueadas) partes.push(`${bloqueadas} ${bloqueadas === 1 ? 'tarea bloqueada' : 'tareas bloqueadas'}`)
+  if (esperan) partes.push(`${esperan} ${bloqueadas ? '' : esperan === 1 ? 'tarea ' : 'tareas '}${esperan === 1 ? 'espera' : 'esperan'} a otras`)
+  return partes.length ? { texto: partes.join(' · '), bloqueadas } : undefined
 }
 
 /** Filtra y ordena como la lista de la interfaz (por prioridad de trabajo). */

@@ -184,7 +184,7 @@ function motivoDe(p: string[], profundidad: number, enCarpetaCatastrofica = fals
     while (sub < args.length && args[sub]!.startsWith('-')) sub += /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path)$/.test(args[sub]!) ? 2 : 1
     if (args[sub] === 'push') {
       const resto = args.slice(sub + 1)
-      if (resto.some((a) => a === '--force' || a === '-f' || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(a) || a === '--mirror' || (a.startsWith('+') && a.length > 1)))
+      if (resto.some((a) => /^--force(-with-lease(=.*)?|-if-includes)?$/.test(a) || a === '-f' || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(a) || a === '--mirror' || (a.startsWith('+') && a.length > 1)))
         return 'reescribe el historial del remoto (push forzado)'
     }
   }

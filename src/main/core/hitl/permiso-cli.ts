@@ -10,6 +10,7 @@ import { esDestructiva } from '../guardrails/destructivo'
 import { esBashSoloLectura } from '../guardrails/solo-lectura'
 import { detectarSecretos, type Hallazgo } from '../guardrails/secretos'
 import { grepSensible, motivoBashSensible, rutaSensible } from '../guardrails/acceso-sensible'
+import { motivoTokenGit } from '../guardrails/git-token'
 import { avisoSecretos } from './aprobador'
 import type { PuertaHumana, SolicitudHumana } from '../orchestrator/puerta'
 import { decidir, reglaDe } from '../permisos/reglas'
@@ -39,6 +40,8 @@ export interface DepsPermisoCli {
    * cómo se aísla cada comando. Sin esto, todo sigue como antes.
    */
   acceso?: AccesoEjecucion
+  /** Carpeta donde el CLI ejecuta los comandos (para mirar si la configuración de git que enseñarían lleva un token). */
+  cwd?: string
 }
 
 const MAX_DETALLE = 1500
@@ -324,7 +327,8 @@ function crearDecision(d: DepsPermisoCli): (p: PeticionPermiso) => Promise<Respu
       if (regla === 'denegar') return { permitir: false, mensaje: 'Una regla de permisos de este proyecto lo deniega.' }
       // Comando que lee credenciales o variables de entorno: contraseña del equipo, aunque sea de solo lectura o esté en «autónomo».
       // Con `sudo` va por su propio modal, que ya pide la contraseña.
-      const motivoSensible = p.herramienta === 'Bash' && !usaSudo(texto(p.entrada.command)) ? motivoBashSensible(texto(p.entrada.command)) : null
+      const cmdBash = p.herramienta === 'Bash' && !usaSudo(texto(p.entrada.command)) ? texto(p.entrada.command) : ''
+      const motivoSensible = cmdBash ? (motivoBashSensible(cmdBash) ?? (d.cwd ? await motivoTokenGit(cmdBash, d.cwd) : null)) : null
       if (motivoSensible) {
         if (d.autonomia === 'autonomo') {
           const bloqueoAuto = motivoBloqueoAutonomo(texto(p.entrada.command))

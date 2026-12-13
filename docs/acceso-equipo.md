@@ -54,6 +54,8 @@ bwrap --ro-bind / / --dev-bind /dev /dev --tmpfs /dev/shm --proc /proc
       --ro-bind-data 3 <archivo> …         # ~/.netrc, ~/.git-credentials, ~/.pypirc, ~/.docker/config.json, ~/.claude.json: vacíos
       --bind <escribibles dentro de una tapada>   # p. ej. el worktree o la carpeta general en ~/.odesk-agent
       --bind <conservados>                 # agente SSH, Wayland y bloqueos de pnpm, si viven en XDG_RUNTIME_DIR
+      --bind-try <repo>/.git …             # sobre sí misma: no se puede renombrar y poner otra en su lugar
+      --ro-bind-try <repo>/.git/config …   # y .git/hooks, config.worktree, submódulos, el archivo .git de un worktree
       --setenv pnpm_config_store_dir ~/.local/share/pnpm/store --setenv ODESK_AISLADO 1
       --chdir "$PWD" -- python3 -I -c <SCRIPT_LANDLOCK> 9222,9229,20000-29999 /bin/bash -c '<comando>' 3</dev/null …
 ```
@@ -110,10 +112,20 @@ bwrap --ro-bind / / --dev-bind /dev /dev --tmpfs /dev/shm --proc /proc
 
 Pruebas: `tests/acceso-equipo.test.ts`. Incluye bubblewrap y Landlock reales si el equipo lo permite; si no, esos casos se omiten.
 
-## Límite conocido: `.git/config` desde `Bash`
+## `.git/config` y ganchos de git
 
-El aislamiento deja escribir el proyecto entero, `.git/` incluido (`git commit`, `git config`, `git push -u` lo necesitan). Un comando
-aislado podría poner un `core.fsmonitor` o un gancho en `.git/` que luego ejecuta, **fuera** del aislamiento, el `git status` que
-hace la propia app (Versiones, «Mis equipos» cada 30 s). Solo `Edit`/`Write` sobre `.git/` piden contraseña. Cerrarlo del todo
-(montar `.git/config` y `.git/hooks` de solo lectura, o que la app llame a git con `-c core.fsmonitor=false -c core.hooksPath=…`) rompe
-flujos normales y está pendiente de decidir.
+`core.fsmonitor`, `core.sshCommand` o un gancho de `.git/hooks` ejecutan programas en cada `git status`, `fetch` o `commit`, también en
+los que hace la propia app **fuera** del aislamiento (Versiones, «Mis equipos» cada 30 s). Por eso `Edit`/`Write` sobre `.git/` piden
+contraseña y, en los comandos aislados, la configuración y los ganchos son de solo lectura (`main/acceso-equipo.ts#gitProtegido`: el
+repositorio de cada carpeta escribible, los que haya hasta dos niveles por debajo y sus submódulos).
+
+- El trabajo normal sigue: `commit`, `checkout`, `switch`, `merge`, `stash`, `push` (también `-u`) y `pull` terminan con código 0. Al
+  crear una rama con seguimiento git avisa de que no pudo escribir `.git/config`: la rama se crea, sin el seguimiento.
+- `git config`, `git remote add` y los instaladores de ganchos (`husky`, `lefthook`) fallan dentro del aislamiento: se hacen a mano en
+  una terminal. Un repositorio recién creado (`git init`) queda protegido a partir del siguiente comando.
+- No es una barrera absoluta: un comando aislado sigue pudiendo escribir otras cosas dentro de `.git/` (hace falta para `commit`) y
+  crear un repositorio nuevo donde no lo había.
+
+**Tokens en la dirección del remoto**: `git remote -v`, `git config --list`, `cat .git/config`… son de solo lectura y pasaban sin
+preguntar. Antes de ejecutarlos se mira esa configuración (`core/guardrails/git-token.ts`) y, si lleva dentro un token o una contraseña,
+se pide la contraseña del equipo. Sin nada que enseñar, pasan como siempre.

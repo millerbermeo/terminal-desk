@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { DatosProyectos, Proyecto } from '@shared/modelos'
 import type { ResumenUso } from '@shared/core/uso'
-import { categoriaDe, resumirTareas, type EstadoTarea, type Tarea } from '@shared/tareas'
+import { avisoBloqueadas, categoriaDe, resumirTareas, type EstadoTarea, type Tarea } from '@shared/tareas'
 import type { EstadoGit } from '@shared/versiones'
 import { IconoApi, IconoCarpeta, IconoChispa, IconoGlobo, IconoRama, IconoRayo, IconoTareas, IconoTerminal } from './Iconos'
 import type { Vista } from './Sidebar'
@@ -209,7 +209,8 @@ export function Inicio({ datos, visible, terminalesAbiertas, serviciosActivos, s
   const atencion: { clave: string; texto: string; tono: 'error' | 'aviso' | 'info'; vista?: Vista; accion?: () => void }[] = []
   if (solicitudesAsistente > 0) atencion.push({ clave: 'as', texto: `El asistente espera tu confirmación (${solicitudesAsistente})`, tono: 'aviso', vista: 'asistente' })
   if (resumen.vencidas.length > 0) atencion.push({ clave: 'ven', texto: `${resumen.vencidas.length} ${resumen.vencidas.length === 1 ? 'tarea vencida' : 'tareas vencidas'}`, tono: 'error', vista: 'tareas' })
-  if (resumen.bloqueadas.length > 0) atencion.push({ clave: 'blo', texto: `${resumen.bloqueadas.length} ${resumen.bloqueadas.length === 1 ? 'tarea bloqueada' : 'tareas bloqueadas'}`, tono: 'aviso', vista: 'tareas' })
+  const bloqueadas = avisoBloqueadas(resumen)
+  if (bloqueadas) atencion.push({ clave: 'blo', texto: bloqueadas.texto, tono: bloqueadas.bloqueadas ? 'aviso' : 'info', vista: 'tareas' })
   if (porSubir.length > 0) atencion.push({ clave: 'sub', texto: `${porSubir.length} ${porSubir.length === 1 ? 'proyecto con commits sin subir' : 'proyectos con commits sin subir'}`, tono: 'info', vista: 'versiones' })
   if (pendientesClonar > 0) atencion.push({ clave: 'cl', texto: `${pendientesClonar} ${pendientesClonar === 1 ? 'proyecto de tu cuenta falta' : 'proyectos de tu cuenta faltan'} en este equipo`, tono: 'info', vista: 'config' })
   if (plan?.cincoHoras && plan.cincoHoras.porcentaje >= 80) atencion.push({ clave: 'plan', texto: `Plan de IA al ${Math.round(plan.cincoHoras.porcentaje)} % en la ventana de 5 h`, tono: 'aviso', vista: 'proveedores' })
