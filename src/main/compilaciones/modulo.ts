@@ -54,7 +54,7 @@ export function crearModuloCompilaciones(o: OpcionesModulo): ModuloCompilaciones
       return salida
     },
     keystores: async () => (await almacen.keystores()).map((k) => k.ruta),
-    activas: () => servicio.idsActivos(),
+    activas: () => servicio.idsEnMarcha(),
     borrarArtefactos: (ids, modo) => servicio.borrarArtefactos(ids, modo, (r) => alm.comprobar(r)),
     ...(o.papelera ? { papelera: o.papelera } : {}),
     entorno: async () => entornoBase(await almacen.ajustes()),
@@ -137,7 +137,7 @@ export function crearModuloCompilaciones(o: OpcionesModulo): ModuloCompilaciones
       const mantener = async (): Promise<void> => {
         const a = await almacen.ajustes()
         const periodo = a.limpiezaProgramada === 'diaria' ? 24 : a.limpiezaProgramada === 'semanal' ? 24 * 7 : 0
-        if (periodo && !servicio.hayActivas() && Date.now() - (a.ultimaLimpieza ?? 0) > periodo * 3600_000) {
+        if (periodo && Date.now() - (a.ultimaLimpieza ?? 0) > periodo * 3600_000 && !(await servicio.idsEnMarcha()).length) {
           await servicio.aplicarRetencion().catch(() => 0)
           const r = await alm.limpiar(['logs', 'trabajo', 'metro'], 'borrar', 'programada').catch(() => undefined)
           await almacen.guardarAjustes({ ultimaLimpieza: Date.now() })

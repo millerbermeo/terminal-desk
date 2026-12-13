@@ -56,6 +56,15 @@ function procesosPs(): Promise<InfoProceso[]> {
 
 export const listarProcesos = (): Promise<InfoProceso[]> => (WINDOWS ? Promise.resolve([]) : LINUX ? procesosLinux() : procesosPs())
 
+/** Un proceso vivo con su hora de inicio (para no confundir un PID reutilizado). En Windows no se sabe: `undefined`. */
+export async function identidad(pid: number = process.pid): Promise<ProcesoRegistrado | undefined> {
+  const p = (await listarProcesos()).find((x) => x.pid === pid)
+  return p ? { pid: p.pid, inicio: p.inicio } : undefined
+}
+
+/** ¿Sigue vivo ese mismo proceso? */
+export const sigueVivo = async (p: ProcesoRegistrado | undefined): Promise<boolean> => !!p && (await identidad(p.pid))?.inicio === p.inicio
+
 /** Descendientes (hijos, nietos…) de `raiz`, sin incluirla. */
 export function descendientes(lista: readonly InfoProceso[], raiz: number): InfoProceso[] {
   const hijos = new Map<number, InfoProceso[]>()

@@ -303,6 +303,96 @@ describe.skipIf(!LINUX)('servicio de compilaciones con eas falso', () => {
     expect(readFileSync(c.log, 'utf8')).toContain('restaurado antes de empezar')
   }, 40_000)
 
+  it('lo que se edite en eas.json mientras compila se conserva: solo se quita el perfil temporal', async () => {
+    variables('ok')
+    const original = readFileSync(join(APP, 'eas.json'), 'utf8')
+    const r = await servicio.iniciar(config, true)
+    if (!r.ok) throw new Error(r.motivo)
+    while (!readFileSync(join(APP, 'eas.json'), 'utf8').includes('__appbuild')) await new Promise((x) => setTimeout(x, 10))
+    const enMarcha = JSON.parse(readFileSync(join(APP, 'eas.json'), 'utf8'))
+    writeFileSync(join(APP, 'eas.json'), JSON.stringify({ ...enMarcha, build: { ...enMarcha.build, nuevo: { distribution: 'internal' } } }, null, 2))
+    const c = await esperarFin(r.compilacion.id)
+    expect(c.estado).toBe('exito')
+    const queda = JSON.parse(readFileSync(join(APP, 'eas.json'), 'utf8'))
+    expect(Object.keys(queda.build)).toEqual(['preview', 'production', 'nuevo'])
+    expect(existsSync(join(APP, 'eas.json.appbuild-bak'))).toBe(false)
+    expect(readFileSync(c.log, 'utf8')).toContain('cambió mientras compilaba')
+    writeFileSync(join(APP, 'eas.json'), original)
+  }, 40_000)
+
+  it('un respaldo viejo no pisa un eas.json que ya está bien (arreglado a mano después)', async () => {
+    const original = readFileSync(join(APP, 'eas.json'), 'utf8')
+    writeFileSync(join(APP, 'eas.json.appbuild-bak'), '{"build":{"viejo":{}}}')
+    const nuevo = new ServicioCompilaciones({ almacen, proyecto: async () => ({ ruta: PROYECTO, nombre: 'Proyecto' }), proyectos: async () => [{ id: 'p1', nombre: 'Proyecto', ruta: PROYECTO }], motores: {}, alEvento: () => undefined, alDatos: () => undefined })
+    await nuevo.arrancar()
+    expect(readFileSync(join(APP, 'eas.json'), 'utf8')).toBe(original)
+    variables('ok')
+    const r = await servicio.iniciar(config, true)
+    if (!r.ok) throw new Error(r.motivo)
+    expect((await esperarFin(r.compilacion.id)).estado).toBe('exito')
+    expect(readFileSync(join(APP, 'eas.json'), 'utf8')).toBe(original)
+  }, 40_000)
+
+  it.skipIf(!LINUX)('abrir otro Odesk con una compilación en marcha en el primero no se la corta ni toca lo suyo', async () => {
+    variables('lento')
+    const antes = sha(join(APP, 'eas.json'))
+    const diario = new Diario(join(RAIZ, 'cache', 'en-curso'))
+    const r = await servicio.iniciar(config, true)
+    if (!r.ok) throw new Error(r.motivo)
+    const id = r.compilacion.id
+    const cola = await servicio.iniciar(config, true)
+    if (!cola.ok) throw new Error(cola.motivo)
+    while (!existsSync(join(INFORME, 'daemon.pid')) || !(await diario.todas()).some((x) => x.id === id && x.easJson)) await new Promise((x) => setTimeout(x, 50))
+    // El dueño de esas compilaciones es otro proceso que sigue vivo (aquí, el que lanzó estos tests).
+    const { identidad } = await import('../src/main/compilaciones/procesos')
+    const dueno = (await identidad(process.ppid))!
+    for (const en of await diario.todas()) await diario.guardar({ ...en, dueno })
+    const otro = new ServicioCompilaciones({ almacen, proyecto: async () => ({ ruta: PROYECTO, nombre: 'Proyecto' }), proyectos: async () => [{ id: 'p1', nombre: 'Proyecto', ruta: PROYECTO }], motores: { 'eas-local': motorEasLocal }, alEvento: () => undefined, alDatos: () => undefined, so: 'linux' })
+    const a = await otro.arrancar()
+    expect(a).toEqual({ restaurados: [], interrumpidas: 0 })
+    expect(existsSync(join(RAIZ, 'cache', id))).toBe(true)
+    expect(readFileSync(join(APP, 'eas.json'), 'utf8')).toContain('__appbuild')
+    expect((await servicio.estado()).find((x) => x.id === id)?.estado).toBe('compilando')
+    expect(await otro.idsEnMarcha()).toContain(id) // sus cachés y su carpeta tampoco se limpian
+    // y el segundo no compila encima la misma app
+    const rr = await otro.iniciar(config, true)
+    if (!rr.ok) throw new Error(rr.motivo)
+    while ((await otro.estado()).length) await new Promise((x) => setTimeout(x, 50))
+    expect((await otro.historial()).find((x) => x.id === rr.compilacion.id)?.error?.resumen).toMatch(/Otro Odesk abierto está compilando/)
+    await servicio.cancelar(cola.compilacion.id)
+    await servicio.cancelar(id)
+    await esperarFin(id)
+    expect(sha(join(APP, 'eas.json'))).toBe(antes)
+    expect(await diario.todas()).toEqual([])
+    variables('ok')
+  }, 60_000)
+
+  it('fijar una compilación en marcha sigue fijada al terminar', async () => {
+    variables('ok')
+    const r = await servicio.iniciar(config, true)
+    if (!r.ok) throw new Error(r.motivo)
+    await servicio.fijar(r.compilacion.id, true)
+    expect((await esperarFin(r.compilacion.id)).fijada).toBe(true)
+  }, 40_000)
+
+  it('un archivo de datos dañado no se pisa: se aparta y se empieza de cero', async () => {
+    const dir = join(RAIZ, 'datos-danados')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'keystores.json'), '[{"id":"k1","nombre":"Mi llave", ')
+    const a = new AlmacenCompilaciones(dir, { carpetaArtefactos: join(RAIZ, 'x'), carpetaTrabajo: join(RAIZ, 'y') })
+    await a.guardarKeystore({ nombre: 'Nueva', ruta: '/x.jks', alias: 'a' })
+    const aparte = readdirSync(dir).find((f) => f.startsWith('keystores.json.danado-'))!
+    expect(readFileSync(join(dir, aparte), 'utf8')).toContain('Mi llave')
+    // dos Odesk abiertos comparten el historial: uno no borra lo que guardó el otro
+    const b = new AlmacenCompilaciones(dir, { carpetaArtefactos: join(RAIZ, 'x'), carpetaTrabajo: join(RAIZ, 'y') })
+    const c = (id: string): Compilacion => ({ id, config, proyectoNombre: 'P', appNombre: 'a', estado: 'exito', fases: [], creada: Number(id), log: 'x' })
+    await a.guardarCompilacion(c('1'))
+    expect((await b.historial()).length).toBe(1)
+    await a.guardarCompilacion(c('2'))
+    await b.guardarCompilacion(c('3'))
+    expect((await a.historial()).map((x) => x.id)).toEqual(['3', '2', '1'])
+  })
+
   it('emite eventos de estado y deja el historial con versión y duración', async () => {
     expect(eventos.some((e) => e.tipo === 'compilacion' && e.compilacion.estado === 'compilando')).toBe(true)
     const h = await servicio.historial('p1')
@@ -314,6 +404,18 @@ describe.skipIf(!LINUX)('servicio de compilaciones con eas falso', () => {
 })
 
 describe('secretos en la terminal y el log', () => {
+  it.skipIf(!LINUX)('un secreto que llega partido en dos trozos también se tapa', async () => {
+    const { TerminalCompilacion } = await import('../src/main/compilaciones/terminal')
+    const ruta = join(RAIZ, 'partido.log')
+    const vistos: string[] = []
+    const t = new TerminalCompilacion(ruta, { onDatos: (d) => vistos.push(d) })
+    await t.abrir(['claveDelKeystore99'])
+    await t.correr({ titulo: 'x', bin: '/bin/sh', args: ['-c', "printf 'a claveDel'; sleep 0.02; printf 'Keystore99 b clave'; sleep 0.3; printf 'ro c'"], cwd: RAIZ, env: { PATH: process.env.PATH } })
+    await t.cerrar()
+    expect(vistos.join('')).toMatch(/a \S{1,20} b clavero c/)
+    for (const x of [vistos.join(''), readFileSync(ruta, 'utf8')]) expect(x).not.toContain('claveDelKeystore99')
+  })
+
   it('tapa los valores conocidos y las credenciales con forma conocida (como las trazas)', async () => {
     const { TerminalCompilacion } = await import('../src/main/compilaciones/terminal')
     const ruta = join(RAIZ, 'secretos.log')

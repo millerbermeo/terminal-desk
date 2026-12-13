@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   AJUSTES_POR_DEFECTO,
@@ -46,7 +46,7 @@ const MAX_HISTORIAL = 500
  */
 export class AlmacenCompilaciones {
   private cola: Promise<unknown> = Promise.resolve()
-  private historialCache: Compilacion[] | undefined
+  private historialCache: { version: string; lista: Compilacion[] } | undefined
 
   constructor(
     private readonly dir: string,
@@ -60,10 +60,23 @@ export class AlmacenCompilaciones {
     return p
   }
 
+  /**
+   * Lo guardado, o `defecto` si aún no hay nada. Un archivo dañado se aparta (`<nombre>.danado-<fecha>`) en vez de pisarlo al guardar, y
+   * si no se puede leer por otra causa se lanza: darlo por vacío borraba los keystores con sus contraseñas en el siguiente guardado.
+   */
   private async leer<T>(nombre: string, defecto: T): Promise<T> {
+    const ruta = join(this.dir, nombre)
+    let texto: string
     try {
-      return JSON.parse(await readFile(join(this.dir, nombre), 'utf8')) as T
+      texto = await readFile(ruta, 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return defecto
+      throw err
+    }
+    try {
+      return JSON.parse(texto) as T
     } catch {
+      await rename(ruta, `${ruta}.danado-${Date.now()}`).catch(() => undefined)
       return defecto
     }
   }
@@ -93,9 +106,12 @@ export class AlmacenCompilaciones {
 
   // ── Historial ──
 
+  /** Se vuelve a leer si cambió en disco: otro Odesk abierto escribe en el mismo archivo. */
   async historial(): Promise<Compilacion[]> {
-    this.historialCache ??= (await this.leer<Compilacion[]>('historial.json', [])).filter((c) => c && typeof c.id === 'string')
-    return this.historialCache
+    const s = await stat(join(this.dir, 'historial.json'), { bigint: true }).catch(() => undefined)
+    const version = s ? `${s.ino}:${s.mtimeNs}` : ''
+    if (this.historialCache?.version !== version) this.historialCache = { version, lista: (await this.leer<Compilacion[]>('historial.json', [])).filter((c) => c && typeof c.id === 'string') }
+    return this.historialCache.lista
   }
 
   /** Inserta o reemplaza (por id) y recorta a las 500 más recientes. */
@@ -107,15 +123,13 @@ export class AlmacenCompilaciones {
       delete limpia.ptyViva
       if (i >= 0) lista[i] = limpia
       else lista.unshift(limpia)
-      this.historialCache = lista.sort((a, b) => b.creada - a.creada).slice(0, MAX_HISTORIAL)
-      await this.escribir('historial.json', this.historialCache)
+      await this.escribir('historial.json', lista.sort((a, b) => b.creada - a.creada).slice(0, MAX_HISTORIAL))
     })
   }
 
   quitarCompilaciones(ids: readonly string[]): Promise<void> {
     return this.enCola(async () => {
-      this.historialCache = (await this.historial()).filter((c) => !ids.includes(c.id))
-      await this.escribir('historial.json', this.historialCache)
+      await this.escribir('historial.json', (await this.historial()).filter((c) => !ids.includes(c.id)))
     })
   }
 

@@ -55,6 +55,11 @@ programas se lanzan directos, sin shell, con el entorno del shell de login: `pla
 verificado con SHA-256), se matan los procesos registrados (PID + hora de inicio y, en Linux, la marca en su entorno: nunca ajenos), se
 borra la carpeta de trabajo, se quita el diario, se guarda el historial, se aplica la retención y se avisa.
 
+**Editar `eas.json` mientras compila** está permitido: al terminar se conserva la edición y solo se quita `__appbuild` (si quedó ilegible,
+se guarda al lado como `eas.json.editado-<fecha>` y vuelve el original). **Dos Odesk abiertos** (el instalado y `pnpm dev`) comparten datos
+y carpeta de trabajo: cada entrada del diario lleva el proceso que la lleva (`dueno`), así el segundo no recupera ni limpia lo que sigue
+compilando el primero, y si se le pide la misma app dice que espere.
+
 **Memoria y disco**: todo lo temporal va a la carpeta de trabajo (`EAS_LOCAL_BUILD_WORKINGDIR`, `TMPDIR`/`TMP`/`TEMP`,
 `JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=… -XX:-UsePerfData` para que ninguna JVM escriba en `/tmp`); nunca se usa una carpeta en tmpfs.
 Memoria de Gradle por `GRADLE_OPTS` (`-Dorg.gradle.jvmargs`, `-Dorg.gradle.daemon=false`, workers). Recargar o cerrar la ventana no mata

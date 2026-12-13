@@ -30,17 +30,17 @@ export async function prepararPerfilEas(ctx: ContextoMotor): Promise<void> {
   for (const a of r.avisos) ctx.terminal.linea(`Aviso: ${a.texto}`)
   const t = await escribirTemporal(ruta, textoEasJson(r.easJson))
   temporales.set(ctx, t)
-  await ctx.diario({ easJson: { ruta: t.ruta, respaldo: t.respaldo, hash: t.hash } })
+  await ctx.diario({ easJson: { ruta: t.ruta, respaldo: t.respaldo, hash: t.hash, temporal: t.temporal! } })
   ctx.terminal.linea(`Perfil temporal ${PERFIL_TEMPORAL} escrito en eas.json (base «${ctx.perfilBase}»); se restaura al terminar.`)
 }
 
 export async function restaurarPerfilEas(ctx: ContextoMotor): Promise<void> {
   const t = temporales.get(ctx)
   if (!t) return
-  temporales.delete(ctx)
   try {
-    const h = await restaurar(t)
-    ctx.terminal.linea(`eas.json restaurado: idéntico al original (sha256 ${h.slice(0, 12)}…).`, 'ok')
+    const r = await restaurar(t)
+    temporales.delete(ctx) // solo si salió bien: `limpiar` lo vuelve a intentar (EAS nube restaura antes de terminar)
+    ctx.terminal.linea(r.editado ? 'eas.json cambió mientras compilaba: se conservan esos cambios y solo se quitó el perfil temporal.' : `eas.json restaurado: idéntico al original (sha256 ${r.hash.slice(0, 12)}…).`, 'ok')
     await ctx.diario({ easJson: undefined })
   } catch (err) {
     ctx.terminal.linea((err as Error).message, 'error')

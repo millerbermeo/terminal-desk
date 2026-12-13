@@ -53,9 +53,9 @@ import { analizarErrores, avanzarFase, faseDeLinea, resumenError, sinAnsi } from
 import { aBorrarPorRetencion } from '@shared/compilaciones-almacen'
 import type { AlmacenCompilaciones } from './almacen'
 import { carpetaDeApp, detectarApps, ignoradoPorGit, infoGit, infoVersion } from './detectar'
-import { Diario, restaurar, rutaRespaldo, type EntradaDiario } from './eas-json'
+import { Diario, restaurar, restaurarRespaldoHuerfano, rutaRespaldo, type EntradaDiario } from './eas-json'
 import { discoLibre, enRam, entornoBase, ramDisponible, variablesCompilacion } from './entorno'
-import { descendientes, listarProcesos, matarArbol, type ProcesoRegistrado } from './procesos'
+import { descendientes, identidad, listarProcesos, matarArbol, sigueVivo, type ProcesoRegistrado } from './procesos'
 import { finalDelArchivo, TerminalCompilacion } from './terminal'
 import { ErrorCompilacion, type ContextoMotor, type MotorCompilacion } from './motores/tipos'
 
@@ -128,6 +128,7 @@ export class ServicioCompilaciones {
   private appsCache = new Map<string, { t: number; apps: AppDetectada[] }>()
   private versionCache = new Map<string, { t: number; v: Awaited<ReturnType<typeof infoVersion>> }>()
   private diario: Diario | undefined
+  private yo: Promise<ProcesoRegistrado | undefined> | undefined
   private cerrando = false
 
   constructor(private readonly d: DepsCompilaciones) {}
@@ -143,6 +144,18 @@ export class ServicioCompilaciones {
   private async diarioDe(): Promise<Diario> {
     this.diario ??= new Diario(join((await this.ajustes()).carpetaTrabajo, 'en-curso'))
     return this.diario
+  }
+
+  private async entradaDe(c: Compilacion, a: AjustesCompilaciones): Promise<EntradaDiario> {
+    const dueno = await (this.yo ??= identidad())
+    return { id: c.id, proyectoId: c.config.proyectoId, inicio: Date.now(), carpetaTrabajo: join(a.carpetaTrabajo, c.id), procesos: [], ...(dueno ? { dueno } : {}) }
+  }
+
+  /** Compilaciones (en cola o en marcha) que lleva OTRO Odesk abierto: el instalado y `pnpm dev` comparten datos y carpeta de trabajo. */
+  private async deOtros(): Promise<EntradaDiario[]> {
+    const salida: EntradaDiario[] = []
+    for (const en of await (await this.diarioDe()).todas()) if (!this.activas.has(en.id) && (await sigueVivo(en.dueno))) salida.push(en)
+    return salida
   }
 
   // ───────────────────────────── Detección y opciones ─────────────────────────────
@@ -310,6 +323,7 @@ export class ServicioCompilaciones {
     const terminal = new TerminalCompilacion(c.log, { onDatos: (datos, fin) => this.alDatos(id, datos, fin) })
     this.activas.set(id, { c, terminal, abortar: new AbortController(), procesos: [], resto: '', oyentes: new Set() })
     this.cola.push(id)
+    await (await this.diarioDe()).guardar(await this.entradaDe(c, a)).catch(() => undefined) // ya en cola: otro Odesk que se abra no la da por interrumpida
     await this.d.almacen.recordarUltima(config)
     await this.guardar(c)
     void this.bombear()
@@ -385,7 +399,7 @@ export class ServicioCompilaciones {
     const a = await this.ajustes()
     const trabajo = join(a.carpetaTrabajo, c.id)
     const diario = await this.diarioDe()
-    let entradaDiario: EntradaDiario = { id: c.id, proyectoId: c.config.proyectoId, inicio: Date.now(), carpetaTrabajo: trabajo, procesos: [] }
+    let entradaDiario = await this.entradaDe(c, a)
     const anotar = async (cambio: Partial<EntradaDiario>): Promise<void> => {
       entradaDiario = { ...entradaDiario, ...cambio, procesos: e.procesos }
       if ('easJson' in cambio && !cambio.easJson) delete entradaDiario.easJson
@@ -398,10 +412,12 @@ export class ServicioCompilaciones {
       await terminal.abrir(pr.secretos)
       terminal.linea(`Compilación ${c.appNombre} · ${c.config.plataforma} · ${c.config.motor} · entorno ${pr.entorno.nombre} · ${c.config.formato}${c.config.variante === 'debug' ? ' (debug)' : ''}`)
       if (await enRam(trabajo)) throw new ErrorCompilacion('La carpeta de trabajo está en RAM (tmpfs): no se compila ahí.', 'config')
+      const { carpetaApp } = pr
+      if ((await this.deOtros()).some((x) => x.app === carpetaApp)) throw new ErrorCompilacion('Otro Odesk abierto está compilando esta app (usan el mismo eas.json). Espera a que termine y vuelve a compilar.', 'config')
+      await anotar({ app: carpetaApp })
       const tmp = join(trabajo, 'tmp')
       const salida = join(trabajo, 'salida')
       await Promise.all([mkdir(tmp, { recursive: true }), mkdir(join(trabajo, 'eas'), { recursive: true }), mkdir(salida, { recursive: true })])
-      await anotar({})
       terminal.linea(`Carpeta de trabajo (en disco, se borra al terminar): ${trabajo}`)
       const git = await infoGit(pr.carpetaApp)
       if (git) c.git = git
@@ -536,7 +552,9 @@ export class ServicioCompilaciones {
   /** Mueve el artefacto a `<artefactos>/<app>/<plataforma>/<nombre>` (rename si es el mismo disco; si no, copia y borra). */
   private async guardarArtefacto(c: Compilacion, pr: Preparado, crudo: string, a: AjustesCompilaciones): Promise<void> {
     const relativa = rutaArtefacto({ app: pr.app.nombre, plataforma: c.config.plataforma, entorno: c.config.entorno, formato: c.config.formato, ...(c.version ? { version: c.version } : {}), ...(c.config.variante ? { variante: c.config.variante } : {}), fecha: new Date() })
-    const destino = join(a.carpetaArtefactos, ...relativa.split('/'))
+    const base = join(a.carpetaArtefactos, ...relativa.split('/'))
+    let destino = base
+    for (let i = 2; existsSync(destino); i++) destino = base.replace(/(\.[^./\\]+)$/, `-${i}$1`) // dos del mismo minuto: ninguna pisa a la otra
     await mkdir(dirname(destino), { recursive: true })
     try {
       await rename(crudo, destino)
@@ -635,6 +653,7 @@ export class ServicioCompilaciones {
     if (e.c.estado === 'en-cola') {
       this.cola = this.cola.filter((x) => x !== id)
       this.activas.delete(id)
+      await (await this.diarioDe()).quitar(id).catch(() => undefined)
       e.c.estado = 'cancelada'
       e.c.fin = Date.now()
       await this.guardar(e.c)
@@ -747,6 +766,8 @@ export class ServicioCompilaciones {
   async fijar(id: string, fijada: boolean): Promise<Compilacion> {
     const c = await this.compilacion(id)
     if (!c) throw new Error('No encuentro esa compilación.')
+    const enMarcha = this.activas.get(id)?.c
+    if (enMarcha) enMarcha.fijada = fijada // si no, al terminar se guardaba sin fijar
     const nueva: Compilacion = { ...c, fijada }
     if (!fijada) delete nueva.fijada
     await this.d.almacen.guardarCompilacion(nueva)
@@ -841,10 +862,13 @@ export class ServicioCompilaciones {
     const a = await this.ajustes()
     const diario = await this.diarioDe()
     const restaurados: string[] = []
+    const ajenas = await this.deOtros() // en marcha en otro Odesk abierto: ni se tocan ni cuentan como interrumpidas
+    const esAjena = (id: string): boolean => this.activas.has(id) || ajenas.some((x) => x.id === id)
     for (const en of await diario.todas()) {
+      if (esAjena(en.id)) continue
       if (en.easJson) {
         try {
-          await restaurar({ ruta: en.easJson.ruta, respaldo: en.easJson.respaldo, hash: en.easJson.hash })
+          await restaurar(en.easJson)
           restaurados.push(en.easJson.ruta)
         } catch {
           // Lo deja el respaldo en su sitio: el siguiente inicio de una compilación de esa app lo restaura.
@@ -856,11 +880,11 @@ export class ServicioCompilaciones {
     }
     // Restos de carpetas de trabajo sin diario (p. ej. de un cierre a mitad de borrado).
     for (const d of await readdir(a.carpetaTrabajo, { withFileTypes: true }).catch(() => [])) {
-      if (d.isDirectory() && /^[0-9a-f-]{36}$/.test(d.name) && !this.activas.has(d.name)) await rm(join(a.carpetaTrabajo, d.name), { recursive: true, force: true }).catch(() => undefined)
+      if (d.isDirectory() && /^[0-9a-f-]{36}$/.test(d.name) && !esAjena(d.name)) await rm(join(a.carpetaTrabajo, d.name), { recursive: true, force: true }).catch(() => undefined)
     }
     let interrumpidas = 0
     for (const c of await this.d.almacen.historial()) {
-      if (!esActiva(c.estado) || this.activas.has(c.id)) continue
+      if (!esActiva(c.estado) || esAjena(c.id)) continue
       interrumpidas++
       await this.d.almacen.guardarCompilacion({ ...c, estado: 'error', fin: c.fin ?? Date.now(), error: { resumen: 'Odesk se cerró durante la compilación. eas.json se restauró y la carpeta de trabajo se limpió al volver a abrir.', diagnosticos: [] } })
     }
@@ -872,14 +896,8 @@ export class ServicioCompilaciones {
       const p = proyectos.find((x) => x.id === proyectoId)
       if (!p) continue
       const easJson = join(p.ruta, app, 'eas.json')
-      if (!existsSync(rutaRespaldo(easJson)) || (await carpetaEnUso(join(p.ruta, app)))) continue
-      const datos = await readFile(rutaRespaldo(easJson)).catch(() => undefined)
-      if (!datos) continue
-      await writeFile(easJson, datos)
-      if ((await readFile(easJson)).equals(datos)) {
-        await rm(rutaRespaldo(easJson), { force: true })
-        restaurados.push(easJson)
-      }
+      if (!existsSync(rutaRespaldo(easJson)) || ajenas.some((x) => x.app === carpetaDeApp(p.ruta, app)) || (await carpetaEnUso(join(p.ruta, app)))) continue
+      if (await restaurarRespaldoHuerfano(easJson).catch(() => false)) restaurados.push(easJson)
     }
     return { restaurados, interrumpidas }
   }
@@ -891,19 +909,17 @@ export class ServicioCompilaciones {
     for (const e of vivas) {
       if (e.c.estado === 'en-cola') {
         this.activas.delete(e.c.id)
+        await (await this.diarioDe()).quitar(e.c.id).catch(() => undefined)
         await this.d.almacen.guardarCompilacion({ ...e.c, estado: 'cancelada', fin: Date.now() }).catch(() => undefined)
       } else void this.cancelar(e.c.id)
     }
     await Promise.race([Promise.all(vivas.map((e) => e.trabajo).filter(Boolean)), new Promise((r) => setTimeout(r, maxMs))])
   }
 
-  /** Ids de las compilaciones en marcha (no en cola). */
-  idsActivos(): string[] {
-    return [...this.activas.values()].filter((e) => e.c.estado !== 'en-cola').map((e) => e.c.id)
-  }
-
-  hayActivas(): boolean {
-    return [...this.activas.values()].some((e) => e.c.estado !== 'en-cola')
+  /** Ids de las compilaciones en marcha (no en cola), también las de otro Odesk abierto: su carpeta y sus cachés no se limpian. */
+  async idsEnMarcha(): Promise<string[]> {
+    const otras = (await this.deOtros()).filter((x) => x.app).map((x) => x.id)
+    return [...[...this.activas.values()].filter((e) => e.c.estado !== 'en-cola').map((e) => e.c.id), ...otras]
   }
 }
 

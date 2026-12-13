@@ -153,9 +153,10 @@ export class ServicioDispositivos {
       // Sin el nombre del paquete: un intento de instalación lo dice en su error de firma.
       paquete = paqueteDeError((await correr(adb, ['-s', serie, 'install', '-r', apk], env, 5 * 60_000)).salida)
     }
-    if (desinstalarAntes) {
-      if (!paquete) return { ok: false, mensaje: 'No sé el nombre del paquete para desinstalar la versión anterior.' }
-      await correr(adb, ['-s', serie, 'uninstall', paquete], env, 60_000)
+    if (desinstalarAntes && !paquete) return { ok: false, mensaje: 'No sé el nombre del paquete para desinstalar la versión anterior.' }
+    // Justo antes de instalar: si faltaba Java o bundletool fallaba, el teléfono se quedaba sin la app.
+    const desinstalar = async (): Promise<void> => {
+      if (desinstalarAntes) await correr(adb, ['-s', serie, 'uninstall', paquete!], env, 60_000)
     }
     let r: Salida
     if (c.config.formato === 'aab') {
@@ -171,11 +172,15 @@ export class ServicioDispositivos {
       try {
         const apks = join(tmp, 'app.apks')
         r = await correr(java, ['-jar', jar, 'build-apks', `--bundle=${apk}`, `--output=${apks}`, '--connected-device', `--device-id=${serie}`, `--adb=${adb}`, '--overwrite'], env, 10 * 60_000)
+        if (r.codigo === 0) await desinstalar()
         if (r.codigo === 0) r = await correr(java, ['-jar', jar, 'install-apks', `--apks=${apks}`, `--device-id=${serie}`, `--adb=${adb}`], env, 10 * 60_000)
       } finally {
         await rm(tmp, { recursive: true, force: true })
       }
-    } else r = await correr(adb, ['-s', serie, 'install', '-r', apk], env, 5 * 60_000)
+    } else {
+      await desinstalar()
+      r = await correr(adb, ['-s', serie, 'install', '-r', apk], env, 5 * 60_000)
+    }
     if (r.codigo !== 0 || /Failure \[|INSTALL_FAILED/.test(r.salida)) {
       paquete ??= paqueteDeError(r.salida)
       if (/INSTALL_FAILED_UPDATE_INCOMPATIBLE|signatures do not match/i.test(r.salida))

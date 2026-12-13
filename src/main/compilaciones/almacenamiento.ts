@@ -19,7 +19,7 @@ export interface DepsAlmacenamiento {
   /** Keystores guardados (nunca se borran). */
   keystores(): Promise<string[]>
   /** Ids de las compilaciones en marcha: mientras haya alguna no se tocan cachés de Gradle ni Metro, y nunca su carpeta de trabajo. */
-  activas(): string[]
+  activas(): string[] | Promise<string[]>
   borrarArtefactos(ids: string[], modo: 'papelera' | 'borrar'): Promise<ResultadoLimpieza>
   papelera?(ruta: string): Promise<void>
   /** Entorno del usuario (para `pnpm store path`, `yarn cache dir`…). */
@@ -139,8 +139,9 @@ export class ServicioAlmacenamiento {
       }
       case 'trabajo': {
         const salida: ElementoLimpieza[] = []
+        const activas = await this.d.activas()
         for (const f of await readdir(a.carpetaTrabajo).catch(() => [] as string[])) {
-          if (f === 'en-curso' || f === 'herramientas' || this.d.activas().includes(f)) continue
+          if (f === 'en-curso' || f === 'herramientas' || activas.includes(f)) continue
           salida.push(el(join(a.carpetaTrabajo, f), 'Resto de una compilación interrumpida'))
         }
         // Restos de compilaciones locales antiguas (appbuild / eas --local con su directorio por defecto).
@@ -327,7 +328,7 @@ export class ServicioAlmacenamiento {
   async limpiar(categorias: IdCategoria[], modo: 'papelera' | 'borrar', origen = 'interfaz'): Promise<ResultadoLimpieza> {
     const r: ResultadoLimpieza = { liberado: 0, borrados: [], errores: [] }
     const ocupadas: IdCategoria[] = ['trabajo', 'gradle-caches', 'gradle-daemon', 'gradle-wrapper', 'metro', 'proyectos-android', 'android-build-cache']
-    if (this.d.activas().length && categorias.some((c) => ocupadas.includes(c) && c !== 'trabajo')) {
+    if ((await this.d.activas()).length && categorias.some((c) => ocupadas.includes(c) && c !== 'trabajo')) {
       r.errores.push('Hay una compilación en marcha: las cachés que está usando (Gradle, Metro, trabajo) se limpian cuando termine.')
       categorias = categorias.filter((c) => !ocupadas.includes(c) || c === 'trabajo')
     }

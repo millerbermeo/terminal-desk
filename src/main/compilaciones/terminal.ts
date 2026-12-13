@@ -9,6 +9,17 @@ import { buscarEnPath, prepararComando } from '../plataforma'
 /** Lo que se guarda en memoria de cada compilación (como el historial de `GestorTerminales`); el log completo va a disco. */
 export const LIMITE_MEMORIA = 512 * 1024
 
+const RETENER_MS = 100
+
+/** Cuántos caracteres del final de `texto` son el comienzo de algún secreto (0 = ninguno). */
+export function inicioDeSecreto(texto: string, secretos: readonly string[]): number {
+  let max = 0
+  for (const s of secretos) {
+    for (let n = Math.min(s.length - 1, texto.length); n > max; n--) if (texto[texto.length - n] === s[0] && texto.endsWith(s.slice(0, n))) max = n
+  }
+  return max
+}
+
 export interface PasoPty {
   /** Texto que se muestra antes de lanzarlo («› Instalando dependencias…»). */
   titulo: string
@@ -37,6 +48,9 @@ export class TerminalCompilacion {
   private rows = 30
   private secretos: string[] = []
   private finLinea = true
+  /** Final de la salida que puede ser el principio de un secreto partido en dos trozos: espera un poco al siguiente. */
+  private retenido = ''
+  private soltar: NodeJS.Timeout | undefined
 
   constructor(
     private readonly rutaLog: string,
@@ -64,8 +78,25 @@ export class TerminalCompilacion {
 
   /** Escribe una línea propia de Odesk (en cian) en la terminal y en el log. */
   linea(texto: string, tono: 'info' | 'ok' | 'error' = 'info'): void {
+    this.vaciarRetenido()
     const color = tono === 'ok' ? '32' : tono === 'error' ? '31' : '36'
     this.emitir(`${this.finLinea ? '' : '\r\n'}\x1b[${color}m› ${texto}\x1b[0m\r\n`)
+  }
+
+  private recibir(datos: string): void {
+    clearTimeout(this.soltar)
+    const texto = this.retenido + datos
+    const n = inicioDeSecreto(texto, this.secretos)
+    this.retenido = n ? texto.slice(-n) : ''
+    if (texto.length > n) this.emitir(n ? texto.slice(0, -n) : texto)
+    if (n) this.soltar = setTimeout(() => this.vaciarRetenido(), RETENER_MS)
+  }
+
+  private vaciarRetenido(): void {
+    clearTimeout(this.soltar)
+    const t = this.retenido
+    this.retenido = ''
+    if (t) this.emitir(t)
   }
 
   private emitir(bruto: string): void {
@@ -103,8 +134,9 @@ export class TerminalCompilacion {
         return
       }
       this.actual = proc
-      proc.onData((d) => this.emitir(d))
+      proc.onData((d) => this.recibir(d))
       proc.onExit(({ exitCode }) => {
+        this.vaciarRetenido()
         if (this.actual === proc) this.actual = undefined
         resolver(exitCode)
       })
