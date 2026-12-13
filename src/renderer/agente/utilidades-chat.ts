@@ -1,4 +1,4 @@
-import type { EventoAgente } from '@shared/core/agente'
+import type { EventoAgente, Uso } from '@shared/core/agente'
 import type { TurnoGuardado } from '@shared/core/sesion'
 import { compararTextos } from '@shared/diff'
 
@@ -365,4 +365,55 @@ export function editableHasta(
   if (!esUltimoMensaje || t.modo !== 'chat' || t.lateral || t.heredado || t.descartado || !t.inicio || !t.prompt.trim()) return undefined
   const hasta = t.inicio + LIMITE_EDICION_MS
   return hasta > ahora ? hasta : undefined
+}
+
+/**
+ * Pie de una respuesta terminada: «asistente · 2 pasos · 60.373 tokens (505 nuevos · 59.868 de caché)». Sin pasos o sin consumo
+ * informado (una pregunta lateral por `side_question`: el CLI no da su uso) se omite esa parte en vez de decir «0 tokens».
+ */
+export function pieUso(agente: string, pasos: number, uso: Uso): string {
+  const total = uso.tokensEntrada + uso.tokensSalida
+  const partes = [agente]
+  if (pasos > 0) partes.push(`${pasos} ${pasos === 1 ? 'paso' : 'pasos'}`)
+  if (total > 0) partes.push(`${total.toLocaleString()} tokens` + (uso.tokensCache ? ` (${(total - uso.tokensCache).toLocaleString()} nuevos · ${uso.tokensCache.toLocaleString()} de caché)` : ''))
+  return partes.join(' · ')
+}
+
+/** Turnos que se llevan a una rama desde el índice `i` (incluido): sin preguntas laterales, descartados ni lo que sigue en curso. */
+export function turnosParaRama<T extends Pick<TurnoBasico, 'estado'> & { lateral?: boolean; descartado?: boolean }>(turnos: readonly T[], i: number): T[] {
+  return turnos.slice(0, i + 1).filter((t) => !t.lateral && !t.descartado && t.estado !== 'en_curso')
+}
+
+/** Texto del aviso antes de ramificar. */
+export function textoRamificar(n: number): string {
+  return `Se abre otra conversación con ${n === 1 ? 'el primer mensaje' : `los ${n} primeros mensajes`}. Esta queda intacta en el historial.\n\nEl Asistente recibe un resumen de lo anterior con tu primer mensaje en la rama.`
+}
+
+/** Título de la rama: el primer mensaje en una línea, con «…» si se corta. */
+export function tituloRama(prompt: string, max = 60): string {
+  const t = prompt.replace(/\s+/g, ' ').trim() || 'conversación'
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t
+}
+
+/**
+ * «Deshacer todo» desde el turno `i` devuelve los archivos a como estaban antes de él: quedan deshechos ese turno y todos los
+ * posteriores del hilo (no las preguntas laterales, lo heredado de otra conversación ni lo que sigue en curso).
+ */
+export function marcarDeshechosDesde<T extends Pick<TurnoBasico, 'estado'> & { lateral?: boolean; heredado?: boolean; archivosDeshechos?: boolean }>(turnos: readonly T[], i: number): T[] {
+  return turnos.map((t, j) => (j >= i && !t.lateral && !t.heredado && t.estado !== 'en_curso' && !t.archivosDeshechos ? { ...t, archivosDeshechos: true } : t))
+}
+
+/** Texto del chat vacío: dice lo que hará el Asistente con la configuración actual (autonomía, modelo, si hay «Flujo»). */
+export function textoBienvenida(o: { autonomia: 'preguntar' | 'ediciones' | 'autonomo'; modeloAuto: boolean; flujo: boolean }): string {
+  const partes = ['Elige un proyecto y pregunta.']
+  if (o.modeloAuto) partes.push('El router escoge el modelo según la complejidad.')
+  partes.push(
+    o.autonomia === 'preguntar'
+      ? 'Escribir archivos o ejecutar comandos te pide confirmación.'
+      : o.autonomia === 'ediciones'
+        ? 'Edita archivos sin preguntar; los comandos que cambian algo te piden confirmación.'
+        : 'Edita y ejecuta sin pedir confirmación (lo catastrófico se bloquea igual).'
+  )
+  if (o.flujo) partes.push('«Flujo» planifica, te pide aprobar el plan, genera en una rama aislada, verifica y te pide aceptar el resultado.')
+  return partes.join(' ')
 }

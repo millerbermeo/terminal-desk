@@ -2,7 +2,7 @@ import { entradaParaCli } from '@shared/core/comandos'
 import { CREDENCIALES_SIEMPRE_CONFIRMAN, sinValoresCredencial } from '@shared/credenciales-herramientas'
 import { execFile } from 'node:child_process'
 import { buscarEnPath, buscarHabitual, lanzar, WINDOWS } from '../plataforma'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { EventoAgente, ResultadoAgente } from '@shared/core/agente'
@@ -10,6 +10,7 @@ import type { InfoModelo } from '@shared/core/uso'
 import { HERRAMIENTAS_ODESK, PREFIJO_MCP } from '@shared/herramientas-odesk'
 import type { CuentaSuscripcion, EstadoCuenta, ProveedorModelo } from '@shared/core/cuenta'
 import type { ModoAutonomia } from '@shared/core/permisos'
+import { planClaudeMd } from './claude-md'
 import { aAcumulado, diferenciaUso, type AcumuladoModelo } from './consumo'
 import { confiarCarpeta } from './confianza'
 
@@ -134,15 +135,46 @@ async function correrCli(args: string[], opciones: { timeoutMs?: number; senal?:
 /** Modelo barato para resumir conversaciones y para las preguntas laterales. */
 export const MODELO_RESUMEN = 'haiku'
 
+let carpetaAleatoria: Promise<string> | undefined
+
+/**
+ * Carpeta vacía y propia (0700, en el temporal del sistema: fuera de HOME salvo en Windows) donde corren las consultas de una vuelta.
+ * En la carpeta del proyecto el CLI cargaba su CLAUDE.md, sus ajustes y sus ganchos: medido, un título costaba 58.874 tokens de
+ * entrada en vez de 5.119. Una fija por usuario (no se acumulan) que se rehace si el sistema limpia el temporal; si otro usuario
+ * la creó antes (el temporal es compartido), una con nombre aleatorio para esta ejecución de la app.
+ */
+async function carpetaNeutra(): Promise<string> {
+  const uid = process.getuid?.()
+  const fija = join(tmpdir(), `odesk-consultas-${uid ?? 'usuario'}`)
+  try {
+    await mkdir(fija, { recursive: true, mode: 0o700 })
+    const s = await lstat(fija)
+    if (s.isDirectory() && (uid === undefined || (s.uid === uid && (s.mode & 0o077) === 0))) return fija
+  } catch {
+    // sigue con la aleatoria
+  }
+  carpetaAleatoria ??= mkdtemp(join(tmpdir(), 'odesk-consultas-'))
+  const ruta = await carpetaAleatoria.catch((e: unknown) => {
+    carpetaAleatoria = undefined
+    throw e
+  })
+  await mkdir(ruta, { recursive: true, mode: 0o700 })
+  return ruta
+}
+
 /**
  * Una consulta de una sola vuelta, sin herramientas, sin plugins ni conectores y sin guardar sesión (modelo barato). Sirve para
- * resumir una conversación antes de abrir una sesión nueva. Devuelve el texto y el consumo real por modelo (sesión nueva: no acumula).
+ * resumir una conversación antes de abrir una sesión nueva, titular y clasificar. Solo recibe texto: corre en una carpeta neutra
+ * (`carpetaNeutra`), nunca en la del proyecto. Devuelve el texto y el consumo real por modelo (sesión nueva: no acumula).
  */
 export async function consultarCli(
   prompt: string,
   entrada: string,
-  opciones: { modelo?: string; carpeta?: string; cwd?: string; senal?: AbortSignal; timeoutMs?: number } = {}
+  opciones: { modelo?: string; carpeta?: string; senal?: AbortSignal; timeoutMs?: number } = {}
 ): Promise<{ texto: string; uso: UsoPorModelo[] }> {
+  const cwd = await carpetaNeutra()
+  // En Windows el temporal está bajo HOME y el CLI tomaría `~/.claude/CLAUDE.md` como CLAUDE.md de una carpeta padre.
+  const { excluir } = await planClaudeMd(cwd, { ...process.env, ODESK_CLAUDE_MD_MAX: '0' }, { sinMemoriaUsuario: true })
   const args = [
     '-p',
     '--output-format', 'json',
@@ -154,9 +186,10 @@ export async function consultarCli(
     '--disable-slash-commands',
     '--max-budget-usd', '1',
     '--exclude-dynamic-system-prompt-sections',
-    '--append-system-prompt', prompt
+    '--append-system-prompt', prompt,
+    ...(excluir.length ? ['--settings', JSON.stringify({ claudeMdExcludes: excluir })] : [])
   ]
-  const r = await correrCli(args, { timeoutMs: opciones.timeoutMs ?? 120_000, entrada, ...(opciones.carpeta ? { carpeta: opciones.carpeta } : {}), ...(opciones.cwd ? { cwd: opciones.cwd } : {}), ...(opciones.senal ? { senal: opciones.senal } : {}) })
+  const r = await correrCli(args, { timeoutMs: opciones.timeoutMs ?? 120_000, entrada, cwd, ...(opciones.carpeta ? { carpeta: opciones.carpeta } : {}), ...(opciones.senal ? { senal: opciones.senal } : {}) })
   const j = JSON.parse(r.salida.trim() || '{}') as { is_error?: boolean; result?: unknown; modelUsage?: Record<string, UsoModeloCli> }
   if (r.codigo !== 0 || j.is_error || typeof j.result !== 'string' || !j.result.trim()) throw new Error((r.error || String(j.result ?? 'sin respuesta')).trim().slice(-300))
   return { texto: j.result.trim(), uso: Object.entries(j.modelUsage ?? {}).map(([modelo, u]) => usoPorModelo(modelo, aAcumulado(u))) }
@@ -239,6 +272,8 @@ export class Preferencias {
 
 /** Conversación de la app -> sesión del CLI (para continuarla con `--resume`). */
 export class SesionesCli {
+  /** Escrituras en cola: varias conversaciones terminan a la vez y cada una lee, cambia y reescribe el mapa entero. */
+  private cola: Promise<unknown> = Promise.resolve()
   constructor(private readonly archivo: string) {}
 
   private async leer(): Promise<Record<string, string>> {
@@ -253,14 +288,30 @@ export class SesionesCli {
     return (await this.leer())[sesionId]
   }
 
-  async guardar(sesionId: string, claudeId: string): Promise<void> {
-    const datos = await this.leer()
-    if (datos[sesionId] === claudeId) return
-    datos[sesionId] = claudeId
-    await mkdir(join(this.archivo, '..'), { recursive: true })
-    const tmp = `${this.archivo}.tmp`
-    await writeFile(tmp, JSON.stringify(datos), { mode: 0o600 })
-    await rename(tmp, this.archivo)
+  guardar(sesionId: string, claudeId: string): Promise<void> {
+    return this.cambiar((datos) => {
+      if (datos[sesionId] === claudeId) return false
+      datos[sesionId] = claudeId
+      return true
+    })
+  }
+
+  /** La conversación se borró: su sesión del CLI ya no se reanudará. */
+  olvidar(sesionId: string): Promise<void> {
+    return this.cambiar((datos) => (sesionId in datos ? delete datos[sesionId] : false))
+  }
+
+  private cambiar(f: (datos: Record<string, string>) => boolean): Promise<void> {
+    const p = this.cola.then(async () => {
+      const datos = await this.leer()
+      if (!f(datos)) return
+      await mkdir(join(this.archivo, '..'), { recursive: true })
+      const tmp = `${this.archivo}.tmp`
+      await writeFile(tmp, JSON.stringify(datos), { mode: 0o600 })
+      await rename(tmp, this.archivo)
+    })
+    this.cola = p.catch(() => undefined)
+    return p
   }
 }
 

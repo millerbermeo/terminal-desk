@@ -70,7 +70,7 @@ export function resolverAliasSsh(host: string): Promise<string> {
 const sinSalto = (v: unknown, campo: string, max = 300): string => {
   const t = typeof v === 'string' ? v.trim() : ''
   if (!t) throw new Error(`Falta ${campo}.`)
-  if (t.length > max || /[\r\n\0]/.test(t)) throw new Error(`${campo[0]!.toUpperCase()}${campo.slice(1)} no válido.`)
+  if (t.length > max || /[\r\n\0]/.test(t)) throw new Error(`${campo[0]!.toUpperCase()}${campo.slice(1)} no es válid${campo.startsWith('la ') ? 'a' : 'o'}.`)
   return t
 }
 const textoLargo = (v: unknown, max = 60_000): string => (typeof v === 'string' ? v.slice(0, max) : '')

@@ -112,6 +112,36 @@ describe('proyecto local (en la cuenta, solo visible en este equipo)', () => {
   })
 })
 
+describe('copia de la carpeta de un proyecto que ya está en este equipo', () => {
+  it('no le quita el proyecto a su carpeta (un worktree o un segundo clon traen el mismo .odesk/project.json): error que sugiere «Cambiar carpeta»', async () => {
+    const original = join(casa, 'copia-orig')
+    await mkdir(original)
+    const r = await proyectos.agregarProyectos({ proyectos: [{ nombre: 'Con copia', ruta: original }] })
+    const id = r.datos.proyectos.find((p) => p.ruta === original)!.id
+    const copia = join(casa, 'copia-dos')
+    await mkdir(copia)
+    await vincularProyectoLocal(copia, id)
+    const c = await proyectos.agregarProyectos({ proyectos: [{ nombre: 'La copia', ruta: copia }] })
+    expect(c.errores[0]?.mensaje).toMatch(/Cambiar carpeta/)
+    expect(c.reanudados).toBeUndefined()
+    expect((await proyectos.leerProyectos()).proyectos.find((p) => p.id === id)?.ruta).toBe(original)
+  })
+  it('si la carpeta anterior ya no lo tiene enlazado (se movió o se borró), la nueva retoma el proyecto', async () => {
+    const original = join(casa, 'movida-orig')
+    await mkdir(original)
+    const r = await proyectos.agregarProyectos({ proyectos: [{ nombre: 'Movida', ruta: original }] })
+    const id = r.datos.proyectos.find((p) => p.ruta === original)!.id
+    const nueva = join(casa, 'movida-nueva')
+    await mkdir(nueva)
+    await vincularProyectoLocal(nueva, id)
+    execFileSync('rm', ['-rf', original]) // se movió a mano a otra carpeta
+    const c = await proyectos.agregarProyectos({ proyectos: [{ nombre: 'Movida', ruta: nueva }] })
+    expect(c.errores).toEqual([])
+    expect(c.reanudados).toEqual([id])
+    expect((await proyectos.leerProyectos()).proyectos.find((p) => p.id === id)?.ruta).toBe(nueva)
+  })
+})
+
 describe('nombres de proyecto únicos', () => {
   it('no deja crear un proyecto con el nombre de otro (sin importar mayúsculas) ni dos iguales en la misma solicitud', async () => {
     const a = join(casa, 'dup-a')
@@ -124,6 +154,16 @@ describe('nombres de proyecto únicos', () => {
     expect(igual.errores[0]?.mensaje).toMatch(/Ya existe un proyecto llamado/)
     const mismaSolicitud = await proyectos.agregarProyectos({ modo: 'local', proyectos: [{ nombre: 'Blog', ruta: b }, { nombre: 'blog', ruta: c }] })
     expect(mismaSolicitud.errores[0]?.mensaje).toMatch(/repetido en el formulario/)
+  })
+
+  it('un nombre o un grupo nuevo de más de 120 caracteres se rechaza en español antes de llegar al servidor', async () => {
+    const d = join(casa, 'largo')
+    await mkdir(d)
+    const largo = await proyectos.agregarProyectos({ proyectos: [{ nombre: 'x'.repeat(121), ruta: d }] })
+    expect(largo.errores[0]?.mensaje).toMatch(/demasiado largo \(máximo 120/)
+    const grupo = await proyectos.agregarProyectos({ grupoNuevo: 'g'.repeat(121), proyectos: [{ nombre: 'Corto', ruta: d }] })
+    expect(grupo.errores[0]?.mensaje).toMatch(/grupo .*demasiado largo/)
+    expect((await proyectos.leerProyectos()).proyectos.some((p) => p.ruta === d)).toBe(false)
   })
 
   it('renombrar: cambia el nombre (local y de la cuenta) y rechaza el de otro proyecto', async () => {

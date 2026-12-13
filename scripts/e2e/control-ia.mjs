@@ -11,12 +11,13 @@
  */
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as servidorTcp } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { borrarCarpeta, cerrarApp } from './comun.mjs'
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const RAIZ = join(tmpdir(), `odesk-e2e-control-${Date.now()}`)
@@ -140,10 +141,9 @@ const proc = spawn(ELECTRON, ['.', `--remote-debugging-port=${CDP}`], {
 const hijos = []
 async function limpiar() {
   for (const h of hijos) try { h.kill('SIGKILL') } catch { /* ya no está */ }
-  proc.kill('SIGTERM')
   api.close()
-  await dormir(1500)
-  if (!process.env.CONSERVAR) rmSync(RAIZ, { recursive: true, force: true })
+  await cerrarApp(proc)
+  if (!process.env.CONSERVAR) await borrarCarpeta(RAIZ)
 }
 process.on('SIGINT', () => void limpiar().then(() => process.exit(1)))
 

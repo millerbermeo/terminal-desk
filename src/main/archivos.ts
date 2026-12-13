@@ -1,5 +1,5 @@
 import { watch, type FSWatcher } from 'node:fs'
-import { chmod, cp, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, relative, sep } from 'node:path'
 import { LIMITES_EDITOR, type CambioArchivo, type EntradaArchivo, type MarcaGit, type ResultadoGuardar, type ResultadoImagen, type ResultadoLeer } from '@shared/archivos'
 import {
@@ -37,6 +37,19 @@ async function textoParaBuscar(abs: string): Promise<string | null> {
     return new TextDecoder('utf-8', { fatal: true }).decode(datos)
   } catch {
     return null
+  }
+}
+
+/** Si el archivo empieza por la marca BOM de UTF-8 (`TextDecoder` la quita al leer: hay que volver a ponerla al guardar). */
+async function empiezaConBom(abs: string): Promise<boolean> {
+  const f = await open(abs, 'r').catch(() => null)
+  if (!f) return false
+  try {
+    const b = Buffer.alloc(3)
+    const { bytesRead } = await f.read(b, 0, 3, 0)
+    return bytesRead === 3 && b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf
+  } finally {
+    await f.close()
   }
 }
 
@@ -150,13 +163,17 @@ export class GestorArchivos {
     if (actual && mtimeEsperado !== undefined && actual.mtimeMs > mtimeEsperado + 1) return { ok: false, motivo: 'conflicto', mtimeMs: actual.mtimeMs }
     if (actual && !actual.isFile()) return { ok: false, motivo: 'no-existe', mensaje: 'No es un archivo' }
     await this.anotar('antes', proyectoId, ruta) // por si el archivo cambió fuera de la app y aún no se había visto
-    await mkdir(dirname(abs), { recursive: true })
-    const tmp = join(dirname(abs), `.${basename(abs)}.${process.pid}.tmp`)
-    await writeFile(tmp, contenido, 'utf8')
+    // Un enlace simbólico se escribe en su destino (`rutaSegura` ya comprobó que está dentro del proyecto): el `rename` sobre
+    // el enlace lo sustituía por un archivo normal y el destino se quedaba sin el cambio.
+    const destino = actual ? await realpath(abs) : abs
+    const texto = actual && !contenido.startsWith('\uFEFF') && (await empiezaConBom(destino)) ? `\uFEFF${contenido}` : contenido
+    await mkdir(dirname(destino), { recursive: true })
+    const tmp = join(dirname(destino), `.${basename(destino)}.${process.pid}.tmp`)
+    await writeFile(tmp, texto, 'utf8')
     if (actual) await chmod(tmp, actual.mode & 0o777).catch(() => undefined) // conserva los permisos (p. ej. ejecutable)
-    await rename(tmp, abs)
+    await rename(tmp, destino)
     await this.anotar('despues', proyectoId, ruta)
-    return { ok: true, mtimeMs: (await stat(abs)).mtimeMs }
+    return { ok: true, mtimeMs: (await stat(destino)).mtimeMs }
   }
 
   async crear(proyectoId: string, ruta: string, tipo: 'archivo' | 'carpeta'): Promise<void> {
@@ -316,7 +333,12 @@ export class GestorArchivos {
   /** Marcas de git por ruta relativa (las carpetas sin seguimiento llevan la marca de la carpeta). Vacío si no es un repositorio. */
   async estadoGit(proyectoId: string): Promise<Record<string, MarcaGit>> {
     const raiz = await this.o.raiz(proyectoId)
-    const r = await git(raiz, ['status', '--porcelain=v1', '-z', '--untracked-files=normal'], { timeoutMs: 15_000 })
+    // `--porcelain` da las rutas desde la raíz del repositorio: en un proyecto que es una subcarpeta («paquete/») se quita ese
+    // prefijo y se deja fuera lo que no es del proyecto (`-- .`).
+    const pre = await git(raiz, ['rev-parse', '--show-prefix'], { timeoutMs: 5_000 })
+    if (!pre.ok) return {}
+    const prefijo = pre.stdout.trim()
+    const r = await git(raiz, ['status', '--porcelain=v1', '-z', '--untracked-files=normal', '--', '.'], { timeoutMs: 15_000 })
     if (!r.ok) return {}
     const marcas: Record<string, MarcaGit> = {}
     const partes = r.stdout.split('\0')
@@ -324,8 +346,12 @@ export class GestorArchivos {
       const p = partes[i]!
       if (p.length < 4) continue
       const xy = p.slice(0, 2)
-      const ruta = p.slice(3).replace(/\/$/, '')
+      let ruta = p.slice(3).replace(/\/$/, '')
       if (xy[0] === 'R' || xy[0] === 'C') i++ // en renombrados la ruta anterior viene en la entrada siguiente
+      if (prefijo) {
+        if (!ruta.startsWith(prefijo)) continue
+        ruta = ruta.slice(prefijo.length)
+      }
       marcas[ruta] = xy === '??' ? 'U' : /U|AA|DD/.test(xy) ? 'C' : xy.includes('D') ? 'D' : xy.includes('R') ? 'R' : xy.includes('A') ? 'A' : 'M'
     }
     return marcas
@@ -358,11 +384,18 @@ export class Vigilante {
       const carpeta = clave.slice(proyectoId.length + 1)
       try {
         const abs = await rutaSegura(raiz, carpeta || '.')
-        const entrada: { w: FSWatcher; t?: NodeJS.Timeout } = { w: watch(abs, { persistent: false }, (_ev, nombre) => {
+        // Un aviso por ráfaga con TODOS los nombres: con solo el último, los demás archivos abiertos de la carpeta que
+        // cambiaron a la vez (un `git checkout`, la IA escribiendo varios) no se recargaban.
+        const entrada: { nombres: Set<string>; w: FSWatcher; t?: NodeJS.Timeout } = { nombres: new Set(), w: watch(abs, { persistent: false }, (_ev, nombre) => {
           const n = nombre?.toString()
           if (n && /^\..*\.tmp$/.test(n)) return
+          if (n) entrada.nombres.add(n)
           clearTimeout(entrada.t)
-          entrada.t = setTimeout(() => alCambio({ proyectoId, carpeta, ...(n ? { nombre: n } : {}) }), 150)
+          entrada.t = setTimeout(() => {
+            const nombres = [...entrada.nombres]
+            entrada.nombres.clear()
+            alCambio({ proyectoId, carpeta, ...(nombres.length > 0 ? { nombres } : {}) })
+          }, 150)
         }) }
         entrada.w.on('error', () => {
           entrada.w.close()

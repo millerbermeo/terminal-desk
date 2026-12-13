@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, readdir, readFile, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -103,6 +103,23 @@ describe('guardar', () => {
     expect(await g.guardar('p', 'grande.txt', 'a'.repeat(5 * 1024 * 1024 + 1))).toMatchObject({ ok: false, motivo: 'demasiado-grande' })
     await expect(g.guardar('p', '../fuera.txt', 'x')).rejects.toThrow(/sale del proyecto/)
   })
+  it('escribe a través de un enlace simbólico sin sustituirlo por un archivo', async () => {
+    await symlink('README.md', join(dir, 'AGENTS.md'))
+    expect((await g.guardar('p', 'AGENTS.md', 'por el enlace\n')).ok).toBe(true)
+    expect((await lstat(join(dir, 'AGENTS.md'))).isSymbolicLink()).toBe(true)
+    expect(await readFile(join(dir, 'README.md'), 'utf8')).toBe('por el enlace\n')
+    expect((await readdir(dir)).filter((f) => f.endsWith('.tmp'))).toEqual([])
+  })
+  it('conserva la marca BOM de UTF-8 que tenía el archivo', async () => {
+    await writeFile(join(dir, 'bom.txt'), Buffer.from([0xef, 0xbb, 0xbf, ...Buffer.from('hola\n')]))
+    const l = (await g.leer('p', 'bom.txt')) as { contenido: string }
+    expect(l.contenido).toBe('hola\n')
+    expect((await g.guardar('p', 'bom.txt', 'adiós\n')).ok).toBe(true)
+    expect([...(await readFile(join(dir, 'bom.txt'))).subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
+    expect((await readFile(join(dir, 'bom.txt'), 'utf8')).replace(/^\uFEFF/, '')).toBe('adiós\n')
+    expect((await g.guardar('p', 'src/index.ts', 'sin bom\n')).ok).toBe(true) // lo que no tenía BOM sigue sin él
+    expect((await readFile(join(dir, 'src/index.ts')))[0]).toBe(0x73)
+  })
 })
 
 describe('duplicar y rutaAbsoluta', () => {
@@ -177,6 +194,23 @@ describe('estadoGit', () => {
     expect(m['Zeta.txt']).toBe('D')
     expect(Object.keys(m).some((k) => k.endsWith('alfa.txt'))).toBe(false) // la ruta anterior del renombrado no se cuela como entrada
   })
+  it('en un proyecto que es una subcarpeta del repositorio, rutas relativas al proyecto y nada de fuera', async () => {
+    const repo = await mkdtemp(join(tmpdir(), 'mono-'))
+    const gitR = (...a: string[]): string => execFileSync('git', a, { cwd: repo, encoding: 'utf8' })
+    await mkdir(join(repo, 'paquete/src'), { recursive: true })
+    await writeFile(join(repo, 'fuera.txt'), 'f')
+    await writeFile(join(repo, 'paquete/src/a.ts'), '1')
+    gitR('init', '-q', '-b', 'main')
+    gitR('config', 'user.email', 't@e.com')
+    gitR('config', 'user.name', 'T')
+    gitR('add', '-A')
+    gitR('commit', '-q', '-m', 'i')
+    await writeFile(join(repo, 'fuera.txt'), 'cambiado')
+    await writeFile(join(repo, 'paquete/src/a.ts'), '2')
+    await writeFile(join(repo, 'paquete/nuevo.txt'), 'n')
+    const gp = new GestorArchivos({ raiz: async () => join(repo, 'paquete'), papelera: async () => undefined })
+    expect(await gp.estadoGit('p')).toEqual({ 'src/a.ts': 'M', 'nuevo.txt': 'U' })
+  })
 })
 
 describe('Vigilante', () => {
@@ -186,12 +220,12 @@ describe('Vigilante', () => {
     await v.establecer(1, 'p', ['', 'src'], (c) => avisos.push(c))
     await writeFile(join(dir, 'src/index.ts'), 'cambio 1')
     await writeFile(join(dir, 'src/index.ts'), 'cambio 2')
-    await vi.waitFor(() => expect(avisos.some((a) => a.carpeta === 'src' && a.nombre === 'index.ts')).toBe(true))
+    await vi.waitFor(() => expect(avisos.some((a) => a.carpeta === 'src' && a.nombres?.includes('index.ts'))).toBe(true))
     expect(avisos.filter((a) => a.carpeta === 'src')).toHaveLength(1) // dos escrituras seguidas, un solo aviso
     await writeFile(join(dir, '.x.123.tmp'), 'temporal')
     await writeFile(join(dir, 'visible.txt'), 'v')
-    await vi.waitFor(() => expect(avisos.some((a) => a.nombre === 'visible.txt')).toBe(true))
-    expect(avisos.some((a) => a.nombre === '.x.123.tmp')).toBe(false)
+    await vi.waitFor(() => expect(avisos.some((a) => a.nombres?.includes('visible.txt'))).toBe(true))
+    expect(avisos.some((a) => a.nombres?.includes('.x.123.tmp'))).toBe(false)
     // al sustituir el conjunto se cierran las que sobran
     await v.establecer(1, 'p', [''], (c) => avisos.push(c))
     const antes = avisos.length
@@ -202,5 +236,16 @@ describe('Vigilante', () => {
     await writeFile(join(dir, 'otro.txt'), 'o')
     await new Promise((r) => setTimeout(r, 400))
     expect(avisos.length).toBe(antes)
+  })
+  it('en una ráfaga avisa de cada archivo cambiado de la carpeta, no solo del último', async () => {
+    const v = new Vigilante(async () => dir)
+    const avisos: CambioArchivo[] = []
+    await v.establecer(1, 'p', ['src'], (c) => avisos.push(c))
+    await writeFile(join(dir, 'src/index.ts'), 'a la vez 1')
+    await writeFile(join(dir, 'src/otro.ts'), 'a la vez 2')
+    await vi.waitFor(() => expect(avisos.flatMap((a) => a.nombres ?? []).sort()).toEqual(['index.ts', 'otro.ts']))
+    await new Promise((r) => setTimeout(r, 300))
+    expect(avisos).toHaveLength(1) // un solo aviso para la ráfaga
+    v.cerrar(1)
   })
 })

@@ -38,6 +38,14 @@ describe('parsearInline', () => {
     expect(parsearInline('[doc](https://x.dev/a)')).toEqual([{ t: 'enlace', url: 'https://x.dev/a', hijos: [{ t: 'texto', v: 'doc' }] }])
   })
 
+  it('admite paréntesis equilibrados en la URL (Wikipedia) y no deja un «)» suelto', () => {
+    const textoPlano = (l: ReturnType<typeof parsearInline>): string => l.map((n) => ('v' in n ? n.v : '')).join('')
+    const wiki = 'https://es.wikipedia.org/wiki/Terminal_(informática)'
+    expect(parsearInline(`[wiki](${wiki})`)).toEqual([{ t: 'enlace', url: wiki, hijos: [{ t: 'texto', v: 'wiki' }] }])
+    expect(textoPlano(parsearInline('[js](javascript:alert(1)) fin'))).toBe('js fin')
+    expect(parsearInline(`ver ${wiki}.`)).toEqual([{ t: 'texto', v: 'ver ' }, { t: 'enlace', url: wiki, hijos: [{ t: 'texto', v: wiki }] }, { t: 'texto', v: '.' }])
+    expect(parsearInline('(ver https://a.dev/x)')).toEqual([{ t: 'texto', v: '(ver ' }, { t: 'enlace', url: 'https://a.dev/x', hijos: [{ t: 'texto', v: 'https://a.dev/x' }] }, { t: 'texto', v: ')' }])
+  })
   it('no convierte en enlace un javascript: ni hace cursiva dentro de nombres_con_guiones', () => {
     expect(parsearInline('[x](javascript:void)')).toEqual([{ t: 'texto', v: 'x' }])
     expect(parsearInline('mi_archivo_nuevo.ts')).toEqual([{ t: 'texto', v: 'mi_archivo_nuevo.ts' }])

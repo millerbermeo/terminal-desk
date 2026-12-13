@@ -72,3 +72,8 @@ export function leerFijado(sesionId: string): ContextoFijado | undefined {
 export const guardarFijado = (sesionId: string, f: ContextoFijado | undefined): void => escribir(`asistente:fijado:${sesionId}`, fijadoVacio(f) ? null : JSON.stringify(f))
 export const leerHuellaEnviada = (sesionId: string): string => leer(`asistente:fijado-enviado:${sesionId}`) ?? ''
 export const guardarHuellaEnviada = (sesionId: string, huella: string): void => escribir(`asistente:fijado-enviado:${sesionId}`, huella || null)
+/** Al borrar la conversación: su contexto fijado y la huella de lo enviado ya no sirven (si no, quedaban para siempre). */
+export function olvidarFijado(sesionId: string): void {
+  escribir(`asistente:fijado:${sesionId}`, null)
+  escribir(`asistente:fijado-enviado:${sesionId}`, null)
+}

@@ -19,6 +19,16 @@ describe('sugerencias de historial: lógica pura', () => {
     }
   })
 
+  it('tampoco registra comandos con credenciales reconocibles (tokens en URL o como argumento, claves de AWS o de API)', () => {
+    for (const c of [
+      'git clone https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/a/b',
+      'gh auth login --with-token ghp_abcdefghijklmnopqrstuvwxyz0123456789',
+      'AWS_ACCESS_KEY_ID=AKIAABCDEFGHIJKLMNOP aws s3 ls',
+      'echo sk-ant-api03-abcdefghijklmnopqrstuvwxyz | claude setup-token'
+    ])
+      expect(comandoRegistrable(c), c).toBe(false)
+    expect(comandoRegistrable('git commit -m "fix: token refresh"')).toBe(true)
+  })
   it('sugiere el más reciente que empieza igual y es más largo', () => {
     const h = ['git commit -m "b"', 'git checkout main', 'git status', 'ls']
     expect(buscarSugerencia(h, 'git c')).toBe('git commit -m "b"')

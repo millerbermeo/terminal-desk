@@ -11,6 +11,8 @@ const LIMITE_HISTORIAL = 512 * 1024 // caracteres por terminal
 interface Callbacks {
   onDatos(id: string, datos: string, fin: number): void
   onSalida(id: string, codigo: number): void
+  /** Se cerró a propósito (`cerrar`): no hay `onSalida`, pero quien guarda datos de esa terminal debe soltarlos. */
+  onCerrada?(id: string): void
 }
 
 function shellPorDefecto(): { shell: string; args: string[] } {
@@ -73,6 +75,11 @@ export class GestorTerminales {
     return [...this.terminales.keys()]
   }
 
+  /** ¿Sigue vivo el proceso de esa terminal? */
+  viva(id: string): boolean {
+    return this.terminales.has(id)
+  }
+
   historialDe(id: string): { texto: string; fin: number } {
     const h = this.historial.get(id)
     return { texto: h?.trozos.join('') ?? '', fin: h?.fin ?? 0 }
@@ -84,6 +91,20 @@ export class GestorTerminales {
     if (!proc || process.platform === 'win32') return false
     try {
       return basename(proc.process).toLowerCase().replace(/^-/, '') === this.shells.get(id)
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * ¿Hay un programa en primer plano (no el shell esperando una orden)? `false` si la terminal ya no existe o no se puede saber
+   * (Windows): no es lo mismo que `!enShell`, que también es `false` en esos casos.
+   */
+  ocupada(id: string): boolean {
+    const proc = this.terminales.get(id)
+    if (!proc || process.platform === 'win32') return false
+    try {
+      return basename(proc.process).toLowerCase().replace(/^-/, '') !== this.shells.get(id)
     } catch {
       return false
     }
@@ -114,6 +135,7 @@ export class GestorTerminales {
     this.historial.delete(id)
     this.shells.delete(id)
     this.matar(proc)
+    this.cb.onCerrada?.(id)
   }
 
   cerrarTodas(): void {

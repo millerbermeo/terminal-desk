@@ -178,7 +178,8 @@ export function parsearInline(texto: string): Inline[] {
       continue
     }
     if (c === '[') {
-      const enlace = /^\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/.exec(resto)
+      // La URL admite un nivel de paréntesis equilibrados (`…/Terminal_(informática)`): sin eso se cortaba en el primero y quedaba un «)».
+      const enlace = /^\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)/.exec(resto)
       if (enlace) {
         vaciar()
         if (urlSegura(enlace[2]!)) salida.push({ t: 'enlace', url: enlace[2]!, hijos: parsearInline(enlace[1]!) })
@@ -188,11 +189,13 @@ export function parsearInline(texto: string): Inline[] {
       }
     }
     if (c === 'h' && /^https?:\/\//.test(resto) && !/\w/.test(previo)) {
-      const url = /^https?:\/\/[^\s<>"')\]]+[^\s<>"')\].,;:!?]/.exec(resto)
-      if (url) {
+      const m = /^https?:\/\/[^\s<>"')\]]+[^\s<>"')\].,;:!?]/.exec(resto)
+      if (m) {
+        // Un «)» que cierra un «(» de la propia URL es parte de ella; si no, es puntuación de la frase («(ver https://…)»).
+        const url = m[0].split('(').length > m[0].split(')').length && resto[m[0].length] === ')' ? `${m[0]})` : m[0]
         vaciar()
-        salida.push({ t: 'enlace', url: url[0], hijos: [{ t: 'texto', v: url[0] }] })
-        i += url[0].length
+        salida.push({ t: 'enlace', url, hijos: [{ t: 'texto', v: url }] })
+        i += url.length
         continue
       }
     }

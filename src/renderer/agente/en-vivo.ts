@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { agregarEventoEnVivo, type AvisoEnVivo, type EjecucionEnVivo, type InstantaneaEnVivo } from '@shared/core/en-vivo'
+import type { EventoAgente } from '@shared/core/agente'
 import type { TurnoGuardado } from '@shared/core/sesion'
 import { aplicarEvento, type Turno } from './useAgente'
 
@@ -16,6 +17,8 @@ let pendientesAntes: AvisoEnVivo[] = []
 let iniciado = false
 let pintado: ReturnType<typeof setTimeout> | undefined
 const oyentes = new Set<() => void>()
+let alCargar: (() => void) | undefined
+const cargada = new Promise<void>((r) => (alCargar = r)) // la primera instantánea ya está en `mapa`
 
 /** Aplica un aviso a un mapa (puro respecto a las ejecuciones: crea objetos nuevos para que los `memo` noten el cambio). */
 export function aplicarAvisoEnVivo(m: Map<string, EjecucionEnVivo>, a: AvisoEnVivo): void {
@@ -69,6 +72,7 @@ function conectar(): void {
         }
         pendientesAntes = []
         avisar(true)
+        alCargar?.()
       },
       () => (intento < 5 ? setTimeout(() => cargar(intento + 1), 1000 * (intento + 1)) : undefined)
     )
@@ -79,6 +83,43 @@ const suscribir = (f: () => void): (() => void) => {
   conectar()
   oyentes.add(f)
   return () => void oyentes.delete(f)
+}
+
+/** Avisa de cada cambio del almacén (como mucho cada 80 ms mientras llega texto). Devuelve la función para darse de baja. */
+export const observarEnVivo = suscribir
+
+/** Una ejecución tal como está ahora en el almacén (sin esperar al repintado). */
+export const verEnVivo = (ejecucionId: string): EjecucionEnVivo | undefined => mapa.get(ejecucionId)
+
+/** Ejecuciones conocidas, tras esperar la primera instantánea de main (como mucho `ms`; si no llega, lo que haya). */
+export async function cargarEnVivo(ms = 5000): Promise<EjecucionEnVivo[]> {
+  conectar()
+  let espera: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([cargada, new Promise<void>((r) => (espera = setTimeout(r, ms)))])
+  clearTimeout(espera)
+  return [...mapa.values()]
+}
+
+/**
+ * Ejecuciones de una conversación que siguen (o terminaron hace poco) en main sin que este chat las pinte: la ventana se
+ * recargó a mitad de una respuesta, se cerró la ventana que la lanzó… Lo que está en curso aún no puede estar guardado (el
+ * chat guarda al terminar); lo terminado, solo si no está ya en la transcripción. Sin preguntas laterales, por orden de inicio.
+ */
+export function ejecucionesPorAdoptar(
+  vivas: readonly EjecucionEnVivo[],
+  sesionId: string,
+  transcripcion: readonly TurnoGuardado[],
+  mostrada: (ejecucionId: string) => boolean
+): EjecucionEnVivo[] {
+  return vivas
+    .filter((v) => v.sesionId === sesionId && !v.lateral && !mostrada(v.ejecucionId) && (v.estado === 'en_curso' || !yaGuardada(v, transcripcion)))
+    .sort((a, b) => a.inicio - b.inicio)
+}
+
+/** Aprobaciones que una ejecución en curso sigue esperando (las respondidas en cualquier sitio están en `resueltas`). */
+export function solicitudesEsperando(v: EjecucionEnVivo): Extract<EventoAgente, { tipo: 'solicitud_humana' }>[] {
+  if (v.estado !== 'en_curso') return []
+  return v.eventos.filter((e): e is Extract<EventoAgente, { tipo: 'solicitud_humana' }> => e.tipo === 'solicitud_humana' && !v.resueltas?.includes(e.solicitudId))
 }
 
 /** Ejecuciones en vivo y recién terminadas, las más nuevas primero. */

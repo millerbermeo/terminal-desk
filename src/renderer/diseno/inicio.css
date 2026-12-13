@@ -62,8 +62,10 @@
 .prio-alta { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
 .prio-media { background: linear-gradient(90deg, #6366f1, #8b93ff); }
 .prio-baja { background: linear-gradient(90deg, #4b5563, #6b7280); }
-.ini-siguiente { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--acento-borde); background: var(--acento-suave); color: var(--texto); font-size: 13px; cursor: pointer; }
+/* el botón global centra su contenido: sin `align-items: stretch` un título largo no se ajustaba y se salía de la tarjeta por los dos lados */
+.ini-siguiente { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; min-width: 0; max-width: 100%; white-space: normal; gap: 3px; text-align: left; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--acento-borde); background: var(--acento-suave); color: var(--texto); font-size: 13px; cursor: pointer; }
 .ini-siguiente em { color: var(--texto-suave); font-style: normal; }
+.ini-siguiente > span:last-child { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ini-siguiente:hover { filter: brightness(1.15); }
 
 .ini-act-cab { display: flex; align-items: baseline; gap: 8px; }

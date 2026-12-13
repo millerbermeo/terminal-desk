@@ -131,6 +131,15 @@ export function normalizar(n: Nodo, ancho: number, alto: number, m: Medidas): No
   return a === n.a && b === n.b && razon === n.razon ? n : { ...n, razon, a, b }
 }
 
+/**
+ * Copia del árbol con ids de división nuevos (mismas hojas, direcciones y proporciones). Un árbol guardado en otra sesión trae los ids
+ * de aquella: el contador empieza de nuevo en cada sesión y las divisiones que se creen ahora repetirían esos ids en el mismo árbol
+ * (dos divisores con la misma clave se moverían juntos).
+ */
+export function renumerar(n: Nodo): Nodo {
+  return n.t === 'hoja' ? n : division(n.dir, n.razon, renumerar(n.a), renumerar(n.b))
+}
+
 export function conRazon(n: Nodo, id: number, razon: number): Nodo {
   if (n.t === 'hoja') return n
   if (n.id === id) return { ...n, razon }

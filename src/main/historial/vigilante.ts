@@ -13,6 +13,9 @@ export interface OpcionesVigilante {
   alGit: () => void
   /** De estas carpetas (rutas relativas), las que `.gitignore` excluye. */
   ignoradasPorGit: (carpetas: string[]) => Promise<Set<string>>
+  /** Carpeta de git del repositorio (`git rev-parse --absolute-git-dir`): en un proyecto que es una subcarpeta del repositorio o en un
+   * worktree no es `<raíz>/.git`. Sin ella se mira `<raíz>/.git`. */
+  carpetaGit?: string
   /** Máximo de carpetas vigiladas por proyecto (cada una es un «watch» del sistema; hay un límite global). */
   maxCarpetas?: number
   /** Tiempo máximo para recorrer el proyecto al empezar. */
@@ -49,7 +52,7 @@ export class VigilanteProyecto {
   async iniciar(): Promise<InicioVigilante> {
     await this.recorrer([''], false, Date.now())
     try {
-      this.watcherGit = watch(join(this.o.raiz, '.git'), { persistent: false }, (_ev, nombre) => {
+      this.watcherGit = watch(this.o.carpetaGit ?? join(this.o.raiz, '.git'), { persistent: false }, (_ev, nombre) => {
         if (nombre && EVENTOS_GIT.has(nombre.toString())) this.o.alGit()
       })
       this.watcherGit.on('error', () => this.watcherGit?.close())

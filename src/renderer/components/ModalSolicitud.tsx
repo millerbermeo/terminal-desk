@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { EventoAgente } from '@shared/core/agente'
-import { quitarSolicitud, responderSolicitud, sembrarSolicitud, useSolicitudes, type Solicitud } from '../agente/solicitudes'
+import { notaContrasena, quitarSolicitud, responderSolicitud, sembrarSolicitud, useSolicitudes, type Solicitud } from '../agente/solicitudes'
 import { useEnVivo } from '../agente/en-vivo'
 
 interface Props {
@@ -93,11 +93,11 @@ function PanelSudo({ solicitud: s, pendientes, onResponder }: Props) {
             </svg>
           )}
         </div>
-        <h3 id="sudo-titulo">{estado === 'ok' ? 'Permiso concedido' : s.escritura ? 'Escribir en una carpeta protegida' : s.credenciales ? 'Acceso a credenciales' : 'Se requieren permisos de administrador'}</h3>
+        <h3 id="sudo-titulo">{estado === 'ok' ? 'Permiso concedido' : s.escritura ? 'Escribir en un archivo protegido' : s.credenciales ? 'Acceso a credenciales' : 'Se requieren permisos de administrador'}</h3>
         <p id="sudo-desc" className="sudo-sub">
           {s.destino ? <><strong>{s.destino}</strong> · </> : null}
           {s.escritura
-            ? <>El asistente quiere cambiar un archivo en una carpeta del sistema o de credenciales{s.detalle ? <> ({s.detalle})</> : null}. Escribe la contraseña de este equipo para autorizarlo.</>
+            ? <>El asistente quiere cambiar un archivo protegido{s.detalle ? <> ({s.detalle})</> : null}. Escribe la contraseña de este equipo para autorizarlo.</>
             : s.credenciales
             ? <>El asistente quiere acceder a variables de entorno o credenciales{s.detalle ? <> ({s.detalle.replace(/^.*?: /, '').replace(/\. Lo que lea.*$/, '')})</> : null}. Lo que lea se envía al modelo. Escribe la contraseña de este equipo para autorizarlo.</>
             : <>El asistente quiere ejecutar este comando con <code>sudo</code>. Escribe tu contraseña del sistema para autorizarlo.</>}
@@ -141,7 +141,7 @@ function PanelSudo({ solicitud: s, pendientes, onResponder }: Props) {
             {estado === 'verificando' ? <><span className="sudo-giro" aria-hidden="true" /> Verificando…</> : estado === 'ok' ? 'Autorizado' : 'Autorizar'}
           </button>
         </div>
-        <p className="sudo-nota">{s.credenciales ? 'La contraseña solo confirma que eres tú: no se guarda ni se envía a la IA. Vale para este acceso, no para los siguientes.' : 'La contraseña se usa solo para este comando: no se guarda ni se envía a la IA.'}</p>
+        <p className="sudo-nota">{notaContrasena(s)}</p>
       </form>
     </div>,
     document.body

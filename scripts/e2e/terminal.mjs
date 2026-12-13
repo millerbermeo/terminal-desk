@@ -1,17 +1,18 @@
 /**
  * Prueba de punta a punta de la terminal profesional con Electron real y bash real: integración con el shell (marcas de comando,
  * código y duración), «Explicar con IA» al fallar, buscar (Ctrl+Shift+F), tamaño de letra (Ctrl+= / Ctrl+0) y la confirmación al
- * pegar algo peligroso. API mínima en memoria, HOME temporal; borra todo al terminar.
+ * pegar algo peligroso (también con caracteres de control ocultos). API mínima en memoria, HOME temporal; borra todo al terminar.
  *   pnpm build && pnpm e2e:terminal        (E2E_CAPTURA=<png> guarda una captura de la terminal)
  */
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as servidorTcp } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { borrarCarpeta, cerrarApp } from './comun.mjs'
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const RAIZ = join(tmpdir(), `odesk-e2e-terminal-${Date.now()}`)
@@ -68,10 +69,9 @@ const proc = spawn(join(APP, 'node_modules/.bin/electron'), ['.', `--remote-debu
   env: { ...entorno, HOME: home, SHELL: '/bin/bash', ODESK_API_URL: URL_API, ODESK_PERMITIR_HTTP: '1', ODESK_SIN_CAVEMAN: '1', ODESK_SIN_PLAYWRIGHT: '1' }
 })
 async function limpiar() {
-  proc.kill('SIGTERM')
   api.close()
-  await dormir(1500)
-  rmSync(RAIZ, { recursive: true, force: true })
+  await cerrarApp(proc)
+  await borrarCarpeta(RAIZ)
 }
 process.on('SIGINT', () => void limpiar().then(() => process.exit(1)))
 
@@ -156,6 +156,16 @@ try {
   await ev(`[...document.querySelectorAll('.confirmar button')].find(b => b.textContent.trim() === 'Cancelar').click()`)
   await dormir(500)
   paso('cancelar no escribe nada', !/nada-odesk/.test(await ev('window.__salida')))
+
+  // Un ESC[201~ escondido cerraba el pegado seguro y lo de detrás se ejecutaba sin preguntar: ahora se quita, se avisa con el foco en
+  // Cancelar, y «Pegar igual» deja el texto en la línea sin ejecutarlo.
+  await ev(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', 'echo uno\\x1b[201~\\necho PEGADO-E2E\\n'); document.querySelector('.terminal .xterm-helper-textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })) })()`)
+  paso('un pegado con caracteres de control ocultos pide confirmación', await hasta(async () => /caracteres de control/.test(await ev(`document.querySelector('.confirmar')?.textContent ?? ''`))))
+  paso('con el foco en Cancelar', (await ev(`document.activeElement?.textContent.trim() ?? ''`)) === 'Cancelar')
+  await ev(`[...document.querySelectorAll('.confirmar button')].find(b => b.textContent.trim() === 'Pegar igual').click()`)
+  await hasta(async () => /PEGADO-E2E/.test(await ev('window.__salida')))
+  await dormir(700)
+  paso('«Pegar igual» lo deja en la línea sin ejecutar nada', !/(^|\n)(uno|PEGADO-E2E)\r?\n/.test(await ev('window.__salida')), JSON.stringify((await ev('window.__salida')).slice(-160)))
 
   if (process.env.E2E_CAPTURA) {
     const { data } = (await cdp('Page.captureScreenshot', { format: 'png' })).result

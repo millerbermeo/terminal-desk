@@ -12,6 +12,8 @@ interface Props {
   modelo?: string
   modelos: readonly InfoModelo[]
   tokensSesion: number
+  /** Proveedor «suscripción»: sin límites de la API ni facturación por tokens. */
+  suscripcion?: boolean
 }
 
 const total = (u: UsoModelo): number => u.entrada + u.salida
@@ -77,12 +79,17 @@ function Plan({ plan }: { plan?: UsoPlan }) {
       {plan?.semanaSonnet && <VentanaDelPlan nombre="Semana · Sonnet" v={plan.semanaSonnet} />}
       {plan?.error && <small className={hay ? 'ag-aviso-uso' : ''}>{hay ? `Últimos datos: ${plan.error}` : plan.error}</small>}
       {!plan && <small>Consultando el uso de tu suscripción…</small>}
-      {hay && plan.actualizado && <small>Toda la cuenta (web, terminales y otros equipos). Actualizado hace {Math.max(0, Math.round((Date.now() - plan.actualizado) / 1000))} s; se consulta cada minuto.</small>}
+      {hay && plan.actualizado && (
+        <small>
+          Toda la cuenta (web, terminales y otros equipos). Actualizado hace {Math.max(0, Math.round((Date.now() - plan.actualizado) / 1000))} s{plan.error ? '.' : '; se consulta cada minuto.'}
+        </small>
+      )}
     </>
   )
 }
 
-function Detalle({ uso, tokensSesion }: { uso: ResumenUso; tokensSesion: number }) {
+/** Panel con el consumo. Con suscripción no hay límites de la API (solo los informa la API con clave): no se prometen. */
+export function DetalleUso({ uso, tokensSesion, suscripcion }: { uso: ResumenUso; tokensSesion: number; suscripcion?: boolean }) {
   const [, forzar] = useState(0)
   useEffect(() => {
     const t = window.setInterval(() => forzar((n) => n + 1), 1000) // la cuenta atrás de los límites avanza sola
@@ -112,7 +119,7 @@ function Detalle({ uso, tokensSesion }: { uso: ResumenUso; tokensSesion: number 
         </>
       )}
       <Plan {...(uso.plan ? { plan: uso.plan } : {})} />
-      <strong>Límites de la API</strong>
+      {(l || !suscripcion) && <strong>Límites de la API</strong>}
       {l ? (
         <>
           {l.tokens && <Limite nombre="Tokens/min" l={l.tokens} />}
@@ -121,19 +128,20 @@ function Detalle({ uso, tokensSesion }: { uso: ResumenUso; tokensSesion: number 
           {l.solicitudes && <Limite nombre="Solicitudes/min" l={l.solicitudes} />}
           <small>Actualizado hace {Math.max(0, Math.round((Date.now() - l.actualizado) / 1000))} s (con la última respuesta de la API).</small>
         </>
-      ) : (
+      ) : suscripcion ? null : (
         <small>Aún no hay datos: la API los informa en cada respuesta, así que aparecen tras el primer mensaje.</small>
       )}
       <small className="ag-aviso-uso">
-        El saldo y la facturación de la cuenta no se pueden consultar con una clave de API normal: míralos en console.anthropic.com. Estos son los tokens que ha usado esta aplicación
-        (incluidos resúmenes y evals) y el margen de tasa que informa la API.
+        {suscripcion
+          ? 'Son los tokens que ha usado esta aplicación en este equipo (incluidos resúmenes y títulos). El importe en USD es a precio de lista: con la suscripción no se factura; lo que cuenta es el uso del plan.'
+          : 'El saldo y la facturación de la cuenta no se pueden consultar con una clave de API normal: míralos en console.anthropic.com. Estos son los tokens que ha usado esta aplicación (incluidos resúmenes y evals) y el margen de tasa que informa la API.'}
       </small>
     </div>
   )
 }
 
 /** Barra de estado del chat: cuánto contexto lleva la conversación, consumo en tiempo real y límites de la API. */
-export function BarraUso({ detalle, contexto, modelo, modelos, tokensSesion }: Props) {
+export function BarraUso({ detalle, contexto, modelo, modelos, tokensSesion, suscripcion }: Props) {
   const uso = useUso()
   const [abierto, setAbierto] = useState(false)
   const [registro, setRegistro] = useState(false)
@@ -214,7 +222,7 @@ export function BarraUso({ detalle, contexto, modelo, modelos, tokensSesion }: P
       <button className="ag-uso-chip" onClick={() => setRegistro(true)} title="Registro del Asistente: consumo de cada mensaje, diagnóstico y errores">
         Registro
       </button>
-      {abierto && uso && <Detalle uso={uso} tokensSesion={tokensSesion} />}
+      {abierto && uso && <DetalleUso uso={uso} tokensSesion={tokensSesion} {...(suscripcion ? { suscripcion } : {})} />}
       {registro && <RegistroAsistente onCerrar={() => setRegistro(false)} />}
     </div>
   )

@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { configGanchosHistorial, comandoGancho } from '../src/main/agentes'
 import { motivoBloqueoAutonomo, respuestaGanchoBash } from '../src/main/core/guardrails/autonomo'
@@ -21,6 +22,24 @@ describe('modo autónomo: comandos que nunca se aprueban solos', () => {
   it('borrados de la raíz, el HOME o carpetas del sistema', () => {
     for (const c of ['rm -rf /', 'rm -fr /', 'rm -r -f /', 'rm --recursive --force /', 'rm -rf ~', 'rm -rf ~/', 'rm -rf "$HOME"', 'rm -rf ${HOME}/', 'rm -rf /usr', 'rm -rf /etc/', 'rm -rf /*', 'rm -rf ./build /', 'rm -rf ..', 'rm -rf ../..', 'rm --no-preserve-root -rf /', 'chmod -R 777 /', 'chown -R a:b ~'])
       bloquea(c)
+    // El HOME por su ruta absoluta, `~usuario`, `~/.` y los hermanos del proyecto (`../*`).
+    for (const c of [`rm -rf ${homedir()}`, `rm -rf ${homedir()}/`, `rm -rf ${homedir()}/*`, `rm -rf ${homedir()}/.`, `rm -rf ${dirname(homedir())}`, 'rm -rf /home/otra', 'rm -rf ~otra', 'rm -rf ~/.', 'rm -rf ~/..', 'rm -rf ../*', 'rm -rf -- ~'])
+      bloquea(c)
+    for (const c of [`rm -rf ${homedir()}/proyecto/build`, 'rm -rf ~/proyecto/dist', 'rm -rf ./*', 'rm -rf *.log']) deja(c)
+  })
+  it('find que borra desde la raíz o el HOME', () => {
+    for (const c of ['find / -delete', 'find ~ -name "*.js" -delete', `find ${homedir()} -type f -exec rm -f {} +`, 'find $HOME -execdir rm -rf {} ;', 'find .. -delete'])
+      bloquea(c)
+    for (const c of ['find . -name "*.log" -delete', 'find dist -type f -exec rm {} +', 'find / -name x.conf', `find ${homedir()} -name "*.md"`]) deja(c)
+  })
+  it('`cd` a la raíz o al HOME y luego borrar todo lo de ahí', () => {
+    for (const c of ['cd ~ && rm -rf *', 'cd / && rm -rf .', 'cd; rm -rf ./*', `cd ${homedir()} && rm -rf * .*`, 'cd $HOME\nrm -rf *'])
+      bloquea(c)
+    for (const c of ['cd build && rm -rf *', 'cd ~ && cd proyecto && rm -rf *', 'cd / && ls', 'cd ~ && rm -rf proyecto/dist']) deja(c)
+  })
+  it('ejecutar a través del gestor de paquetes no esconde el programa', () => {
+    for (const c of ['pnpm exec rm -rf ~', 'npm exec -- rm -rf /', 'npx --yes sudo ls', 'yarn dlx rm -rf ~', 'pnpm dlx sudo id']) bloquea(c)
+    for (const c of ['pnpm exec vitest run', 'npx tsc --noEmit', 'pnpm dlx create-vite app']) deja(c)
     for (const c of ['rm -rf build', 'rm -rf ./dist node_modules', 'rm -rf /tmp/odesk-x', 'rm -f /etc-no', 'rm archivo.txt', 'rm -rf src/../build', 'rmdir vacia', 'chmod -R 755 dist', 'chmod +x script.sh'])
       deja(c)
   })

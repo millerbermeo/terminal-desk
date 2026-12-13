@@ -17,11 +17,12 @@
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as servidorTcp } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { borrarCarpeta, cerrarApp } from './comun.mjs'
 
 const SERIE = process.env.ODESK_VIDEO_REAL
 if (!SERIE) {
@@ -83,10 +84,9 @@ const proc = spawn(ELECTRON, ['.', `--remote-debugging-port=${CDP}`], {
 })
 const hijos = [proc]
 async function limpiar() {
-  for (const h of hijos) h.kill('SIGTERM')
   api.close()
-  await dormir(1500)
-  if (!process.env.CONSERVAR) rmSync(RAIZ, { recursive: true, force: true })
+  await Promise.all(hijos.map((h) => cerrarApp(h)))
+  if (!process.env.CONSERVAR) await borrarCarpeta(RAIZ)
 }
 process.on('SIGINT', () => void limpiar().then(() => process.exit(1)))
 

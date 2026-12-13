@@ -2,6 +2,24 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { ISearchOptions, SearchAddon } from '@xterm/addon-search'
 import { IconoBuscar, IconoCerrar } from './Iconos'
 
+const regexValida = (texto: string): boolean => {
+  try {
+    new RegExp(texto)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Texto del contador: se calcula de lo que hay ahora (con un estado aparte, «Expresión no válida» seguía tras quitar la regex). */
+export function cuentaBusqueda(texto: string, regex: boolean, resultado: { i: number; n: number } | null): string {
+  if (!texto) return ''
+  if (regex && !regexValida(texto)) return 'Expresión no válida'
+  if (!resultado) return ''
+  if (resultado.n === 0) return 'Sin resultados'
+  return resultado.i < 0 ? `${resultado.n}+` : `${resultado.i + 1} de ${resultado.n}`
+}
+
 /**
  * Barra de búsqueda de una terminal (Ctrl+Shift+F): resalta todas las coincidencias en la salida y en la barra de desplazamiento,
  * Intro / Mayús+Intro (o las flechas) van a la siguiente / anterior, con mayúsculas exactas, palabra entera o expresión regular.
@@ -12,7 +30,7 @@ export function BuscadorTerminal({ buscador, onCerrar }: { buscador: SearchAddon
   const [palabra, setPalabra] = useState(false)
   const [regex, setRegex] = useState(false)
   const [resultado, setResultado] = useState<{ i: number; n: number } | null>(null)
-  const [regexMala, setRegexMala] = useState(false)
+  const regexMala = regex && !!texto && !regexValida(texto)
   const campo = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -39,19 +57,11 @@ export function BuscadorTerminal({ buscador, onCerrar }: { buscador: SearchAddon
   })
 
   const buscar = (sentido: 1 | -1, incremental = false): void => {
-    if (!texto) {
+    if (!texto || (regex && !regexValida(texto))) {
+      // Sin texto o con una expresión a medio escribir: nada resaltado (no se quedan las coincidencias de la búsqueda anterior).
       buscador.clearDecorations()
       setResultado(null)
       return
-    }
-    if (regex) {
-      try {
-        new RegExp(texto)
-        setRegexMala(false)
-      } catch {
-        setRegexMala(true)
-        return
-      }
     }
     if (sentido > 0) buscador.findNext(texto, opciones(incremental))
     else buscador.findPrevious(texto, opciones(false))
@@ -71,7 +81,7 @@ export function BuscadorTerminal({ buscador, onCerrar }: { buscador: SearchAddon
     }
   }
 
-  const cuenta = !texto ? '' : regexMala ? 'Expresión no válida' : !resultado ? '' : resultado.n === 0 ? 'Sin resultados' : resultado.i < 0 ? `${resultado.n}+` : `${resultado.i + 1} de ${resultado.n}`
+  const cuenta = cuentaBusqueda(texto, regex, resultado)
 
   const alternar = (activo: boolean, cambiar: (v: boolean) => void, etiqueta: string, titulo: string) => (
     <button type="button" className={`terminal-busca-op${activo ? ' on' : ''}`} aria-pressed={activo} title={titulo} onClick={() => cambiar(!activo)}>

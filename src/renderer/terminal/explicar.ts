@@ -21,7 +21,7 @@ export function mensajeExplicar(c: ComandoTerminado): string {
   return redactarSecretos(
     [
       `En la terminal de este proyecto falló un comando (código de salida ${c.codigo}${c.cwd ? `, carpeta ${c.cwd}` : ''}).`,
-      'Explica la causa y cómo arreglarlo. Si la corrección es clara y está en el código del proyecto, propónla; no ejecutes nada que cambie el sistema sin preguntarme.',
+      'Explica la causa y cómo arreglarlo. Si la corrección es clara y está en el código del proyecto, proponla; no ejecutes nada que cambie el sistema sin preguntarme.',
       '',
       '```console',
       `$ ${c.comando}`,

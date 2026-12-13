@@ -1,3 +1,5 @@
+import { homedir } from 'node:os'
+
 /**
  * Modo «Autónomo» del Asistente (suscripción): nadie confirma los comandos, así que se aprueban solos SALVO lo catastrófico o
  * irreversible fuera del proyecto. Las reglas de prefijo del CLI (`Bash(git push --force:*)`) no bastan: cambiar el orden de los
@@ -82,6 +84,9 @@ const ENVOLTORIOS = new Set(['env', 'nohup', 'time', 'nice', 'ionice', 'timeout'
 const PRIVILEGIOS = new Set(['sudo', 'su', 'doas', 'pkexec', 'run0'])
 const APAGAR = new Set(['shutdown', 'reboot', 'poweroff', 'halt'])
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'])
+const LANZADORES = new Set(['npx', 'pnpx', 'bunx'])
+const GESTORES = new Set(['npm', 'pnpm', 'yarn', 'bun'])
+const EJECUTA = new Set(['exec', 'dlx', 'x'])
 
 /** Quita asignaciones (`FOO=1 cmd`) y envoltorios (`env`, `nohup`, `timeout 5`…) para llegar al programa de verdad. */
 function programa(p: string[]): string[] {
@@ -89,6 +94,13 @@ function programa(p: string[]): string[] {
   for (;;) {
     while (i < p.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(p[i]!)) i++
     const nombre = (p[i] ?? '').split('/').pop() ?? ''
+    // `npx x`, `pnpm exec x`, `yarn dlx x`: el programa de verdad es el de dentro.
+    const gestor = LANZADORES.has(nombre) ? 1 : GESTORES.has(nombre) && EJECUTA.has(p[i + 1] ?? '') ? 2 : 0
+    if (gestor) {
+      i += gestor
+      while (i < p.length && p[i]!.startsWith('-')) i++
+      continue
+    }
     if (!ENVOLTORIOS.has(nombre)) break
     i++
     // opciones y argumentos del envoltorio (`timeout 10`, `nice -n 5`, `env -i`)
@@ -97,17 +109,50 @@ function programa(p: string[]): string[] {
   return p.slice(i)
 }
 
-/** Destino de un borrado que no es del proyecto: la raíz, el HOME o una carpeta del sistema de primer nivel. */
+/** Carpeta personal, normalizada. */
+const casa = (): string => normalizar(homedir())
+
+/** Ruta absoluta sin `.`, `..` ni barras repetidas ni finales (sin tocar el disco). */
+function normalizar(ruta: string): string {
+  const partes: string[] = []
+  for (const p of ruta.split('/')) {
+    if (!p || p === '.') continue
+    if (p === '..') partes.pop()
+    else partes.push(p)
+  }
+  return '/' + partes.join('/')
+}
+
+/**
+ * Destino de un borrado que no es del proyecto: la raíz, el HOME (también por su ruta absoluta o `~usuario`) o lo que lo contiene,
+ * una carpeta del sistema de primer nivel, o hacia arriba fuera del proyecto. Un `/*` o `/.` final cuenta como la carpeta entera.
+ */
 function destinoCatastrofico(arg: string): boolean {
-  const a = arg.replace(/\/+$/, '') || '/'
-  if (/^(~|\$HOME|\$\{HOME\})(\/\*?)?$/.test(arg) || a === '~' || a === '$HOME' || a === '${HOME}') return true
-  if (a === '/' || a === '/*' || arg === '/*' || /^\/\.\.?$/.test(a)) return true
-  if (/^\/[^/]+\/?\*?$/.test(arg)) return true // /usr, /etc, /home, /var/* …
-  if (/^\.\.(\/\.\.)*\/?$/.test(arg)) return true // fuera del proyecto hacia arriba
+  if (/^~[A-Za-z0-9._-]*(\/(\*|\.\*?)?)?$/.test(arg)) return true // ~, ~/, ~/*, ~/., ~otra
+  if (/^\.\.(\/\.\.)*(\/(\*|\.\*?)?)?$/.test(arg)) return true // fuera del proyecto hacia arriba: .., ../.., ../*
+  const conCasa = arg.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, casa())
+  if (!conCasa.startsWith('/')) return false
+  const sinComodin = conCasa.replace(/\/\*$/, '/')
+  const r = normalizar(sinComodin)
+  const h = casa()
+  if (r === '/' || /^\/[^/]+$/.test(r)) return true // raíz, /usr, /etc, /home …
+  if (r === h || h.startsWith(r + '/')) return true // el HOME o algo que lo contiene
+  if (/^\/(home|Users)\/[^/]+$/.test(r)) return true // el HOME de otra persona
   return false
 }
 
-function motivoDe(p: string[], profundidad: number): string | null {
+/** `rm -r` de todo lo que hay en la carpeta actual (`*`, `.`, `./*`, `.*`). */
+const todoLoDeAqui = (arg: string): boolean => /^(\.\/?)?(\*|\.\*?)$|^\.\/\.?\*$/.test(arg)
+
+/** ¿Un `cd` lleva a la raíz, al HOME o a una carpeta del sistema? (`cd` solo va al HOME). */
+function cdCatastrofico(p: string[]): boolean | null {
+  const q = programa(p)
+  if ((q[0] ?? '') !== 'cd') return null
+  const destino = q.slice(1).find((a) => !a.startsWith('-'))
+  return destino === undefined || destinoCatastrofico(destino)
+}
+
+function motivoDe(p: string[], profundidad: number, enCarpetaCatastrofica = false): string | null {
   const q = programa(p)
   const nombre = (q[0] ?? '').split('/').pop() ?? ''
   const args = q.slice(1)
@@ -119,8 +164,17 @@ function motivoDe(p: string[], profundidad: number): string | null {
   if (nombre === 'rm' || nombre === 'rmdir' || nombre === 'shred') {
     const opciones = args.filter((a) => a.startsWith('-')).join(' ')
     const recursivo = /(^|\s)-[a-zA-Z]*[rR]|--recursive/.test(opciones) || nombre === 'shred'
-    if (recursivo && args.filter((a) => !a.startsWith('-')).some(destinoCatastrofico)) return 'borra la raíz, el HOME o una carpeta del sistema'
+    const destinos = args.filter((a) => !a.startsWith('-'))
+    if (recursivo && destinos.some(destinoCatastrofico)) return 'borra la raíz, el HOME o una carpeta del sistema'
+    if (recursivo && enCarpetaCatastrofica && destinos.some(todoLoDeAqui)) return 'borra todo lo de la raíz, el HOME o una carpeta del sistema (tras un `cd`)'
     if (args.includes('--no-preserve-root')) return 'borra sin proteger la raíz'
+  }
+  if (nombre === 'find') {
+    // Las rutas van antes de la expresión (lo primero que empieza por `-`, `(` o `!`).
+    const fin = args.findIndex((a) => /^[-(!]/.test(a))
+    const rutas = fin < 0 ? args : args.slice(0, fin)
+    const borra = args.includes('-delete') || args.some((a, i) => /^-(exec|execdir|ok|okdir)$/.test(a) && /^(rm|rmdir|shred)$/.test((args[i + 1] ?? '').split('/').pop() ?? ''))
+    if (borra && (rutas.some(destinoCatastrofico) || (enCarpetaCatastrofica && (rutas.length === 0 || rutas.includes('.'))))) return 'borra la raíz, el HOME o una carpeta del sistema (find)'
   }
   if ((nombre === 'chmod' || nombre === 'chown') && args.some((a) => /^-[a-zA-Z]*R/.test(a) || a === '--recursive') && args.some((a) => !a.startsWith('-') && destinoCatastrofico(a)))
     return 'cambia permisos de todo el sistema o del HOME'
@@ -149,8 +203,13 @@ export function motivoBloqueoAutonomo(linea: string, profundidad = 0): string | 
   // Descargar y ejecutar a ciegas: `curl … | sh`, `wget -O- … | bash`.
   if (/\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b/.test(texto)) return 'descarga y ejecuta código de internet sin revisarlo'
   if (/>\s*\/dev\/(sd|nvme|hd|mmcblk|disk)/.test(texto)) return 'escribe directamente sobre un disco'
+  // Un `cd` a la raíz o al HOME hace catastrófico un `rm -rf *` posterior en la misma línea.
+  let enCarpetaCatastrofica = false
   for (const t of tramos(texto)) {
-    const m = motivoDe(palabras(t), profundidad)
+    const p = palabras(t)
+    const cd = cdCatastrofico(p)
+    if (cd !== null) enCarpetaCatastrofica = cd
+    const m = motivoDe(p, profundidad, enCarpetaCatastrofica)
     if (m) return m
   }
   return null

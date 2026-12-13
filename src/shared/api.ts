@@ -201,6 +201,8 @@ export function resolverPeticion(p: PeticionApi, vars: Readonly<Record<string, s
   if (p.auth.tipo === 'clave-api' && p.auth.en === 'cabecera' && p.auth.nombre.trim() && !tiene(sub(p.auth.nombre))) cabeceras.push([sub(p.auth.nombre).trim(), sub(p.auth.valor)])
 
   let url = sub(p.url).trim().replace(/#.*$/, '')
+  // Sin esquema («localhost:3000/api»), como Postman: http. Antes `new URL` lo leía como el esquema «localhost:» y daba error.
+  if (url && !/^[a-z][a-z\d+.-]*:\/\//i.test(url)) url = `http://${url}`
   if (consulta.length) url += (url.includes('?') ? (/[?&]$/.test(url) ? '' : '&') : '?') + consulta.map(([k, v]) => `${codificar(k)}=${codificar(v)}`).join('&')
 
   let cuerpo: string | null = null
@@ -277,6 +279,9 @@ export function dividirComando(texto: string): string[] {
   if (hay) salida.push(actual)
   return salida
 }
+
+/** Opciones cortas de cURL que llevan valor: en `-XPOST` el resto es el valor; en `-sSL` cada letra es una opción. */
+const CORTAS_CON_VALOR = 'XHduAbemF'
 
 /** Convierte un comando cURL (lo que copia el navegador o la documentación de una API) en una petición. */
 export function analizarCurl(texto: string): PeticionApi {
@@ -373,10 +378,21 @@ export function analizarCurl(texto: string): PeticionApi {
       case '--include':
         break
       default:
-        if (t.startsWith('-')) {
-          if (/^-[A-Za-z]$/.test(t) || t.startsWith('--')) throw new Error(`Opción de cURL no soportada: ${t}`)
-          throw new Error(`Opciones de cURL combinadas no soportadas: ${t}`)
+        if (/^-[A-Za-z]./.test(t) && !t.startsWith('--')) {
+          // Opciones cortas juntas, como las escribe la documentación: `-sSL` son tres; `-XPOST` es `-X POST`.
+          const partes: string[] = []
+          for (let j = 1; j < t.length; j++) {
+            partes.push(`-${t[j]}`)
+            if (CORTAS_CON_VALOR.includes(t[j]!)) {
+              if (j + 1 < t.length) partes.push(t.slice(j + 1))
+              break
+            }
+          }
+          tokens.splice(i, 1, ...partes)
+          i--
+          break
         }
+        if (t.startsWith('-')) throw new Error(`Opción de cURL no soportada: ${t}`)
         if (url) throw new Error(`Hay más de una dirección: ${url} y ${t}`)
         url = t
     }

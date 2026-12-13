@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { EventoAgente } from '@shared/core/agente'
 import { cambiosDelTurno, revertirArchivo } from '../src/renderer/agente/utilidades-chat'
-import { bloqueFijado, huellaFijado, normalizarFijado } from '../src/renderer/agente/fijado'
+import { bloqueFijado, guardarFijado, guardarHuellaEnviada, huellaFijado, leerFijado, leerHuellaEnviada, normalizarFijado, olvidarFijado } from '../src/renderer/agente/fijado'
 
 const base = { ejecucionId: 'e', agente: 'asistente', profundidad: 0 }
 const uso = (id: string, nombre: string, entrada: Record<string, unknown>): EventoAgente => ({ ...base, tipo: 'herramienta_inicio', llamada: { id, nombre, entrada } }) as EventoAgente
@@ -52,5 +52,43 @@ describe('contexto fijado', () => {
     expect(bloqueFijado(f, h, true)).toContain('src/')
     expect(bloqueFijado({ archivos: [], nota: '' }, h, false)).toContain('quitó')
     expect(bloqueFijado({ archivos: [], nota: '' }, '', true)).toBeUndefined()
+  })
+})
+
+describe('olvidarFijado', () => {
+  it('borra el contexto fijado y la huella enviada de la conversación (y solo de esa)', () => {
+    const datos = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (k: string) => datos.get(k) ?? null, setItem: (k: string, v: string) => void datos.set(k, v), removeItem: (k: string) => void datos.delete(k) })
+    try {
+      const f = normalizarFijado('src/a.ts', 'nota')
+      guardarFijado('s1', f)
+      guardarHuellaEnviada('s1', huellaFijado(f))
+      guardarFijado('s2', f)
+      olvidarFijado('s1')
+      expect(leerFijado('s1')).toBeUndefined()
+      expect(leerHuellaEnviada('s1')).toBe('')
+      expect(leerFijado('s2')).toEqual(f)
+      expect([...datos.keys()]).toEqual(['asistente:fijado:s2'])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('avisarCambiosLocales', () => {
+  it('avisa solo a quien escucha ese proyecto y deja de avisar al darse de baja', async () => {
+    vi.stubGlobal('window', new EventTarget())
+    try {
+      const { alCambiarArchivos, avisarCambiosLocales } = await import('../src/renderer/versiones/cambios-locales')
+      const vistos: string[] = []
+      const baja = alCambiarArchivos('p1', () => vistos.push('p1'))
+      alCambiarArchivos('p2', () => vistos.push('p2'))
+      avisarCambiosLocales('p1')
+      baja()
+      avisarCambiosLocales('p1')
+      expect(vistos).toEqual(['p1'])
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

@@ -12,6 +12,9 @@ export const rutaSensible = (ruta: string): boolean => Boolean(ruta) && esArchiv
 /** Rutas sensibles fuera del proyecto que no se reconocen por el nombre del archivo solo. */
 const RUTAS_FIJAS = /(^|[\s'"=:/])(~|\$HOME|\$\{HOME\})?\/?(\.aws\/(credentials|config)|\.ssh\/id_[a-z0-9]+(?!\.pub)\b|\.docker\/config\.json|\.kube\/config|\.config\/gcloud\/|\.azure\/|\.git-credentials|\.netrc|\.npmrc|\.pypirc|\.pgpass)|\/proc\/[^\s/]+\/environ\b|\/etc\/(shadow|gshadow)\b/
 
+/** Comienzo de un tramo del comando, con los envoltorios que ejecutan lo que sigue (`command env`, `exec printenv`). */
+const INICIO = '(^|[;&|(`\\n]\\s*|\\$\\(\\s*)((command|exec|builtin|nohup|time|nice|busybox)\\s+)*'
+
 /** Palabras de un comando que nombran un archivo sensible (`.env`, `config/.env.production`, `id_rsa`…). */
 const PALABRA = /[^\s'"`;|&<>()=]+/g
 
@@ -20,8 +23,16 @@ const PALABRA = /[^\s'"`;|&<>()=]+/g
  * Los que solo listan NOMBRES (p. ej. `gh secret list`) no están.
  */
 const VOLCADOS: readonly [RegExp, string][] = [
-  [/(^|[;&|(`]\s*|\$\(\s*)(printenv|export\s+-p|declare\s+-[a-z]*x|set)(\s*($|[;&|)>])|\s+[A-Za-z_])/, 'muestra variables de entorno'],
-  [/(^|[;&|(`]\s*|\$\(\s*)env\s*($|[;&|)>])/, 'muestra variables de entorno'],
+  [new RegExp(`${INICIO}(\\S*/)?(printenv|export\\s+-p|(declare|typeset)\\s+-[a-zA-Z]*[px]|set)(\\s*($|[;&|)>])|\\s+[A-Za-z_])`), 'muestra variables de entorno'],
+  // `env` sin programa que ejecutar (solo opciones o asignaciones) imprime todo el entorno: `env -0`, `env -u X`, `/usr/bin/env`.
+  [new RegExp(`${INICIO}(\\S*/)?env(\\s+(-[uC]\\s+\\S+|--(unset|chdir)=\\S+|-\\S+|[A-Za-z_]\\w*=\\S*))*\\s*($|[;&|)>])`), 'muestra variables de entorno'],
+  [new RegExp(`${INICIO}export\\s*($|[;&|)>])`), 'muestra variables de entorno'],
+  // `jq` es de solo lectura (pasaría sin preguntar): su `env` y `$ENV` dan el entorno entero. `.env` es un campo de un JSON.
+  [/\bjq\b.*((^|[^.\w$-])env\b|\$ENV\b)/, 'muestra variables de entorno con jq'],
+  [/\b[gnm]?awk\b.*\bENVIRON\b/, 'muestra variables de entorno con awk'],
+  [/\bperl\b.*(%ENV\b|\$ENV\s*\{)|\bruby\b.*\s-\w*e\b.*\bENV\b|\bphp\b.*\s-r\b.*(\bgetenv\b|\$_ENV\b|\$_SERVER\b)/, 'muestra variables de entorno desde un intérprete'],
+  // `ps e`, `ps auxe`, `ps eww`: opciones BSD (sin guion) con «e» añaden el entorno de cada proceso.
+  [/\bps\s+[a-zA-Z]*e[a-zA-Z]*(\s|$|[;&|)>])/, 'muestra el entorno de los procesos'],
   [/\$\{?[A-Za-z_]*(SECRET|TOKEN|PASSW(OR)?D|PASS\b|PWD_|API_?KEY|PRIVATE|CREDENTIAL|DATABASE_URL|DB_URL|_DSN)[A-Za-z_]*\}?/i, 'lee una variable con un secreto'],
   [/(^|[\s;&|(])(source|\.)\s+\S*\.env\b/, 'carga un archivo .env'],
   // Volcar el entorno desde un intérprete (no buscar `process.env` en el código: eso no lee ningún valor).

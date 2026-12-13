@@ -96,6 +96,9 @@ export class AlmacenJson<T> {
     return this.enCola(id, async () => {
       const previo = await this.leer(id)
       const nuevo = fn(previo)
+      // Devolver el mismo documento = sin cambios: no se reescribe. La hidratación lo hace con cada proyecto al arrancar (34 escrituras
+      // de 1,7 MB medidas) y, con dos instancias abiertas, reescribir una copia leída antes pisaba lo que acababa de guardar la otra.
+      if (nuevo !== undefined && nuevo === previo) return nuevo
       this.versiones.set(id, (this.versiones.get(id) ?? 0) + 1)
       if (nuevo === undefined) {
         await rm(this.ruta(id), { force: true })

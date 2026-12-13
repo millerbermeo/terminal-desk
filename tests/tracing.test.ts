@@ -1,8 +1,8 @@
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, readdir, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { Span } from '@shared/core/traza'
+import type { Span, Traza } from '@shared/core/traza'
 import { Agente } from '../src/main/core/agents/agente'
 import { Harness } from '../src/main/core/agents/harness'
 import { redactarSecretos } from '../src/main/core/guardrails/secretos'
@@ -124,6 +124,28 @@ describe('AlmacenTrazas', () => {
     await almacen.eliminar('t-a')
     expect(await almacen.obtener('t-a')).toBeUndefined()
     await expect(almacen.obtener('../x')).rejects.toThrow(/inválido/)
+  })
+
+  it('la poda borra las de inicio más antiguo aunque la sincronización haya tocado los archivos, y no vuelve a bajar las podadas', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'trazas-poda-'))
+    const almacen = new AlmacenTrazas(dir)
+    const traza = (id: string, inicio: number): Traza => ({ id, inicio, prompt: id, agente: 'a', modo: 'chat', estado: 'completado', uso: { tokensEntrada: 0, tokensSalida: 0 }, spans: [] })
+    const viejas = Array.from({ length: 200 }, (_, i) => traza(`v${i + 1}`, i + 1)) // el tope es 200
+    for (const t of viejas) await almacen.guardar(t)
+    await almacen.guardar(traza('nueva', 1000)) // 201: se poda v1
+    // Al arrancar, la hidratación trae otra vez las de la cuenta (ya están aquí) y antes las reescribía: quedaban más «recientes» que la nueva.
+    for (const t of viejas) await almacen.fusionar(t)
+    const luego = new Date(Date.now() + 60_000)
+    for (const f of await readdir(dir)) if (f !== 'nueva.json') await utimes(join(dir, f), luego, luego)
+    await almacen.guardar(traza('otra', 2000))
+    const ids = (await almacen.listar(500)).map((r) => r.id)
+    expect(ids).toHaveLength(200)
+    expect(ids.slice(0, 2)).toEqual(['otra', 'nueva']) // antes se borraba justo la más reciente
+    expect(ids).not.toContain('v1')
+    expect(ids).not.toContain('v2')
+    expect(await almacen.fusionar(traza('v1', 1))).toBe(false) // podada aquí: no vuelve en cada arranque
+    expect(await almacen.fusionar(traza('remota', 3000))).toBe(true) // una nueva de otro equipo sí entra
+    expect((await almacen.listar(500)).map((r) => r.id)).toHaveLength(200)
   })
 })
 

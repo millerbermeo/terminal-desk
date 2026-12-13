@@ -10,11 +10,12 @@
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as servidorTcp } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { borrarCarpeta, cerrarApp } from './comun.mjs'
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const RAIZ = join(APP, 'node_modules', '.cache', `odesk-e2e-videos-${Date.now()}`)
@@ -73,10 +74,9 @@ const proc = spawn(join(APP, 'node_modules/.bin/electron'), ['.', `--remote-debu
   env: { ...entorno, HOME, XDG_CONFIG_HOME: join(HOME, '.config'), XDG_CACHE_HOME: join(HOME, '.cache'), ODESK_API_URL: URL_API, ODESK_PERMITIR_HTTP: '1', ODESK_SIN_CAVEMAN: '1', ODESK_SIN_PLAYWRIGHT: '1', ODESK_VOZ_PRUEBA: '1' }
 })
 async function limpiar() {
-  proc.kill('SIGTERM')
   api.close()
-  await dormir(1500)
-  if (!process.env.CONSERVAR) rmSync(RAIZ, { recursive: true, force: true })
+  await cerrarApp(proc)
+  if (!process.env.CONSERVAR) await borrarCarpeta(RAIZ)
   else console.log(`Temporal conservado en ${RAIZ}`)
 }
 process.on('SIGINT', () => void limpiar().then(() => process.exit(1)))

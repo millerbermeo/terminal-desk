@@ -61,6 +61,16 @@ describe('gancho de Claude Code (terminales ✦)', () => {
       expect(recibidas).toHaveLength(2)
     })
 
+    it('una ruta con acentos partida entre dos trozos de la entrada llega entera (no «�»)', async () => {
+      const dir = await carpeta('hg-')
+      const recibidas: PeticionHookHistorial[] = []
+      servidor = await iniciarServidorTareas(dir, vi.fn(async () => ({ texto: '' })), async (p) => void recibidas.push(p))
+      const bytes = Buffer.from(JSON.stringify({ tool_name: 'Write', tool_input: { file_path: 'src/canción.ts' } }), 'utf8')
+      const corte = bytes.indexOf(Buffer.from('ó', 'utf8')) + 1 // a mitad de los dos bytes de «ó»
+      await ejecutarHookHistorial('despues', Readable.from([bytes.subarray(0, corte), bytes.subarray(corte)]), dir, PID)
+      expect(recibidas.map((p) => p.ruta)).toEqual(['src/canción.ts'])
+    })
+
     it('si la app no está abierta, el gancho no falla ni bloquea a Claude', async () => {
       const dir = await carpeta('hg-')
       const json = JSON.stringify({ tool_name: 'Write', tool_input: { file_path: 'a.ts' } })

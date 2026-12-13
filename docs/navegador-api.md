@@ -49,12 +49,13 @@ Dos formas, las dos con ventana visible (se ve en directo lo que hace la IA) y v
 - **Respuesta**: estado coloreado, tiempo, tamaño y redirecciones; cuerpo como **árbol JSON** (se pliega, copia valor o ruta `$.datos[0].id`, pagina listas largas), formateado o crudo; imágenes en pantalla; cabeceras y detalles. Copiar el cuerpo o guardarlo en un archivo.
 - **Entornos**: variables por entorno (`{{baseUrl}}`, `{{token}}`) usables en la URL, cabeceras, cuerpo y autenticación; se cambia de entorno desde la barra lateral. Avisa de las variables sin definir.
 - **Colecciones e historial**: guardar peticiones en colecciones (crear, renombrar, eliminar) y reabrir las últimas 100. El historial guarda la petición con sus `{{variables}}`, nunca con los secretos ya sustituidos.
-- **cURL**: copiar la petición como comando cURL e importar uno pegado (como el «Copiar como cURL» de las herramientas del navegador).
+- **cURL**: copiar la petición como comando cURL e importar uno pegado (como el «Copiar como cURL» de las herramientas del navegador). Entiende opciones cortas juntas como las escribe la documentación (`-sSL`, `-XPOST`, `-H'…'`).
+- **URL sin esquema** (`localhost:3000/api`): se envía como `http://`, como Postman (antes daba «Solo se admiten direcciones http y https»).
 
 ### Cómo está hecho
 
 - `src/shared/api.ts` y `src/shared/navegador.ts`: tipos, un canal tipado por módulo y la lógica pura (variables, URL final, cURL, `normalizarUrl`).
-- Las peticiones se ejecutan en el proceso principal (`src/main/api/cliente.ts`, con `http`/`https` de Node): sin CORS y con acceso a localhost. Redirecciones propias (303 pasa a GET; las credenciales no viajan a otro servidor), descompresión gzip/deflate/brotli, límite de 20 MB (se avisa si se corta), tiempo total y cancelación, y errores de red explicados (conexión rechazada, DNS, certificado…).
+- Las peticiones se ejecutan en el proceso principal (`src/main/api/cliente.ts`, con `http`/`https` de Node): sin CORS y con acceso a localhost. Redirecciones propias (303 pasa a GET; `Authorization` y `Cookie` no viajan a otro origen: otro servidor, puerto o esquema, `cabecerasAlRedirigir`; antes un salto de https a http en el mismo dominio las mandaba en claro), descompresión gzip/deflate/brotli, límite de 20 MB (se avisa si se corta), tiempo total y cancelación, y errores de red explicados (conexión rechazada, DNS, certificado…).
 - `src/main/api/servicio.ts`: colecciones, entornos e historial en `~/.odesk-agent/api/datos.json` (0600). **Los tokens de los entornos se guardan sin cifrar** en tu equipo.
 - `src/main/navegador.ts`: ventana con la barra de direcciones de la aplicación (`?navegador=<id>`) y una `WebContentsView` aislada; `src/main/puertos.ts` detecta los servidores locales (IPv4 e IPv6).
 - Las dos operaciones llegan por un solo canal IPC cada una (`api:operar`, y `navegador:*`), con la entrada validada en main.

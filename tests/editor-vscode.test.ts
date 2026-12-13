@@ -21,7 +21,11 @@ import {
   moverPestana,
   pestanasACerrar,
   quitarPestanas,
+  prefijoProyecto,
   rutaDePestana,
+  rutaEnProyecto,
+  textoDisco,
+  textoEditor,
   sangriaDe,
   simbolosDe,
   tipoPestana,
@@ -257,6 +261,30 @@ describe('símbolos, margen, formato y paleta', () => {
     expect(marcasMargen(base, 'a\nB\nc\nd\ne')).toEqual([{ linea: 2, tipo: 'modificada' }])
     expect(marcasMargen(base, 'a\nb\nd\ne')).toEqual([{ linea: 2, tipo: 'borrada' }])
     expect(marcasMargen(base, 'x\na\nb\nc\nd')).toEqual([{ linea: 1, tipo: 'agregada' }, { linea: 5, tipo: 'borrada' }])
+  })
+  it('un archivo CRLF sin tocar no sale entero como modificado en el margen', () => {
+    // el editor trabaja con «\n»; `git show` devuelve el texto de HEAD con sus «\r\n»
+    expect(marcasMargen('a\r\nb\r\nc\r\n', 'a\nb\nc\n')).toEqual([])
+    expect(marcasMargen('a\r\nb\r\nc\r\n', 'a\nB\nc\n')).toEqual([{ linea: 2, tipo: 'modificada' }])
+  })
+  it('rutas de git (desde la raíz del repositorio) en un proyecto que es una subcarpeta', () => {
+    expect(prefijoProyecto('/r/mono', '/r/mono')).toBe('')
+    expect(prefijoProyecto('/r/mono', '/r/mono/paquete')).toBe('paquete/')
+    expect(prefijoProyecto('/r/mono/', '/r/mono/a/b/')).toBe('a/b/')
+    expect(prefijoProyecto('C:\\r\\mono', 'C:\\r\\mono\\paquete')).toBe('paquete/')
+    expect(prefijoProyecto('/r/mono', '/r/monorepo')).toBeNull() // no basta con que empiece igual
+    expect(rutaEnProyecto('paquete/src/a.ts', 'paquete/')).toBe('src/a.ts')
+    expect(rutaEnProyecto('fuera.txt', 'paquete/')).toBeNull()
+    expect(rutaEnProyecto('src/a.ts', '')).toBe('src/a.ts')
+  })
+  it('fin de línea: el editor recibe «\\n» y al disco vuelve el del archivo', () => {
+    const crlf = 'a\r\nb\r\nc\r\n'
+    expect(textoEditor(crlf)).toBe('a\nb\nc\n')
+    expect(textoEditor('a\rb\n')).toBe('a\nb\n') // CodeMirror también parte por «\r» suelto
+    expect(textoEditor(crlf).length).toBe(6) // la longitud es la del documento del editor (el cursor se recorta con ella)
+    expect(textoDisco(textoEditor(crlf) + 'X', finDeLinea(crlf))).toBe('a\r\nb\r\nc\r\nX')
+    expect(textoDisco('a\nb\n', 'LF')).toBe('a\nb\n')
+    expect(textoDisco('a\r\nb\n', 'CRLF')).toBe('a\r\nb\r\n') // nunca dobla un «\r» que ya estuviera
   })
   it('sangría y fin de línea', () => {
     expect(sangriaDe('a\n  b\n    c\n  d')).toEqual({ tipo: 'espacios', ancho: 2 })

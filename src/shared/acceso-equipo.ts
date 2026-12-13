@@ -220,10 +220,29 @@ export interface RaicesEscritura {
   permitidas: string[]
 }
 
+/**
+ * Dentro del proyecto, lo que no es «editar el proyecto» (`rel`: ruta relativa a su raíz, con `/`): la configuración interna de git
+ * (`.git/config` y `.git/hooks` ejecutan programas en cada `git status` o `commit`, también en los de solo lectura que pasan sin
+ * preguntar, y no salen en ningún diff) y los ajustes y ganchos de Claude Code del proyecto (el Asistente los carga: se daría permisos
+ * o ganchos a sí mismo). El gancho `acceso.cjs` (SCRIPT_ACCESO) repite esta regla: si cambias una, cambia la otra.
+ */
+export function motivoProtegidaEnProyecto(rel: string): string | null {
+  const partes = rel.split('/').filter(Boolean)
+  if (partes.includes('.git')) return 'configuración interna de git del proyecto (sus ganchos y ajustes ejecutan programas)'
+  const i = partes.lastIndexOf('.claude')
+  const resto = i >= 0 ? partes.slice(i + 1) : []
+  if ((resto.length === 1 && /^settings(\.local)?\.json$/.test(resto[0]!)) || resto[0] === 'hooks') return 'ajustes de Claude Code del proyecto (dan permisos y ganchos al Asistente)'
+  return null
+}
+
 /** Dónde cae una escritura (ruta ya resuelta). El proyecto gana a todo: un worktree puede vivir en `~/.odesk-agent`. */
 export function clasificarEscritura(ruta: string, r: RaicesEscritura): { clase: ClaseEscritura; motivo?: string } {
   const n = normalizarRuta(ruta)
-  if (r.proyecto.some((p) => dentroDe(n, normalizarRuta(p)))) return { clase: 'proyecto' }
+  const raiz = r.proyecto.map(normalizarRuta).find((p) => dentroDe(n, p))
+  if (raiz !== undefined) {
+    const motivo = motivoProtegidaEnProyecto(n.slice(raiz.length))
+    return motivo ? { clase: 'protegida', motivo } : { clase: 'proyecto' }
+  }
   const motivo = motivoProtegida(n, r.home)
   if (motivo) return { clase: 'protegida', motivo }
   if (r.permitidas.some((p) => dentroDe(n, normalizarRuta(p)))) return { clase: 'permitida' }

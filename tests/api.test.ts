@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { analizarCurl, analizarJson, dividirComando, formatearTamano, generarCurl, par, peticionVacia, resolverPeticion, sustituirVariables, variablesDe, variablesSinResolver, type PeticionApi } from '@shared/api'
 import { esDireccionLocal, normalizarUrl } from '@shared/navegador'
 import { AlmacenJson } from '../src/main/core/memory/almacen'
-import { clasificarCuerpo, ejecutarPeticion, MAX_BYTES } from '../src/main/api/cliente'
+import { cabecerasAlRedirigir, clasificarCuerpo, ejecutarPeticion, MAX_BYTES } from '../src/main/api/cliente'
 import { ejecutarOperacionApi } from '../src/main/api/operaciones'
 import { ServicioApi } from '../src/main/api/servicio'
 import { sanearPeticion } from '../src/main/api/validar'
@@ -105,6 +105,24 @@ describe('variables, URL final y cURL', () => {
     expect(() => analizarCurl("curl 'http://h")).toThrow(/Comilla/)
     expect(() => analizarCurl('curl --raro http://h')).toThrow(/no soportada/)
     expect(dividirComando(`a 'b c' "d \\" e" f\\ g`)).toEqual(['a', 'b c', 'd " e', 'f g'])
+  })
+
+  it('una URL sin http:// ni https:// se envía como http:// (como Postman), también con variables', () => {
+    const p: PeticionApi = { ...peticionVacia(), url: 'localhost:3000/api' }
+    expect(resolverPeticion(p, {}).url).toBe('http://localhost:3000/api')
+    expect(resolverPeticion({ ...p, url: '{{base}}/x' }, { base: 'api.ejemplo.com' }).url).toBe('http://api.ejemplo.com/x')
+    expect(resolverPeticion({ ...p, url: 'HTTPS://ejemplo.com' }, {}).url).toBe('HTTPS://ejemplo.com')
+    expect(resolverPeticion({ ...p, url: '' }, {}).url).toBe('')
+  })
+
+  it('analiza opciones cortas combinadas de cURL (-sL, -sSk, -XPOST, -H"…")', () => {
+    const a = analizarCurl('curl -sSL -k https://ejemplo.com/datos')
+    expect([a.url, a.metodo, a.opciones.seguirRedirecciones, a.opciones.ignorarCertificado]).toEqual(['https://ejemplo.com/datos', 'GET', true, true])
+    const b = analizarCurl(`curl -XPOST -H'Content-Type: application/json' -d'{"a":1}' localhost:9200/i/_doc`)
+    expect([b.metodo, b.url, b.cuerpo]).toEqual(['POST', 'localhost:9200/i/_doc', { tipo: 'json', texto: '{"a":1}' }])
+    const c = analizarCurl('curl -sIL https://ejemplo.com')
+    expect([c.metodo, c.opciones.seguirRedirecciones]).toEqual(['HEAD', true])
+    expect(() => analizarCurl('curl -sZ https://ejemplo.com')).toThrow('-Z')
   })
 
   it('utilidades de formato y JSON', () => {
@@ -266,6 +284,13 @@ describe('ejecutarPeticion (servidor HTTP local)', () => {
     const sin = await enviar(`${base}/r1`, { opciones: { ...peticionVacia().opciones, seguirRedirecciones: false } })
     expect(sin.estado).toBe(302)
     await expect(enviar(`${base}/bucle`)).rejects.toThrow(/Demasiadas redirecciones/)
+  })
+
+  it('tampoco manda credenciales si la redirección cambia de esquema o de puerto en el mismo dominio', () => {
+    const cab: [string, string][] = [['Authorization', 'Bearer x'], ['Cookie', 'sid=1'], ['Accept', '*/*']]
+    expect(cabecerasAlRedirigir(cab, new URL('https://api.ejemplo.com/a'), new URL('http://api.ejemplo.com/b'))).toEqual([['Accept', '*/*']])
+    expect(cabecerasAlRedirigir(cab, new URL('http://api.ejemplo.com/a'), new URL('http://api.ejemplo.com:8080/b'))).toEqual([['Accept', '*/*']])
+    expect(cabecerasAlRedirigir(cab, new URL('https://api.ejemplo.com/a'), new URL('https://api.ejemplo.com:443/b'))).toEqual(cab)
   })
 
   it('no manda credenciales a otro servidor al redirigir', async () => {

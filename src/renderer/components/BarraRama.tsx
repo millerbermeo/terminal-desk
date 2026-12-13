@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { alCambiarArchivos } from '../versiones/cambios-locales'
 import { validarNombreRef, type EstadoGit, type Rama } from '@shared/versiones'
 import { mensajeDe } from '../tareas/useTareas'
 import { git } from '../versiones/useGit'
@@ -57,6 +58,7 @@ export function BarraRama({ proyectoId, ocupadoAgente }: Props) {
   useEffect(() => {
     if (!ocupadoAgente) void leer()
   }, [ocupadoAgente, leer])
+  useEffect(() => alCambiarArchivos(proyectoId, () => void leer()), [proyectoId, leer])
 
   useEffect(() => {
     if (!abierto) return

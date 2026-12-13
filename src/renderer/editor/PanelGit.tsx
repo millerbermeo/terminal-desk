@@ -3,6 +3,7 @@ import type { ArchivoCambio, EstadoGit } from '@shared/versiones'
 import { git } from '../versiones/useGit'
 import { revisarSecretosAntesDeCommit } from '../versiones/secretos'
 import { insigniaDe } from './lenguajes'
+import { prefijoProyecto, rutaEnProyecto } from './vscode'
 
 interface Props {
   proyectoId: string
@@ -25,6 +26,9 @@ export function PanelGit({ proyectoId, version, onDiff, onAbrir, onCambio }: Pro
   const [mensaje, setMensaje] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const [aviso, setAviso] = useState('')
+  // Dónde está el proyecto dentro del repositorio (un proyecto puede ser una subcarpeta): las rutas de git van desde la raíz
+  // del repositorio y abrir o comparar necesita la ruta del proyecto. `undefined` mientras se averigua.
+  const [prefijo, setPrefijo] = useState<string | null | undefined>(undefined)
 
   const leer = useCallback(() => {
     git('estado', { proyectoId })
@@ -35,6 +39,18 @@ export function PanelGit({ proyectoId, version, onDiff, onAbrir, onCambio }: Pro
     const t = window.setTimeout(leer, 250)
     return () => window.clearTimeout(t)
   }, [leer, version])
+  const raizRepo = estado?.raiz
+  useEffect(() => {
+    if (!raizRepo) return
+    let vigente = true
+    void window.api.archivos.rutaAbsoluta(proyectoId, '').then(
+      (abs) => vigente && setPrefijo(prefijoProyecto(raizRepo, abs)),
+      () => vigente && setPrefijo(null)
+    )
+    return () => {
+      vigente = false
+    }
+  }, [proyectoId, raizRepo])
 
   const correr = async <T,>(f: () => Promise<T>): Promise<T | undefined> => {
     setOcupado(true)
@@ -82,12 +98,13 @@ export function PanelGit({ proyectoId, version, onDiff, onAbrir, onCambio }: Pro
     const dir = a.ruta.slice(0, Math.max(0, a.ruta.length - nombre.length - 1))
     const letra = letraDe(a, preparado)
     const ins = insigniaDe(nombre)
+    const propia = estado.raiz ? (prefijo == null ? null : rutaEnProyecto(a.ruta, prefijo)) : a.ruta
     return (
-      <li className="ed-fila ed-git-fila" title={a.ruta} onClick={() => onDiff(a.ruta)}>
+      <li className="ed-fila ed-git-fila" title={propia === null && prefijo !== undefined ? `${a.ruta} (fuera de este proyecto)` : a.ruta} onClick={() => propia !== null && onDiff(propia)}>
         <span className="ed-ico ed-ins" style={{ color: ins.color }}>{ins.txt}</span>
         <span className="ed-nombre" style={{ color: COLOR[letra] }}>{nombre} <small>{dir}</small></span>
         <span className="ed-git-acciones">
-          <button className="icono" title="Abrir el archivo" onClick={(e) => (e.stopPropagation(), onAbrir(a.ruta))}>↗</button>
+          <button className="icono" title={propia === null ? 'Está fuera de este proyecto' : 'Abrir el archivo'} disabled={propia === null} onClick={(e) => (e.stopPropagation(), propia !== null && onAbrir(propia))}>↗</button>
           {!a.conflicto && (
             <button className="icono" title={preparado ? 'Quitar de lo preparado' : 'Preparar (git add)'} disabled={ocupado} onClick={(e) => (e.stopPropagation(), preparar([a.ruta], !preparado))}>
               {preparado ? '−' : '+'}

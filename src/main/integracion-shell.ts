@@ -33,7 +33,9 @@ if [ -z "$__odesk_integrado" ] && [[ $- == *i* ]]; then
   __odesk_antes() { __odesk_estado=$?; return $__odesk_estado; }
   # Último: fin del comando, carpeta actual y marcas del prompt (se vuelven a poner si otro programa reescribió PS1).
   __odesk_despues() {
-    builtin printf '\\e]133;D;%s\\a\\e]7;file://%s%s\\a' "$__odesk_estado" "\${HOSTNAME:-localhost}" "$PWD"
+    # La carpeta va con «%», saltos de línea, BEL y ESC codificados: Odesk la decodifica como URL y BEL/ESC cortarían la secuencia.
+    local __odesk_dir=\${PWD//[%]/%25}; __odesk_dir=\${__odesk_dir//$'\\n'/%0A}; __odesk_dir=\${__odesk_dir//$'\\a'/%07}; __odesk_dir=\${__odesk_dir//$'\\e'/%1B}
+    builtin printf '\\e]133;D;%s\\a\\e]7;file://%s%s\\a' "$__odesk_estado" "\${HOSTNAME:-localhost}" "$__odesk_dir"
     if [[ $PS1 != *'133;A'* ]]; then PS1='\\[\\e]133;A\\a\\]'"$PS1"'\\[\\e]133;B\\a\\]'; fi
     return $__odesk_estado
   }
@@ -67,7 +69,8 @@ if [[ -o interactive && -z "$__odesk_integrado" ]]; then
   __odesk_integrado=1
   __odesk_antes() { __odesk_estado=$? }
   __odesk_despues() {
-    print -rn -- $'\\e]133;D;'"$__odesk_estado"$'\\a\\e]7;file://'"\${HOST:-localhost}$PWD"$'\\a'
+    local __odesk_dir=\${PWD//[%]/%25}; __odesk_dir=\${__odesk_dir//$'\\n'/%0A}; __odesk_dir=\${__odesk_dir//$'\\a'/%07}; __odesk_dir=\${__odesk_dir//$'\\e'/%1B}
+    print -rn -- $'\\e]133;D;'"$__odesk_estado"$'\\a\\e]7;file://'"\${HOST:-localhost}$__odesk_dir"$'\\a'
     [[ $PS1 == *'133;A'* ]] || PS1=$'%{\\e]133;A\\a%}'"$PS1"$'%{\\e]133;B\\a%}'
   }
   __odesk_preexec() { print -rn -- $'\\e]133;C\\a' }

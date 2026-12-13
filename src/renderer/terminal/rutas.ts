@@ -12,8 +12,9 @@ export interface RutaEnTexto {
   columna?: number
 }
 
-// `src/a.ts:12:5`, `./a/b.tsx(12,5)`, `/abs/x.js:10`, `a/b.py:3`. La extensión debe tener una letra (evita «1.5», «v2.0.1»).
-const RUTA = /(?:\.{1,2}\/|\/)?(?:[\w@.+-]+\/)*[\w@+-][\w@.+-]*\.(?=[A-Za-z0-9]{0,7}[A-Za-z])[A-Za-z0-9]{1,8}(?::(\d+)(?::(\d+))?|\((\d+),(\d+)\))?/g
+// `src/a.ts:12:5`, `./a/b.tsx(12,5)`, `/abs/x.js:10`, `a/b.py:3`. La extensión debe tener una letra (evita «1.5», «v2.0.1»). Los nombres
+// admiten letras de cualquier idioma (`\p{L}`): con `\w`, «src/canción.ts:3» enlazaba solo «n.ts».
+const RUTA = /(?:\.{1,2}\/|\/)?(?:[\p{L}\p{N}_@.+-]+\/)*[\p{L}\p{N}_@+-][\p{L}\p{N}_@.+-]*\.(?=[A-Za-z0-9]{0,7}[A-Za-z])[A-Za-z0-9]{1,8}(?::(\d+)(?::(\d+))?|\((\d+),(\d+)\))?/gu
 // Python: File "/x/y.py", line 12
 const PYTHON = /File "([^"\n]+)", line (\d+)/g
 
@@ -29,7 +30,7 @@ export function buscarRutas(texto: string): RutaEnTexto[] {
     const fin = inicio + m[0].length
     if (salida.some((r) => inicio < r.fin && fin > r.inicio)) continue
     const palabra = texto.slice(texto.slice(0, inicio).search(/\S*$/), fin)
-    if (palabra.includes('://') || /[\w~]$/.test(texto.slice(0, inicio))) continue // parte de una URL, de una palabra o de `~/…`
+    if (palabra.includes('://') || /[\p{L}\p{N}_~]$/u.test(texto.slice(0, inicio))) continue // parte de una URL, de una palabra o de `~/…`
     const linea = m[1] ?? m[3]
     const columna = m[2] ?? m[4]
     const ruta = m[0].replace(/(?::\d+(?::\d+)?|\(\d+,\d+\))$/, '')
@@ -37,6 +38,61 @@ export function buscarRutas(texto: string): RutaEnTexto[] {
     salida.push({ inicio, fin, ruta, ...(linea ? { linea: Number(linea) } : {}), ...(columna ? { columna: Number(columna) } : {}) })
   }
   return salida.sort((a, b) => a.inicio - b.inicio)
+}
+
+// Palabra que puede ser parte de una ruta con espacios: sin comillas, paréntesis, «:» ni separadores de shell.
+const TROZO_RUTA = /(?:^| )([\p{L}\p{N}_@.+~/#-]+) $/u
+const MAX_PALABRAS = 3
+
+/**
+ * Una ruta con espacios («src/mi carpeta/a.ts:3») no se distingue en el texto de varias palabras seguidas de una ruta: además de la
+ * ruta encontrada, se proponen las que empiezan hasta `MAX_PALABRAS` palabras antes, de la más larga a la más corta (la encontrada,
+ * la última). Quien las use se queda con la primera que exista (`elegirRuta`).
+ */
+export function candidatosRuta(texto: string, r: RutaEnTexto): RutaEnTexto[] {
+  const salida: RutaEnTexto[] = [r]
+  let inicio = r.inicio
+  for (let i = 0; i < MAX_PALABRAS; i++) {
+    const m = TROZO_RUTA.exec(texto.slice(0, inicio))
+    if (!m) break
+    inicio -= m[1]!.length + 1
+    salida.unshift({ ...r, inicio, ruta: texto.slice(inicio, r.inicio) + r.ruta })
+  }
+  return salida
+}
+
+/** La primera de `candidatos` que existe (se preguntan todas a la vez), o `null` si ninguna: entonces no hay enlace. */
+export async function elegirRuta(candidatos: RutaEnTexto[], existe: (ruta: string) => Promise<boolean>): Promise<RutaEnTexto | null> {
+  const hay = await Promise.all(candidatos.map((c) => existe(c.ruta).catch(() => false)))
+  return candidatos[hay.indexOf(true)] ?? null
+}
+
+/**
+ * `existe(proyectoId, ruta)` para los enlaces: lee la carpeta del archivo con `listar` y la recuerda `ms` (el proveedor de enlaces se
+ * consulta en cada movimiento del ratón sobre una línea).
+ */
+export function comprobadorArchivos(
+  listar: (proyectoId: string, carpeta: string) => Promise<ReadonlyArray<{ nombre: string; tipo: string }>>,
+  ms = 5000,
+  ahora: () => number = Date.now
+): (proyectoId: string, ruta: string) => Promise<boolean> {
+  const cache = new Map<string, { hasta: number; nombres: Promise<Set<string>> }>()
+  return (proyectoId, ruta) => {
+    const i = ruta.lastIndexOf('/')
+    const carpeta = i < 0 ? '' : ruta.slice(0, i)
+    const clave = `${proyectoId}\n${carpeta}`
+    let e = cache.get(clave)
+    if (!e || e.hasta <= ahora()) {
+      if (cache.size >= 200) cache.clear()
+      const nombres = listar(proyectoId, carpeta).then(
+        (l) => new Set(l.filter((x) => x.tipo !== 'carpeta').map((x) => x.nombre)),
+        () => new Set<string>()
+      )
+      e = { hasta: ahora() + ms, nombres }
+      cache.set(clave, e)
+    }
+    return e.nombres.then((n) => n.has(ruta.slice(i + 1)))
+  }
 }
 
 /** Normaliza una ruta POSIX absoluta (`.` y `..`). */

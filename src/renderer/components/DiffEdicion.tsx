@@ -1,6 +1,7 @@
 import { createContext, memo, useContext, useMemo, useState } from 'react'
 import { compararTextos } from '@shared/diff'
 import { cambiosDeEdicion, revertirCambio, rutaRelativa, type CambioArchivo } from '../agente/utilidades-chat'
+import { avisarCambiosLocales } from '../versiones/cambios-locales'
 import { confirmar } from '../confirmar'
 
 /** Proyecto del chat: con él se puede devolver un cambio a como estaba (sin él solo se muestra el diff). */
@@ -38,6 +39,7 @@ export function Cambio({ c, proyectoId }: { c: CambioArchivo; proyectoId?: strin
       const g = await window.api.archivos.guardar(proyectoId, rel, r.contenido, leido.mtimeMs)
       if (!g.ok) return setAviso(g.motivo === 'conflicto' ? 'El archivo cambió mientras tanto: vuelve a intentarlo.' : (g.mensaje ?? 'No se pudo guardar el archivo.'))
       setEstado('devuelto')
+      avisarCambiosLocales(proyectoId)
     } catch {
       setAviso('No se pudo devolver el cambio.')
     } finally {

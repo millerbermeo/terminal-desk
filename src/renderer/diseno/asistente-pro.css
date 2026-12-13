@@ -74,7 +74,7 @@
 .rv { margin-top: 10px; border-radius: var(--radio-lg); border: 1px solid var(--borde); background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent), var(--bg-sutil); box-shadow: var(--brillo); overflow: hidden; }
 .rv-cab { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 5px 8px 5px 4px; }
 .rv.abierto .rv-cab { border-bottom: 1px solid var(--borde-tenue); }
-.rv-titulo { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; background: none; border: 0; border-radius: 8px; color: var(--texto); text-align: left; }
+.rv-titulo { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-start; gap: 8px; height: 30px; padding: 0 8px; background: none; border: 0; border-radius: 8px; color: var(--texto); text-align: left; }
 .rv-titulo:hover { background: var(--bg-hover); }
 .rv-titulo strong { font-size: var(--t-cuerpo); font-weight: 600; }
 .rv-chevron { display: inline-block; width: 10px; color: var(--texto-tenue); font-size: 15px; line-height: 1; transition: transform var(--medio) var(--muelle); }
@@ -98,7 +98,7 @@
 .rv-check { flex: none; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border-radius: 6px; color: transparent; background: transparent; border: 1.5px solid var(--borde-hover); transition: background var(--rapido) ease, border-color var(--rapido) ease, transform 100ms ease-out; }
 .rv-check:active { transform: scale(0.9); }
 .rv-archivo.revisado .rv-check { color: #0b0c10; background: var(--ok); border-color: var(--ok); }
-.rv-nombre { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 4px; background: none; border: 0; color: var(--texto); text-align: left; }
+.rv-nombre { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-start; gap: 8px; height: 28px; padding: 0 4px; background: none; border: 0; color: var(--texto); text-align: left; }
 .rv-nombre code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.4 var(--fuente-mono); background: none; padding: 0; border: 0; color: inherit; }
 .rv-archivo.revisado .rv-nombre code { color: var(--texto-suave); }
 .rv-archivo.devuelto .rv-nombre code { text-decoration: line-through; text-decoration-color: var(--texto-tenue); }

@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { basename } from 'node:path'
 import { createServer, type Server } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { analizarLsof, analizarNetstat, analizarSs, ancestrosDe, cerrarProceso, cwdDe, duenoDePuerto, procesoEnPuerto, puertoAbierto, type Ejecutar } from '../src/main/puertos'
@@ -58,6 +60,15 @@ describe.skipIf(process.platform === 'win32')('puertos: con procesos de verdad',
     await new Promise((r) => s.close(r))
     expect(await puertoAbierto(puerto)).toBe(false)
     expect(await duenoDePuerto(puerto)).toBeUndefined()
+  })
+
+  it.runIf(process.platform === 'linux')('si `ss` da el nombre del hilo principal («MainThread», como Node), dice el programa', async () => {
+    const ej: Ejecutar = async (cmd) => (cmd === 'ss' ? `LISTEN 0 511 127.0.0.1:4000 0.0.0.0:* users:(("MainThread",pid=${process.pid},fd=21))` : '')
+    const programa = basename(readFileSync('/proc/self/cmdline', 'utf8').split('\0')[0]!)
+    expect(programa).not.toBe('MainThread')
+    expect((await duenoDePuerto(4000, ej))?.proceso).toBe(programa)
+    const python: Ejecutar = async (cmd) => (cmd === 'ss' ? `LISTEN 0 511 127.0.0.1:4000 0.0.0.0:* users:(("uvicorn",pid=${process.pid},fd=21))` : '')
+    expect((await duenoDePuerto(4000, python))?.proceso).toBe('uvicorn') // el nombre de `ss` vale si no es el de un hilo
   })
 
   it('ancestrosDe y cwdDe', async () => {

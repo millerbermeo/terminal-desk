@@ -1,6 +1,6 @@
 import type { ResultadoHerramienta } from '@shared/core/herramientas'
 import type { DatosNuevaTarea, FiltroTareas, ParcheTarea, Tarea } from '@shared/tareas'
-import { categoriaDe, dependenciasAbiertas, type EstadoTarea } from '@shared/tareas'
+import { categoriaDe, dependenciasAbiertas, fechaCorta, type EstadoTarea } from '@shared/tareas'
 import { HERRAMIENTAS_TAREAS } from '@shared/tareas-herramientas'
 import { validarEntrada, type Herramienta } from '../tools/registro'
 import type { ServicioTareas } from './servicio'
@@ -23,10 +23,12 @@ const aMs = (v: unknown, campo: string): number => {
   return ms
 }
 
-const FECHAS = new Set(['creada', 'actualizada', 'inicio', 'vence', 'completada', 'fecha'])
+const FECHAS = new Set(['creada', 'actualizada', 'completada', 'fecha'])
+/** Fechas que son un día (se eligen en el calendario): en la zona local, como las ve la persona (en UTC caían en otro día). */
+const DIAS = new Set(['inicio', 'vence'])
 /** JSON legible para el modelo: las fechas en ISO en vez de milisegundos. */
 const aTexto = (valor: unknown): string => {
-  const t = JSON.stringify(valor, (k, v) => (FECHAS.has(k) && typeof v === 'number' ? new Date(v).toISOString() : v))
+  const t = JSON.stringify(valor, (k, v) => (typeof v !== 'number' ? v : DIAS.has(k) ? fechaCorta(v) : FECHAS.has(k) ? new Date(v).toISOString() : v))
   return t.length > MAX_SALIDA ? t.slice(0, MAX_SALIDA) + '\n[… truncado: acota la consulta]' : t
 }
 

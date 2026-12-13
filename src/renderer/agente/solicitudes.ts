@@ -21,6 +21,16 @@ export interface Solicitud {
 }
 
 /**
+ * Nota al pie del modal de contraseña: cuánto vale lo que se autoriza. Leer credenciales queda autorizado para el resto de la
+ * conversación (`Nucleo.credencialesAutorizadas`, solo en memoria); escribir en algo protegido y `sudo`, solo esa vez.
+ */
+export function notaContrasena(s: Pick<Solicitud, 'credenciales' | 'escritura'>): string {
+  if (s.escritura) return 'La contraseña solo confirma que eres tú: no se guarda ni se envía a la IA. Vale solo para este cambio.'
+  if (s.credenciales) return 'La contraseña solo confirma que eres tú: no se guarda ni se envía a la IA. Vale para el resto de esta conversación, hasta que cierres Odesk.'
+  return 'La contraseña se usa solo para este comando: no se guarda ni se envía a la IA.'
+}
+
+/**
  * Confirmaciones pendientes de TODAS las celdas y ventanas del renderer. Es global a propósito: un solo modal atiende
  * a varios asistentes a la vez y no se pierde nada al cambiar de pantalla.
  */

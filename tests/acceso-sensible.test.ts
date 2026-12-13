@@ -34,7 +34,27 @@ describe('motivoBashSensible', () => {
     'cat ~/.ssh/id_ed25519',
     'cat /proc/1/environ',
     'gh auth token',
-    'docker inspect api'
+    'docker inspect api',
+    // Volcados del entorno que se colaban (`jq` es de solo lectura: pasaba sin preguntar nada).
+    'jq -n env',
+    "jq -n '$ENV'",
+    "jq -n 'env.HOME'",
+    "jq -n '$ENV | keys'",
+    '/usr/bin/env',
+    'command env',
+    'env -0',
+    'env -u PATH',
+    '/usr/bin/printenv HOME',
+    'export',
+    'declare -p',
+    'typeset -px',
+    "awk 'BEGIN{for(k in ENVIRON) print k, ENVIRON[k]}'",
+    "perl -e 'print %ENV'",
+    "perl -le 'print $ENV{HOME}'",
+    "ruby -e 'p ENV'",
+    "php -r 'print_r(getenv());'",
+    'ps eww',
+    'ps auxe'
   ])('pide contraseña: %s', (c) => expect(motivoBashSensible(c)).not.toBeNull())
 
   it.each([
@@ -47,7 +67,16 @@ describe('motivoBashSensible', () => {
     'set -e; pnpm build',
     'cat ~/.ssh/id_ed25519.pub',
     'echo $PATH',
-    'gh secret list'
+    'gh secret list',
+    "jq '.scripts' package.json",
+    'jq -r .version package.json',
+    'ps aux',
+    'ps -ef',
+    'ps -o pid,user,etime',
+    'export FOO=1 && pnpm test',
+    "awk '{print $1}' x.txt",
+    "perl -pe 's/a/b/' x.txt",
+    'declare -a lista'
   ])('no pide: %s', (c) => expect(motivoBashSensible(c)).toBeNull())
 })
 
@@ -83,6 +112,15 @@ describe('permiso del CLI: acceso a credenciales con la contraseña del equipo',
       await autorizar(m, 1)
       expect(await r).toEqual({ permitir: true })
     }
+  })
+
+  it('`jq -n env` (de solo lectura) pide la contraseña en vez de pasar solo', async () => {
+    const m = montar()
+    const r = m.permiso({ herramienta: 'Bash', entrada: { command: 'jq -n env' } })
+    await vi.waitFor(() => expect(m.solicitudes()).toHaveLength(1))
+    expect(m.solicitudes()[0]).toMatchObject({ sudo: true, credenciales: true })
+    m.puerta.responder(m.solicitudes()[0]!.solicitudId, { aprobado: false })
+    expect((await r).permitir).toBe(false)
   })
 
   it('con la contraseña una vez, la misma conversación no la vuelve a pedir; otra conversación sí', async () => {

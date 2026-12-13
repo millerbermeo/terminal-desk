@@ -202,7 +202,9 @@ export const EditorCodigo = forwardRef<ManejoEditor, Props>(function EditorCodig
     reemplazar: (r, texto) => {
       const v = vista.current
       if (r === actual.current && v) {
-        const sel = Math.min(v.state.selection.main.head, texto.length)
+        // con la longitud del documento ya partido en líneas: con la del texto, un «\r\n» contaba dos y el cursor podía caer
+        // fuera («Selection points outside of document») y el cambio no se aplicaba
+        const sel = Math.min(v.state.selection.main.head, v.state.toText(texto).length)
         v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: texto }, selection: { anchor: sel }, annotations: [externa.of(true)] })
       } else {
         const e = estados.current.get(r)

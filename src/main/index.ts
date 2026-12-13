@@ -5,7 +5,7 @@ import { basename, join, resolve } from 'node:path'
 import icono from '../../resources/icon.png?asset'
 import type { Proveedor, Recurso } from '@shared/modelos'
 import type { AccionNavegador } from '@shared/navegador'
-import { Canales, type CambioConexion, type DestinoActivacion, type OpcionesTerminal, type PayloadVentana, type CierreHijas, type PestanaSuelta, type SolicitudAgregar, type SolicitudCopia } from '@shared/ipc'
+import { Canales, type CambioConexion, type HistorialTerminal, type DestinoActivacion, type OpcionesTerminal, type PayloadVentana, type CierreHijas, type PestanaSuelta, type SolicitudAgregar, type SolicitudCopia } from '@shared/ipc'
 import { registrarIpcArchivos } from './archivos-ipc'
 import type { GestorArchivos } from './archivos'
 import { crearModulosRemotos } from './remoto/modulos'
@@ -266,6 +266,12 @@ const terminales = new GestorTerminales({
     duenos.delete(id)
     metaTerminales.delete(id)
     arranque.alSalir(id)
+  },
+  // Cerrada a propósito (panel, IA, ventana que se cierra…): no llega `onSalida`, así que se suelta aquí lo que se guardaba de ella.
+  onCerrada: (id) => {
+    lotesTerminal.delete(id)
+    duenos.delete(id)
+    metaTerminales.delete(id)
   }
 }, { integracion: join(DIR, 'shell') })
 
@@ -1310,7 +1316,9 @@ function registrarIpc(): void {
     return id
   })
   // La ventana que adjunta pasa a ser la dueña; se le devuelve lo ya mostrado para repintarlo.
-  ipcMain.handle(Canales.terminalAdjuntar, (e, id: string, cols: number, rows: number) => {
+  ipcMain.handle(Canales.terminalAdjuntar, (e, id: string, cols: number, rows: number): HistorialTerminal => {
+    // Terminó mientras pasaba de una ventana a otra (su aviso de salida fue a la anterior): se dice, en vez de adjuntar algo muerto.
+    if (!terminales.viva(id)) return { texto: '', fin: 0, terminada: true }
     vaciarLote(id) // lo pendiente sale ya al dueño anterior; el nuevo lo recibe dentro del historial (mismo `fin`)
     duenos.set(id, e.sender.id)
     terminales.redimensionar(id, cols, rows)
@@ -1385,6 +1393,7 @@ function registrarIpc(): void {
   ipcMain.handle(Canales.ajustesLeer, (_e, clave: string) => leerAjustes(clave))
   ipcMain.handle(Canales.ajustesFijar, (_e, clave: string, cambios: { modelo?: string | null; autonomia?: string | null; esfuerzo?: string | null }) => fijarAjustes(clave, cambios ?? {}))
   ipcMain.handle(Canales.terminalEnShell, (_e, id: string) => terminales.enShell(String(id)))
+  ipcMain.handle(Canales.terminalOcupada, (_e, id: string) => terminales.ocupada(String(id)))
   ipcMain.handle(Canales.terminalHistorialComandos, () => historialComandos.lista())
   ipcMain.on(Canales.terminalRegistrarComando, (_e, comando: string) => void historialComandos.agregar(comando))
 }

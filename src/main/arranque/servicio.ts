@@ -63,6 +63,8 @@ interface Vivo {
   pid: number | undefined
   inicio: number
   buffer: string
+  /** Lo que la terminal repite al escribir el comando (la línea entera, la activación del entorno de Python y el comando): no es salida. */
+  ecos: string[]
   shellLecturas: number
   /** `manual`: lo detuvo el usuario; `salio`: la terminal se cerró sola o desde la interfaz. */
   cerrada?: 'manual' | 'salio'
@@ -78,6 +80,9 @@ export function entornoPython(carpeta: string, windows = WINDOWS): string | unde
   return CARPETAS_VENV.find((d) => existsSync(windows ? resolve(carpeta, d, 'Scripts', 'activate.bat') : resolve(carpeta, d, 'bin', 'activate')))
 }
 const clave = (proyectoId: string, comandoId: string): string => `${proyectoId}|${comandoId}`
+
+/** Salida del comando sin el eco de lo que se escribió (el texto de «listo» no puede salir del eco: la terminal lo repite al escribirlo). */
+const salidaSinEco = (v: Pick<Vivo, 'buffer' | 'ecos'>): string => v.ecos.reduce((b, e) => b.split(e).join(''), v.buffer)
 
 const dormir = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise((listo) => {
@@ -310,16 +315,18 @@ export class ServicioArranque {
     }
 
     this.emitir(proyecto.id, c.id, 'arrancando')
+    // Con un entorno virtual de Python en la carpeta, se activa antes (si no, `uvicorn` y compañía no se encuentran).
+    const escrito = conEntornoPython(c.comando, entornoPython(ruta), WINDOWS)
     const ptyId = this.deps.terminales.crear({ cwd: ruta, cols: 120, rows: 30 })
-    const vivo: Vivo = { proyectoId: proyecto.id, comandoId: c.id, ptyId, pid: this.deps.terminales.pid(ptyId), inicio: Date.now(), buffer: '', shellLecturas: 0 }
+    const ecos = [...new Set([escrito, escrito.slice(0, escrito.length - c.comando.length), c.comando])].filter((e) => e.trim() !== '')
+    const vivo: Vivo = { proyectoId: proyecto.id, comandoId: c.id, ptyId, pid: this.deps.terminales.pid(ptyId), inicio: Date.now(), buffer: '', ecos, shellLecturas: 0 }
     this.vivos.set(k, vivo)
     this.porPty.set(ptyId, k)
     this.vigilar()
     this.emitir(proyecto.id, c.id, 'arrancando', undefined, ptyId)
     this.deps.alTerminal({ proyectoId: proyecto.id, comandoId: c.id, nombre: c.nombre, ptyId, cwd: ruta })
     // Se escribe en el shell interactivo (hereda PATH/nvm); si no ha terminado de iniciar, la entrada espera en el pty.
-    // Con un entorno virtual de Python en la carpeta, se activa antes (si no, `uvicorn` y compañía no se encuentran).
-    this.deps.terminales.escribir(ptyId, conEntornoPython(c.comando, entornoPython(ruta), WINDOWS) + '\r')
+    this.deps.terminales.escribir(ptyId, escrito + '\r')
 
     const r = await this.esperarListo(c, vivo, signal)
     if (r.ok) {
@@ -371,13 +378,13 @@ export class ServicioArranque {
       if (signal.aborted || v.cerrada === 'manual') return { ok: false, mensaje: 'Cancelado', cancelado: true }
       if (v.cerrada === 'salio') return { ok: false, mensaje: 'La terminal se cerró antes de que el comando estuviera listo' }
       if (c.esperar === 'puerto' && c.puerto !== undefined && (await this.deps.puertoAbierto(c.puerto))) return { ok: true }
-      if (c.esperar === 'texto' && c.textoListo && contieneTexto(v.buffer.split(c.comando).join(''), c.textoListo)) return { ok: true }
+      if (c.esperar === 'texto' && c.textoListo && contieneTexto(salidaSinEco(v), c.textoListo)) return { ok: true }
       if (c.esperar === 'tiempo' && Date.now() >= limite) return { ok: true }
       if (this.terminado(v)) {
         if (c.esperar === 'tiempo') return { ok: true, mensaje: 'El comando terminó' }
         // un último vistazo: pudo abrir el puerto / escribir el texto justo antes de acabar
         if (c.esperar === 'puerto' && c.puerto !== undefined && (await this.deps.puertoAbierto(c.puerto))) return { ok: true }
-        if (c.esperar === 'texto' && c.textoListo && contieneTexto(v.buffer.split(c.comando).join(''), c.textoListo)) return { ok: true }
+        if (c.esperar === 'texto' && c.textoListo && contieneTexto(salidaSinEco(v), c.textoListo)) return { ok: true }
         return { ok: false, mensaje: c.esperar === 'puerto' ? `El comando terminó sin abrir el puerto ${c.puerto}` : `El comando terminó sin mostrar «${c.textoListo}»` }
       }
       if (c.esperar !== 'tiempo' && Date.now() >= limite) {

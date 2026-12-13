@@ -71,8 +71,16 @@ function principal(ev) {
   const ruta = typeof e.file_path === 'string' ? e.file_path : typeof e.notebook_path === 'string' ? e.notebook_path : ''
   if (!ruta) return preguntar('edición sin ruta.')
   const cwd = ev.cwd || process.cwd()
-  if (dentro(real(path.resolve(cwd, ruta)), real(cwd))) return responder()
-  preguntar('«' + ruta + '» está fuera de la carpeta del proyecto.')
+  const destino = real(path.resolve(cwd, ruta))
+  const raiz = real(cwd)
+  if (!dentro(destino, raiz)) return preguntar('«' + ruta + '» está fuera de la carpeta del proyecto.')
+  // Misma regla que motivoProtegidaEnProyecto (shared/acceso-equipo.ts): git interno y ajustes/ganchos de Claude Code.
+  const partes = path.relative(raiz, destino).split(path.sep).filter(Boolean)
+  const i = partes.lastIndexOf('.claude')
+  const resto = i >= 0 ? partes.slice(i + 1) : []
+  if (partes.includes('.git') || (resto.length === 1 && /^settings(\\.local)?\\.json$/.test(resto[0])) || resto[0] === 'hooks')
+    return preguntar('«' + ruta + '» es configuración de git o de Claude Code del proyecto.')
+  responder()
 }
 
 let crudo = ''

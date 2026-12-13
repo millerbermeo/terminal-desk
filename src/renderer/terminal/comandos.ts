@@ -26,6 +26,8 @@ interface Comando {
   t0?: number
   texto?: string
   fin?: ComandoTerminado
+  /** Carpeta al terminar (el OSC 7 llega justo después de D): la de su salida, también tras un `cd x && …`. */
+  cwdDespues?: string
   decoraciones: IDecoration[]
 }
 
@@ -78,6 +80,10 @@ export class ComandosTerminal {
     this.integrado = true
     const [tipo, ...resto] = datos.split(';')
     if (tipo === 'A') {
+      const ultimo = this.comandos.at(-1)
+      if (ultimo && ultimo.cwdDespues === undefined) ultimo.cwdDespues = this.cwd
+      // Un prompt sin comando (Intro en vacío, Ctrl+C al escribir) no se guarda: sus marcas no hacen falta.
+      if (this.actual && !this.actual.c) this.soltarMarcas(this.actual)
       const a = this.t.registerMarker(0)
       if (!a) return
       this.actual = { a, decoraciones: [] }
@@ -137,8 +143,29 @@ export class ComandosTerminal {
 
   private guardar(c: Comando): void {
     this.comandos.push(c)
-    while (this.comandos.length > MAX_COMANDOS) this.comandos.shift()!.decoraciones.forEach((d) => d.dispose())
+    while (this.comandos.length > MAX_COMANDOS) this.soltarMarcas(this.comandos.shift()!)
   }
+
+  private soltarMarcas(c: Comando): void {
+    c.decoraciones.forEach((d) => d.dispose())
+    c.a.dispose()
+    c.b?.marca.dispose()
+    c.c?.dispose()
+  }
+
+  /**
+   * Carpeta en la que hay que resolver una ruta escrita en la línea `y` del buffer: la del comando que la escribió al terminar (tras un
+   * `cd` posterior, los errores viejos siguen abriendo su archivo); si es del comando en marcha o no se sabe, la actual.
+   */
+  cwdEnLinea(y: number): string | undefined {
+    if (this.actual && !this.actual.a.isDisposed && this.actual.a.line <= y) return this.cwd
+    for (let i = this.comandos.length - 1; i >= 0; i--) {
+      const c = this.comandos[i]!
+      if (!c.a.isDisposed && c.a.line <= y) return c.cwdDespues ?? this.cwd
+    }
+    return this.cwd
+  }
+
 
   private decorar(c: Comando): void {
     const fin = c.fin!

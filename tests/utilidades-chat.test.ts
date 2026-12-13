@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { EventoAgente } from '../src/shared/core/agente'
 import {
+  marcarDeshechosDesde,
+  textoBienvenida,
+  pieUso,
+  textoRamificar,
+  tituloRama,
+  turnosParaRama,
   editableHasta,
   LIMITE_EDICION_MS,
   alternarFijada,
@@ -214,5 +220,54 @@ describe('editableHasta', () => {
     expect(editableHasta({ ...base, descartado: true }, true, 1_000)).toBeUndefined()
     expect(editableHasta({ ...base, modo: 'comando' }, true, 1_000)).toBeUndefined()
     expect(editableHasta({ modo: 'chat', prompt: 'hola' }, true, 1_000)).toBeUndefined()
+  })
+})
+
+describe('pieUso', () => {
+  it('concuerda en número y separa lo nuevo de la caché', () => {
+    expect(pieUso('asistente', 1, { tokensEntrada: 900, tokensSalida: 100 })).toBe(`asistente · 1 paso · ${(1000).toLocaleString()} tokens`)
+    expect(pieUso('asistente', 2, { tokensEntrada: 60000, tokensSalida: 373, tokensCache: 59868 })).toBe(
+      `asistente · 2 pasos · ${(60373).toLocaleString()} tokens (${(505).toLocaleString()} nuevos · ${(59868).toLocaleString()} de caché)`
+    )
+  })
+  it('sin consumo informado (pregunta lateral por side_question) no dice «0 tokens»', () => {
+    expect(pieUso('asistente', 1, { tokensEntrada: 0, tokensSalida: 0 })).toBe('asistente · 1 paso')
+    expect(pieUso('asistente', 0, { tokensEntrada: 0, tokensSalida: 0 })).toBe('asistente')
+  })
+})
+
+describe('ramificar', () => {
+  it('cuenta en el aviso lo mismo que se lleva a la rama, en singular si es uno', () => {
+    const t = (estado: string, o: object = {}) => ({ estado, ...o }) as never
+    const turnos = [t('completado'), t('completado', { lateral: true }), t('completado', { descartado: true }), t('en_curso')]
+    expect(turnosParaRama(turnos, 3)).toHaveLength(1)
+    expect(textoRamificar(1)).toMatch(/^Se abre otra conversación con el primer mensaje\./)
+    expect(textoRamificar(3)).toMatch(/con los 3 primeros mensajes\./)
+  })
+  it('el título se corta con «…» y en una sola línea', () => {
+    expect(tituloRama('  hola\n  mundo ')).toBe('hola mundo')
+    expect(tituloRama('a'.repeat(80))).toBe(`${'a'.repeat(59)}…`)
+    expect(tituloRama('   ')).toBe('conversación')
+  })
+})
+
+describe('marcarDeshechosDesde («Deshacer todo»)', () => {
+  it('marca ese turno y los posteriores del hilo, no los anteriores ni laterales, heredados o en curso', () => {
+    const t = (estado: string, o: object = {}) => ({ estado, ...o }) as { estado: string; lateral?: boolean; heredado?: boolean; archivosDeshechos?: boolean }
+    const turnos = [t('completado'), t('completado'), t('completado', { lateral: true }), t('completado'), t('en_curso')]
+    const r = marcarDeshechosDesde(turnos as never[], 1) as typeof turnos
+    expect(r.map((x) => Boolean(x.archivosDeshechos))).toEqual([false, true, false, true, false])
+    expect(r[0]).toBe(turnos[0]) // lo que no cambia conserva la identidad (TurnoVista va memoizado)
+    expect(marcarDeshechosDesde([t('completado', { heredado: true })] as never[], 0)[0]).toEqual({ estado: 'completado', heredado: true })
+  })
+})
+
+describe('textoBienvenida', () => {
+  it('describe la autonomía elegida y solo ofrece «Flujo» si está disponible', () => {
+    const sub = textoBienvenida({ autonomia: 'autonomo', modeloAuto: false, flujo: false })
+    expect(sub).not.toMatch(/confirmación\.|Flujo|router/)
+    expect(sub).toMatch(/sin pedir confirmación/)
+    expect(textoBienvenida({ autonomia: 'preguntar', modeloAuto: true, flujo: true })).toMatch(/router.*te pide confirmación.*«Flujo»/)
+    expect(textoBienvenida({ autonomia: 'ediciones', modeloAuto: false, flujo: false })).toMatch(/Edita archivos sin preguntar/)
   })
 })

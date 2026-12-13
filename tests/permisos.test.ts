@@ -35,6 +35,12 @@ describe('validarRegla', () => {
     expect(validarRegla(r('git push'))).toMatch(/destructiva/)
     expect(validarRegla(r('rm -rf build'))).toMatch(/destructiva/)
     expect(validarRegla(r('git * status'))).toMatch(/comodín/)
+    // `pnpm *` dejaba pasar `pnpm exec <lo que sea>` y `pnpm dlx <paquete>` sin preguntar.
+    for (const p of ['pnpm *', 'npm *', 'yarn *', 'npm exec *', 'npm x *', 'pnpm exec *', 'pnpm dlx *', 'yarn dlx *', 'yarn exec *', 'bun x *'])
+      expect(validarRegla(r(p)), p).toMatch(/cualquier programa|código arbitrario/)
+    expect(validarRegla(r('pnpm run *'))).toBeNull()
+    expect(validarRegla(r('pnpm test *'))).toBeNull()
+    expect(validarRegla(r('pnpm exec vitest run'))).toBeNull() // exacto sí
     expect(validarRegla(r('*'))).toMatch(/comodín/)
     expect(validarRegla(r(''))).toMatch(/vacío/)
     expect(validarRegla(r('*', 'permitir', 'herramienta'))).toMatch(/todas/)
@@ -51,6 +57,9 @@ describe('decidir', () => {
     expect(decidir([r('pnpm test')], cmd('pnpm', 'test'))).toBe('permitir')
     expect(decidir([r('pnpm test'), r('pnpm *', 'denegar')], cmd('pnpm', 'test'))).toBe('denegar')
     expect(decidir([r('git *')], cmd('git', 'push'))).toBeNull() // destructivo: siempre pregunta
+    // Una regla amplia guardada antes no tapa lo destructivo escondido tras opciones o el gestor de paquetes.
+    expect(decidir([r('git *')], cmd('git', '-C', '.', 'push', '--force'))).toBeNull()
+    expect(decidir([r('pnpm *')], cmd('pnpm', 'exec', 'rm', '-rf', 'src'))).toBeNull()
     expect(decidir([r('git *')], cmd('git', 'status'))).toBe('permitir')
     expect(decidir([r('git *')], cmd('git', '-c', 'core.pager=sh', 'log'))).toBeNull() // git -c ejecuta programas
     expect(decidir([r('git push', 'denegar')], cmd('git', 'push'))).toBe('denegar') // denegar incluso lo destructivo

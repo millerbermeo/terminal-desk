@@ -3,11 +3,14 @@ import { esEnvioDuplicado } from '@shared/core/duplicados'
 import { notificarRespuesta } from './notificaciones'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { EventoAgente, SolicitudAgente } from '@shared/core/agente'
+import type { EjecucionEnVivo } from '@shared/core/en-vivo'
 import type { Adjunto } from '@shared/core/adjuntos'
-import type { EstadoTurno, TurnoGuardado } from '@shared/core/sesion'
+import type { EstadoTurno, SesionGuardada, TurnoGuardado } from '@shared/core/sesion'
 import type { AvisoExterno } from '@shared/remoto'
-import { etiquetarEjecucion, limpiarEjecucion } from './solicitudes'
-import { bloqueFijado, FIJADO_VACIO, guardarFijado, guardarHuellaEnviada, huellaFijado, leerFijado, leerHuellaEnviada, type ContextoFijado } from './fijado'
+import { etiquetarEjecucion, limpiarEjecucion, quitarSolicitud, sembrarSolicitud } from './solicitudes'
+import { marcarDeshechosDesde, tituloRama, turnosParaRama } from './utilidades-chat'
+import { cargarEnVivo, ejecucionesPorAdoptar, observarEnVivo, solicitudesEsperando, turnoEnVivo, verEnVivo } from './en-vivo'
+import { bloqueFijado, FIJADO_VACIO, guardarFijado, guardarHuellaEnviada, huellaFijado, leerFijado, leerHuellaEnviada, olvidarFijado, type ContextoFijado } from './fijado'
 
 export type { EstadoTurno }
 
@@ -35,6 +38,8 @@ export interface Turno {
   heredado?: boolean
   /** Respuesta descartada con «Regenerar». */
   descartado?: boolean
+  /** Sus cambios de archivos se deshicieron («Deshacer todo» desde este turno o uno anterior). */
+  archivosDeshechos?: boolean
   /**
    * Cuándo llegó cada evento (ms, paralelo a `eventos`): la línea de tiempo de «Ver trabajo». Solo en turnos vistos en vivo; los
    * recuperados del historial no lo tienen y la vista ordena por secuencia.
@@ -183,6 +188,13 @@ export function useAgente(
   const destinoActual = useRef<string | undefined | null>(null)
   const fijarDestino = useCallback((proyectoId: string | undefined | null): void => void (destinoActual.current = proyectoId), [])
   const pintado = useRef<ReturnType<typeof setTimeout> | undefined>(undefined) // repintado pendiente del texto en streaming
+  /**
+   * Ejecuciones de la conversación que siguen en main sin que este chat las lanzara (la ventana se recargó a mitad de una respuesta,
+   * se cerró la ventana que la lanzó…): se pintan con lo que guarda `MonitorEnVivo`, que llega a todas las ventanas, y al terminar
+   * se guardan como cualquier turno. Sus eventos de `core:evento` se ignoran (llegarían dos veces, o a otra ventana).
+   */
+  const porMonitor = useRef(new Map<string, EjecucionEnVivo | undefined>()) // ejecucionId -> última versión pintada
+  const sembradasMonitor = useRef(new Set<string>()) // aprobaciones de esas ejecuciones que añadió este chat
   const actualizar = useCallback((f: (ts: Turno[]) => Turno[]): void => {
     ref.current = f(ref.current)
     setTurnos(ref.current)
@@ -190,6 +202,7 @@ export function useAgente(
 
   const procesar = useCallback(
     (e: EventoAgente): void => {
+      if (porMonitor.current.has(e.ejecucionId)) return // ese turno lo alimenta el monitor de main (ver `adoptarVivas`)
       const i = ref.current.findIndex((t) => t.ejecucionId === e.ejecucionId)
       if (i < 0) {
         if (enVuelo.current > 0) huerfanos.current.set(e.ejecucionId, [...(huerfanos.current.get(e.ejecucionId) ?? []), e])
@@ -257,6 +270,55 @@ export function useAgente(
     [actualizar]
   )
 
+  // Pinta los turnos adoptados con lo último del monitor; al terminar dejan de seguirse (y el efecto de guardar los guarda).
+  const sincronizarMonitor = useCallback((): void => {
+    if (!porMonitor.current.size) return
+    let terminado: Turno | undefined
+    let cambio = false
+    const nuevos = ref.current.map((t) => {
+      if (!t.ejecucionId || !porMonitor.current.has(t.ejecucionId)) return t
+      const v = verEnVivo(t.ejecucionId)
+      if (!v || v === porMonitor.current.get(t.ejecucionId)) return t // olvidada por main (queda como estaba) o sin cambios
+      porMonitor.current.set(t.ejecucionId, v)
+      const esperando = solicitudesEsperando(v)
+      for (const e of esperando) if (sembrarSolicitud(e)) sembradasMonitor.current.add(e.solicitudId)
+      for (const id of v.resueltas ?? []) if (sembradasMonitor.current.delete(id)) quitarSolicitud(id)
+      if (esperando.length) etiquetarEjecucion(t.ejecucionId, t.destino)
+      const n: Turno = { ...turnoEnVivo(v, t.destino), clave: t.clave }
+      if (n.estado !== 'en_curso') {
+        porMonitor.current.delete(t.ejecucionId)
+        if (t.estado === 'en_curso') terminado = n
+      }
+      cambio = true
+      return n
+    })
+    if (!cambio) return
+    actualizar(() => nuevos)
+    if (terminado) notificarRespuesta(terminado, opcionesRef.current.clave, opcionesRef.current.aLaVista?.() ?? false)
+  }, [actualizar])
+  useEffect(() => observarEnVivo(sincronizarMonitor), [sincronizarMonitor])
+  useEffect(() => () => sembradasMonitor.current.forEach(quitarSolicitud), [])
+
+  /** Tras abrir una conversación guardada: recoge lo que main sigue ejecutando (o acaba de terminar) de ella y aún no está guardado. */
+  const adoptarVivas = useCallback(
+    async (s: SesionGuardada, recuperados: readonly Turno[]): Promise<void> => {
+      const vivas = await cargarEnVivo()
+      if (sesionRef.current !== s.id || ref.current[recuperados.length - 1] !== recuperados[recuperados.length - 1]) return // ya se abrió otra
+      const nuevas = ejecucionesPorAdoptar(vivas, s.id, s.transcripcion, (id) => adoptadas.has(id) || ref.current.some((t) => t.ejecucionId === id))
+      if (!nuevas.length) return
+      const destino = recuperados[recuperados.length - 1]?.destino ?? 'general'
+      const turnosNuevos = nuevas.map((v): Turno => {
+        adoptadas.add(v.ejecucionId)
+        if (v.estado === 'en_curso') porMonitor.current.set(v.ejecucionId, undefined) // lo terminado entra tal cual y se guarda ya
+        return { ...turnoEnVivo(v, destino), clave: `t${++contador.current}` }
+      })
+      // Van justo tras lo guardado, por si la persona ya escribió algo mientras tanto.
+      actualizar((ts) => [...ts.slice(0, recuperados.length), ...turnosNuevos, ...ts.slice(recuperados.length)])
+      sincronizarMonitor()
+    },
+    [actualizar, sincronizarMonitor]
+  )
+
   // Al montar: se retoma la conversación activa de este proyecto (sobrevive a cerrar la celda o reiniciar la app).
   useEffect(() => {
     const propia = reclamar(claveActiva) // si otra celda del mismo proyecto ya la tiene, esta empieza la suya
@@ -272,12 +334,14 @@ export function useAgente(
         setFijado(leerFijado(s.id) ?? FIJADO_VACIO)
         actualizar(() => recuperados)
         setSesionId(s.id)
+        sesionRef.current = s.id
         setContextoEstimado(s.tokensContexto)
+        void adoptarVivas(s, recuperados)
       })
     return () => {
       if (propia) liberar(claveActiva)
     }
-  }, [claveActiva, actualizar])
+  }, [claveActiva, actualizar, adoptarVivas])
 
   // La conversación actual es la «activa» del proyecto hasta que se abra otra o se empiece una nueva.
   useEffect(() => {
@@ -468,10 +532,12 @@ export function useAgente(
       setFijado(leerFijado(s.id) ?? FIJADO_VACIO)
       actualizar(() => recuperados)
       setSesionId(s.id)
+      sesionRef.current = s.id
       setContextoEstimado(s.tokensContexto)
       setAbriendo('pintando')
+      void adoptarVivas(s, recuperados)
     },
-    [actualizar]
+    [actualizar, adoptarVivas]
   )
 
   /** Cambia el contexto fijado (se guarda ya si la conversación existe; si no, con el primer mensaje). */
@@ -491,14 +557,14 @@ export function useAgente(
     async (clave: string): Promise<void> => {
       const i = ref.current.findIndex((t) => t.clave === clave)
       if (i < 0) return
-      const llevados = ref.current.slice(0, i + 1).filter((t) => !t.lateral && !t.descartado && t.estado !== 'en_curso')
+      const llevados = turnosParaRama(ref.current, i)
       if (!llevados.length) throw new Error('No hay nada terminado que llevar a la rama.')
       const guardables: TurnoGuardado[] = llevados.map(({ clave: _c, ejecucionId: _e, parcial: _p, inicio: _i, externo: _x, ...t }) => t)
       const { resumen } = await window.api.core.ramificar(guardables).catch((err: Error) => {
         throw new Error(err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
       })
       const fijo = fijadoRef.current
-      const origen = (llevados[0]!.prompt.replace(/\s+/g, ' ').trim() || 'conversación').slice(0, 60)
+      const origen = tituloRama(llevados[0]!.prompt)
       nuevaConversacion()
       setFijado(fijo) // la rama conserva el contexto fijado de la original
       const copias: Turno[] = guardables.map((t, j) => ({ ...t, clave: `h${j}`, parcial: '', heredado: true }))
@@ -516,10 +582,25 @@ export function useAgente(
     [actualizar]
   )
 
+  /**
+   * Los archivos volvieron a como estaban antes del turno `clave` (punto de control del CLI): se deshizo ese turno y todos los
+   * posteriores. Se marcan y se guarda ya, para que el panel de cambios lo diga también al volver a abrir la conversación.
+   */
+  const marcarDeshechos = useCallback(
+    (clave: string): void => {
+      const i = ref.current.findIndex((t) => t.clave === clave)
+      if (i < 0) return
+      guardados.current = -1 // fuerza el guardado aunque no haya turnos nuevos
+      actualizar((ts) => marcarDeshechosDesde(ts, i))
+    },
+    [actualizar]
+  )
+
   /** Borra una conversación del historial; si era la actual, se vacía la pantalla. */
   const borrarSesion = useCallback(
     async (id: string): Promise<void> => {
       await window.api.core.sesionBorrar(id)
+      olvidarFijado(id)
       if (id === sesionId) nuevaConversacion()
     },
     [nuevaConversacion, sesionId]
@@ -532,7 +613,7 @@ export function useAgente(
   return {
     contexto,
     tokensSesion, turnos, enCurso, sesionId, enviar, preguntarAhora, ejecutarComando, avisar, cancelar, nuevaConversacion, abrirSesion, borrarSesion,
-    herencia, traspasando, abriendo, terminarApertura: () => setAbriendo(false), nuevaConContexto, ramificar, descartar, fijado, fijar, fijarDestino, quitarHerencia: () => setHerencia(undefined), editarHerencia: (resumen: string) => setHerencia((h) => (h ? { ...h, resumen } : h)) }
+    herencia, traspasando, abriendo, terminarApertura: () => setAbriendo(false), nuevaConContexto, ramificar, descartar, marcarDeshechos, fijado, fijar, fijarDestino, quitarHerencia: () => setHerencia(undefined), editarHerencia: (resumen: string) => setHerencia((h) => (h ? { ...h, resumen } : h)) }
 }
 
 export interface Herencia {

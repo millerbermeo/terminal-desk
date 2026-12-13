@@ -11,12 +11,13 @@
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as servidorTcp } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { borrarCarpeta, cerrarApp } from './comun.mjs'
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const RAIZ = join(tmpdir(), `odesk-e2e-arranque-${Date.now()}`)
@@ -98,8 +99,9 @@ if (REAL) {
     }
     const cuerpo = () => new Promise((r) => { const t = []; req.on('data', (x) => t.push(x)); req.on('end', () => r(JSON.parse(Buffer.concat(t).toString() || '{}'))) })
     if (req.url === '/auth/login') return responder(200, { token: 'token-falso', usuario: { id: 'u1', email: EMAIL } })
-    if (req.url === '/projects' && req.method === 'GET') return responder(200, { groups: GRUPOS, projects: proyectos.map((p) => ({ id: p.id, name: p.name, repo: null, groupId: grupoDe(p.name) })) })
-    if (req.url === '/projects' && req.method === 'POST') return void cuerpo().then((c) => { const p = { id: randomUUID(), name: c.name }; proyectos.push(p); responder(201, { id: p.id, name: p.name, repo: null, groupId: grupoDe(p.name) }) })
+    const ruta = (req.url ?? '').split('?')[0] // el cliente añade parámetros (p. ej. el equipo) a la lista de proyectos
+    if (ruta === '/projects' && req.method === 'GET') return responder(200, { groups: GRUPOS, projects: proyectos.map((p) => ({ id: p.id, name: p.name, repo: null, groupId: grupoDe(p.name) })) })
+    if (ruta === '/projects' && req.method === 'POST') return void cuerpo().then((c) => { const p = { id: randomUUID(), name: c.name }; proyectos.push(p); responder(201, { id: p.id, name: p.name, repo: null, groupId: grupoDe(p.name) }) })
     const uno = /^\/projects\/([^/?]+)$/.exec(req.url ?? '')
     if (uno && req.method === 'GET') { const p = proyectos.find((x) => x.id === uno[1]); return p ? responder(200, { id: p.id, name: p.name, repo: null, groupId: grupoDe(p.name) }) : responder(404, { message: 'no existe' }) }
     if (req.url === '/arranque' && req.method === 'GET') return responder(200, { commands: arranque })
@@ -122,13 +124,11 @@ await hasta(async () => !(await abierto(CDP)), 15000)
 const proc = spawn(join(APP, 'node_modules/.bin/electron'), ['.', `--remote-debugging-port=${CDP}`], { cwd: APP, stdio: process.env.DEPURAR ? 'inherit' : 'ignore', env: { ...entorno, HOME: join(RAIZ, 'home'), ODESK_API_URL: URL_API, ODESK_PERMITIR_HTTP: '1', ODESK_SIN_CAVEMAN: '1' } })
 const extraños = []
 async function limpiar() {
-  proc.kill('SIGTERM')
   for (const p of extraños) try { process.kill(p, 'SIGKILL') } catch { /* ya no está */ }
   api?.close()
-  procApi?.kill('SIGTERM')
-  await dormir(1500)
+  await Promise.all([cerrarApp(proc), cerrarApp(procApi)])
   if (REAL) try { psql(`DROP DATABASE IF EXISTS ${DB.nombre} WITH (FORCE)`, 'postgres') } catch { /* ya no está */ }
-  rmSync(RAIZ, { recursive: true, force: true })
+  await borrarCarpeta(RAIZ)
 }
 process.on('SIGINT', () => void limpiar().then(() => process.exit(1)))
 

@@ -151,6 +151,12 @@ describe('arranque: utilidades', () => {
     expect(contieneTexto('nada', '')).toBe(false)
     expect(contieneTexto('nada', 'ready')).toBe(false)
   })
+
+  it('contieneTexto no depende de cuántos espacios haya: el texto guardado los junta y la salida (Vite) no', () => {
+    expect(contieneTexto('  \u001b[32m➜\u001b[39m  \u001b[1mLocal\u001b[22m:   \u001b[36mhttp://localhost:5173/\u001b[39m\r\n', 'Local: http')).toBe(true)
+    expect(contieneTexto('Server\tlistening\r\non 3000', 'server listening on')).toBe(true)
+    expect(contieneTexto('Local:http', 'Local: http')).toBe(false) // sin espacio no es lo mismo
+  })
 })
 
 describe('arranque: de quién es un puerto', () => {

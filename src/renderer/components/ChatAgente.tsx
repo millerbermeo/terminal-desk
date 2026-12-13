@@ -16,6 +16,7 @@ import type { ContextoUso } from '@shared/core/uso'
 import { useModelos, ventanaDe } from '../agente/uso'
 import { AdjuntosAgente } from './AdjuntosAgente'
 import { BarraRama } from './BarraRama'
+import { avisarCambiosLocales } from '../versiones/cambios-locales'
 import { confirmar } from '../confirmar'
 import { BarraUso } from './BarraUso'
 import { GestionProyecto } from './GestionProyecto'
@@ -31,7 +32,7 @@ import { useGrabadora } from '../agente/grabadora'
 import { BarraGrabacion, BotonMicrofono, SelectorIdiomaVoz } from './GrabadorVoz'
 import { ProyectoDelChat } from './DiffEdicion'
 import { useLectura } from '../agente/voz-salida'
-import { buscarEnTurnos, cursorEnBorde, editableHasta, estimarEnvio, exportarMarkdown, navegarPrompts, nombreArchivoExportado, promptsEnviados, textoRespuesta } from '../agente/utilidades-chat'
+import { buscarEnTurnos, cursorEnBorde, editableHasta, estimarEnvio, exportarMarkdown, navegarPrompts, nombreArchivoExportado, pieUso, promptsEnviados, textoBienvenida, textoRamificar, textoRespuesta, turnosParaRama } from '../agente/utilidades-chat'
 import { alExterno, tomarExternos } from '../agente/externos'
 import { Cargando } from './Cargando'
 import { EstadoVivo, GrupoHerramientas } from './ActividadAgente'
@@ -275,10 +276,7 @@ function Linea({ e, todos, raiz }: { e: EventoAgente; todos: EventoAgente[]; rai
               : undefined
           }
         >
-          {e.agente} · {e.resultado.pasos} pasos · {(e.resultado.uso.tokensEntrada + e.resultado.uso.tokensSalida).toLocaleString()} tokens
-          {e.resultado.uso.tokensCache
-            ? ` (${(e.resultado.uso.tokensEntrada + e.resultado.uso.tokensSalida - e.resultado.uso.tokensCache).toLocaleString()} nuevos · ${e.resultado.uso.tokensCache.toLocaleString()} de caché)`
-            : ''}
+          {pieUso(e.agente, e.resultado.pasos, e.resultado.uso)}
         </div>
       ) : null
     default:
@@ -439,7 +437,7 @@ const TurnoVista = memo(function TurnoVista({ t, onCancelar, onDeshacer, onEdita
       )}
       {t.estado === 'en_curso' && <EstadoVivo eventos={t.eventos} escribiendo={Boolean(t.parcial)} inicio={t.inicio} onDetener={() => onCancelar(t)} puedeDetener={Boolean(t.ejecucionId)} {...(t.modo !== 'comando' && !t.lateral ? { onVerTrabajo: () => onVerTrabajo(t) } : {})} />}
       {t.error && <div className={`ag-final ${t.estado === 'limite_pasos' || t.estado === 'cancelado' ? 'aviso' : 'mal'}`}>{t.error}</div>}
-      {hayRevision && !t.descartado && <RevisionCambios eventos={t.eventos} {...(editoArchivos ? { onDeshacerTodo: () => onDeshacer(t) } : {})} />}
+      {hayRevision && !t.descartado && <RevisionCambios eventos={t.eventos} deshecho={Boolean(t.archivosDeshechos)} {...(editoArchivos && !t.archivosDeshechos ? { onDeshacerTodo: () => onDeshacer(t) } : {})} />}
       {t.estado !== 'en_curso' && (
       <div className="ag-pie">
         <span className={`chip estado-${t.estado}`}>{ESTADO[t.estado]}</span>
@@ -681,6 +679,10 @@ export function ChatAgente({ datos, agente, proyectoFijo }: Props) {
       if (!(await confirmar({ titulo: 'Deshacer cambios de archivos', tono: 'aviso', etiqueta: 'Deshacer', texto: `Estos archivos volverán a como estaban antes de este mensaje (también se deshace lo de los mensajes posteriores):\n\n${nombres}${previo.archivos.length > 12 ? `\n… y ${previo.archivos.length - 12} más` : ''}\n\nLos archivos creados después se borran. No cubre lo que se hizo con comandos de terminal.` }))) return
       const r = await window.api.core.rebobinar(sesionActual, t.mensajeId, false)
       if (!r.puede) agente.avisar('Deshacer cambios', r.error ?? 'No se pudo deshacer.', t.destino)
+      else {
+        agente.marcarDeshechos(t.clave)
+        if (proyecto) avisarCambiosLocales(proyecto.id)
+      }
     } catch (err) {
       agente.avisar('Deshacer cambios', (err as Error).message, t.destino)
     }
@@ -694,7 +696,7 @@ export function ChatAgente({ datos, agente, proyectoFijo }: Props) {
     const i = agente.turnos.findIndex((x) => x.clave === t.clave)
     const posteriores = agente.turnos.slice(i + 1).filter((x) => !x.lateral && !x.heredado && x.mensajeId && x.estado !== 'en_curso')
     const cambiaronArchivos = posteriores.some((x) => cambiosDelTurno(x.eventos).length > 0)
-    if (!(await confirmar({ titulo: 'Ramificar desde aquí', tono: 'info', etiqueta: 'Ramificar', texto: `Se abre otra conversación con los ${agente.turnos.slice(0, i + 1).filter((x) => !x.lateral && !x.descartado).length} primeros mensajes. Esta queda intacta en el historial.\n\nEl Asistente recibe un resumen de lo anterior con tu primer mensaje en la rama.` }))) return
+    if (!(await confirmar({ titulo: 'Ramificar desde aquí', tono: 'info', etiqueta: 'Ramificar', texto: textoRamificar(turnosParaRama(agente.turnos, i).length) }))) return
     if (cambiaronArchivos && sesionActual && posteriores[0]?.mensajeId) {
       const devolver = await confirmar({
         titulo: '¿Devolver también los archivos?',
@@ -706,6 +708,8 @@ export function ChatAgente({ datos, agente, proyectoFijo }: Props) {
       if (devolver) {
         const r = await window.api.core.rebobinar(sesionActual, posteriores[0].mensajeId, false).catch((e: Error) => ({ puede: false, archivos: [], error: e.message }))
         if (!r.puede) return agente.avisar('Ramificar', `No se pudieron devolver los archivos (${r.error ?? 'sin punto de control'}). No se creó la rama.`, t.destino)
+        agente.marcarDeshechos(posteriores[0].clave)
+        if (proyecto) avisarCambiosLocales(proyecto.id)
       }
     }
     try {
@@ -1472,8 +1476,8 @@ export function ChatAgente({ datos, agente, proyectoFijo }: Props) {
           <EstadoVacio
             icono={<IconoChispa />}
             titulo="Asistente de desarrollo"
-            texto="Elige un proyecto y pregunta. El router escoge el modelo según la complejidad; escribir archivos o ejecutar comandos siempre te pide confirmación. «Flujo» planifica, te pide aprobar el plan, genera en una rama aislada, verifica y te pide aceptar el resultado."
-            pistas={['/plan <funcionalidad>', '/tareas', '/flujo <petición>', '/ayuda']}
+            texto={textoBienvenida({ autonomia, modeloAuto: modeloSel === 'auto', flujo: !conSuscripcion })}
+            pistas={conSuscripcion ? ['/plan <funcionalidad>', '/tareas', '/explicar <archivo>', '/ayuda'] : ['/plan <funcionalidad>', '/tareas', '/flujo <petición>', '/ayuda']}
           />
         )}
         <ProyectoDelChat.Provider value={proyecto?.id}>
@@ -1879,7 +1883,7 @@ export function ChatAgente({ datos, agente, proyectoFijo }: Props) {
             </button>
           </div>
         </div>
-        <BarraUso {...(detalleCtx ? { detalle: detalleCtx } : {})} {...(agente.contexto ? { contexto: agente.contexto } : {})} {...(modeloSel !== 'auto' ? { modelo: modeloSel } : {})} modelos={modelos} tokensSesion={agente.tokensSesion} />
+        <BarraUso {...(detalleCtx ? { detalle: detalleCtx } : {})} {...(agente.contexto ? { contexto: agente.contexto } : {})} {...(modeloSel !== 'auto' ? { modelo: modeloSel } : {})} modelos={modelos} tokensSesion={agente.tokensSesion} {...(conSuscripcion ? { suscripcion: true } : {})} />
       </div>
     </div>
   )

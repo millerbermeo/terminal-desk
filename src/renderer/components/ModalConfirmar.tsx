@@ -12,6 +12,8 @@ export interface OpcionesConfirmar {
   tono?: TonoConfirmacion
   /** Texto del botón de cancelar. */
   cancelar?: string
+  /** Botón con el foco (lo que hace Intro). Por defecto, cancelar en tono «peligro» y confirmar en los demás. */
+  enfoque?: 'confirmar' | 'cancelar'
 }
 
 interface Props extends OpcionesConfirmar {
@@ -21,7 +23,8 @@ interface Props extends OpcionesConfirmar {
 
 const ICONOS = { peligro: <IconoBasura />, aviso: <IconoAlerta />, info: <IconoInfo /> }
 
-export function ModalConfirmar({ titulo, texto, etiqueta, tono = 'peligro', cancelar = 'Cancelar', onConfirmar, onCerrar }: Props) {
+export function ModalConfirmar({ titulo, texto, etiqueta, tono = 'peligro', cancelar = 'Cancelar', enfoque, onConfirmar, onCerrar }: Props) {
+  const enCancelar = enfoque ? enfoque === 'cancelar' : tono === 'peligro'
   const [cerrando, setCerrando] = useState(false)
 
   const salir = useCallback((despues: () => void): void => {
@@ -56,12 +59,12 @@ export function ModalConfirmar({ titulo, texto, etiqueta, tono = 'peligro', canc
           </div>
         </div>
         <div className="confirmar-acciones">
-          <button onClick={() => salir(onCerrar)} autoFocus={tono === 'peligro'}>
+          <button onClick={() => salir(onCerrar)} autoFocus={enCancelar}>
             {cancelar}
           </button>
           <button
             className={tono === 'peligro' ? 'peligro-solido' : 'primario'}
-            autoFocus={tono !== 'peligro'}
+            autoFocus={!enCancelar}
             onClick={() => {
               onConfirmar()
               salir(onCerrar)

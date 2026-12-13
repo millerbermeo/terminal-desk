@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { LlamadaHerramienta } from '@shared/core/herramientas'
 import type { NuevaRegla, ReglaPermiso } from '@shared/core/permisos'
-import { esDestructiva } from '../guardrails/destructivo'
+import { EJECUTA, esDestructiva } from '../guardrails/destructivo'
 import { AlmacenJson, validarId } from '../memory/almacen'
 
 export const AMBITO_GLOBAL = 'global'
@@ -12,6 +12,8 @@ export const INTERPRETES = new Set([
   'sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'node', 'nodejs', 'deno', 'bun', 'python', 'python2', 'python3', 'perl', 'ruby', 'php',
   'lua', 'npx', 'pnpx', 'bunx', 'env', 'xargs', 'sudo', 'su', 'doas', 'eval', 'exec', 'nohup', 'timeout', 'watch', 'ssh', 'docker', 'podman', 'kubectl'
 ])
+
+const GESTORES_PAQUETES = new Set(['npm', 'pnpm', 'yarn', 'bun'])
 
 const tokens = (linea: string): string[] => linea.trim().split(/\s+/).filter(Boolean)
 
@@ -66,6 +68,9 @@ export function validarRegla(r: NuevaRegla): string | null {
   const fijos = conComodin ? t.slice(0, -1) : t
   if (r.accion === 'permitir') {
     if (conComodin && INTERPRETES.has(fijos[0]!)) return `«${fijos[0]}» ejecuta código arbitrario: permite el comando exacto, sin comodín`
+    // `pnpm *` incluye `pnpm exec <lo que sea>` y `pnpm dlx <paquete>`: solo con un script concreto delante (`pnpm test *`).
+    if (conComodin && GESTORES_PAQUETES.has(fijos[0]!) && (fijos.length === 1 || EJECUTA.has(fijos[1]!)))
+      return `«${fijos.join(' ')} *» ejecuta cualquier programa (exec/dlx): permite un script concreto, p. ej. «${fijos[0]} test»`
     if (esDestructiva('ejecutar_comando', { comando: fijos[0], args: fijos.slice(1) })) return 'Es una acción destructiva o que sale de la máquina: siempre pedirá confirmación'
   }
   return null

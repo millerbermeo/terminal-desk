@@ -144,6 +144,7 @@ async function intentarLlamada(dir: string, herramienta: string, entrada: unknow
     let buffer = ''
     let hecho = false
     let conectado = false
+    socket.setEncoding('utf8') // decodifica entre trozos: un acento partido en dos no se vuelve «�»
     const terminar = (r: Intento): void => {
       if (hecho) return
       hecho = true
@@ -164,8 +165,8 @@ async function intentarLlamada(dir: string, herramienta: string, entrada: unknow
       const p: PeticionTareas = { id, token, herramienta, entrada, ...(proyectoId ? { proyectoId } : {}), ...(cliente ? { cliente } : {}), ...(autonomo ? { autonomo } : {}) }
       socket.write(JSON.stringify(p) + '\n')
     })
-    socket.on('data', (d) => {
-      buffer += d.toString('utf8')
+    socket.on('data', (d: string) => {
+      buffer += d
       const i = buffer.indexOf('\n')
       if (i < 0) return
       try {

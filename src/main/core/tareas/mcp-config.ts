@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, rename, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, rename, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { SERVIDOR_MCP } from '@shared/herramientas-odesk'
 import { DIR } from '../../proyectos'
@@ -85,15 +85,20 @@ export async function archivoMcpTareas(proyectoId?: string, externos: Record<str
   }
   const contenido = JSON.stringify(config, null, 2) + '\n'
   const archivo = join(dirDatos, 'mcp', `tareas-${createHash('sha1').update(contenido).digest('hex').slice(0, 10)}.json`)
+  // Solo para su dueño: lleva la marca de «Autónomo» y el entorno de los servidores de `mcp.json` (tokens), que es 0600.
+  // También se corrigen la carpeta y el archivo que dejaron versiones anteriores (0775/0664).
+  const carpeta = join(archivo, '..')
+  await mkdir(carpeta, { recursive: true, mode: 0o700 })
+  await chmod(carpeta, 0o700).catch(() => undefined)
   try {
     await stat(archivo)
+    await chmod(archivo, 0o600).catch(() => undefined)
     return archivo
   } catch {
     /* hay que crearlo */
   }
-  await mkdir(join(archivo, '..'), { recursive: true })
   const tmp = `${archivo}.${process.pid}.tmp`
-  await writeFile(tmp, contenido, 'utf8')
+  await writeFile(tmp, contenido, { encoding: 'utf8', mode: 0o600 })
   await rename(tmp, archivo)
   return archivo
 }

@@ -23,6 +23,8 @@ export interface TurnoGuardado {
   heredado?: boolean
   /** Respuesta descartada con «Regenerar»: se muestra atenuada y no cuenta como la respuesta vigente. */
   descartado?: boolean
+  /** Sus cambios de archivos se deshicieron con «Deshacer todo» (desde este turno o uno anterior). */
+  archivosDeshechos?: boolean
 }
 
 export interface SesionGuardada {

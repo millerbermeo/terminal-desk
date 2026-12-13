@@ -21,7 +21,7 @@ agente asistente           (entrada: prompt, salida: respuesta, tokens, pasos, m
   (incluye la espera de la confirmación humana) y `LlmTrazado` (decorador de `ProveedorLLM`) uno por llamada al modelo.
 - **Eventos puntuales** (`ruta`, `flujo_nodo`, `solicitud_humana`, `guardrail`, `worktree`, `contexto`, `a2a`, `flujo_fin`) se registran como spans de tipo `evento`.
 - **Estado final**: el de `flujo_fin` si lo hay; si no, el del agente raíz. Tokens totales = suma de las llamadas al modelo (subagentes y resúmenes incluidos).
-- **Almacenamiento**: `~/.odesk-agent/trazas/<ejecucionId>.json` (0600), las últimas 200. Máximo 2000 spans por traza (`truncada: true` si se excede) y
+- **Almacenamiento**: `~/.odesk-agent/trazas/<ejecucionId>.json` (0600), las 200 de inicio más reciente (`AlmacenTrazas.podar`; no por fecha del archivo: la hidratación al arrancar reescribía todas y la poda borraba justo la más nueva). Al hidratar, `fusionar` no reescribe las que ya están y, con el almacén lleno, no vuelve a bajar las más antiguas que todas las conservadas (ya se podaron aquí). Máximo 2000 spans por traza (`truncada: true` si se excede) y
   4000 caracteres por texto.
 - **Privacidad**: las credenciales se **redactan** (`[REDACTADO:tipo]`) antes de guardar prompts, resultados de herramientas y atributos.
 - Sin `trazador` el Harness no mide nada (coste cero).

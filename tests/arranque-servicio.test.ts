@@ -178,6 +178,21 @@ describe('servicio de arranque', () => {
     await esperar(() => estadoDe('tienda', c.id) === 'listo')
   })
 
+  it('tampoco confunde el eco de la activación del entorno de Python con el texto de «listo»', async () => {
+    await mkdir(join(raiz, 'tienda', 'api', 'venv', 'bin'), { recursive: true })
+    await writeFile(join(raiz, 'tienda', 'api', 'venv', 'bin', 'activate'), '')
+    const c = await guardar('tienda', { nombre: 'API', comando: 'uvicorn app:app', cwd: 'api', esperar: 'texto', textoListo: 'activate', esperaMs: 1000 })
+    await s.arrancar('tienda')
+    await esperar(() => term.creadas.length === 1)
+    // el eco del terminal (antes de que arranque el shell) y el del prompt, este partido tras la activación por el ancho de la terminal
+    s.alDatos('pty1', '. "venv/bin/activate" && uvicorn app:app\r\n')
+    s.alDatos('pty1', 'yo@pc:~/tienda/api$ . "venv/bin/activate" && uvicorn\r\n app:app\r\n')
+    await pausa(60)
+    expect(estadoDe('tienda', c.id)).toBe('arrancando')
+    s.alDatos('pty1', 'INFO: activate hooks done\r\n')
+    await esperar(() => estadoDe('tienda', c.id) === 'listo')
+  })
+
   it('«tiempo» espera una pausa fija', async () => {
     const c = await guardar('tienda', { nombre: 'Seed', comando: 'sleep 1', esperar: 'tiempo', esperaMs: 100 })
     const t0 = Date.now()

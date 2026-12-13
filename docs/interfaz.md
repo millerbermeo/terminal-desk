@@ -13,10 +13,10 @@ Cada celda de la rejilla que pertenece a un proyecto tiene un selector **Termina
 - La **terminal sigue viva** al cambiar al asistente (solo se oculta), igual que con las pestañas.
 - El asistente de la celda trabaja en la carpeta de ese proyecto y tiene su **propia conversación** (estado por celda, `AsistenteCelda` en `TerminalGrid.tsx`). Se monta la primera vez que se muestra y conserva su conversación.
 - El menú ✦ de un proyecto ofrece **«Asistente integrado»** (celda que arranca en la vista del asistente) además de Claude, Codex y Gemini, que siguen abriendo su CLI dentro de la terminal.
-- Las confirmaciones de todas las celdas van a un almacén global (`agente/solicitudes.ts`) y las atiende un único modal (`ModalSolicitudGlobal`), que indica de qué proyecto viene.
-- Cerrar la celda con una ejecución en marcha la cancela. Al separar una pestaña a otra ventana la terminal conserva su proceso, pero la conversación del asistente de esa celda se reinicia.
+- Las confirmaciones de todas las celdas van a un almacén global (`agente/solicitudes.ts`). Cada chat atiende las suyas dentro de la conversación (`SolicitudesChat`); las que piden la contraseña del equipo (`sudo`, credenciales) las pinta `ContrasenaGlobal` encima de cualquier pantalla.
+- Cerrar la celda con el Asistente trabajando pide confirmación y, si se cierra, cancela la ejecución. Al separar la celda a otra ventana viaja también su conversación (`PayloadVentana.terminales[].sesiones`); con el Asistente trabajando no se separa.
 - Al abrir un grupo (▶) siguen creándose terminales; el asistente se activa por celda.
-- El asistente integrado usa por ahora solo Anthropic (`Nucleo.llm()`); elegir otros proveedores queda pendiente.
+- El asistente integrado usa la suscripción de Claude Code (`claude -p`, por defecto) o la clave de API de Anthropic (núcleo propio); ver `CLAUDE.md`.
 
 ## Editor de archivos (pestaña «Archivos» de cada celda)
 
@@ -45,6 +45,8 @@ lo abierto (por columna) y lo desplegado se recuerdan por proyecto. Se parece a 
   Un servidor con recarga en caliente se reiniciará con cada guardado: por eso es configurable.
 - **Cambios en disco** (el agente u otro programa): si el archivo abierto no tiene cambios tuyos, se actualiza solo; si los tiene, aparece un aviso para **cargar el del disco** o **conservar los tuyos**. Antes de escribir se comprueba que el archivo no haya cambiado desde que se
   abrió, así que nunca se pisa en silencio. Si el archivo se borra, se cierra (o se ofrece guardarlo de nuevo si tenías cambios).
+- **Fin de línea, BOM y enlaces**: el editor trabaja con `\n`, pero cada archivo conserva el suyo: un CRLF se guarda en CRLF (la barra de estado lo dice) y se compara con HEAD sin marcar todas las líneas. La marca BOM de UTF-8 se conserva al guardar. Un enlace simbólico (dentro del proyecto) se guarda en su destino y sigue siendo enlace; en el árbol se ve pero no se abre con clic (sí con `Ctrl+P`).
+- **Proyecto dentro de un repositorio más grande** (una subcarpeta): las marcas del árbol y el contador solo cuentan lo del proyecto; «Control de código» muestra todos los cambios del repositorio (como VS Code), pero solo abre y compara los del proyecto.
 - **Límites**: no se abren binarios, archivos de más de 1 MB ni archivos que no estén en UTF-8 (se explica el motivo); no se escribe en `.git` ni en `node_modules`. `.env` y claves **sí** se pueden editar (son tuyos), aunque el agente tiene prohibido leerlos.
 - **Seguridad**: todo el acceso a archivos pasa por el proceso principal (`src/main/archivos.ts`) y queda confinado a la carpeta del proyecto (se rechazan `..`, rutas absolutas y enlaces simbólicos que escapen); los guardados son atómicos (archivo temporal + rename) y conservan los permisos.
 - **Responsive**: en celdas estrechas (< 560 px) la barra lateral pasa a ser un cajón sobre el editor (se abre desde la barra de actividad y se cierra al abrir un archivo o con Esc) y las dos columnas se apilan.
@@ -94,10 +96,11 @@ y quedan en el mensaje y en el historial (las miniaturas se recuperan al retomar
   `~/.odesk-agent/conversaciones/<id>.json` (0600). Se quitan los trozos de streaming, se recortan los textos largos y se redactan las credenciales.
 - Cada proyecto **recuerda su conversación activa** entre reinicios (en el almacenamiento del renderer): al reabrir su asistente, se restaura y el
   modelo continúa con su contexto. Si dos celdas son del mismo proyecto, solo la primera la recupera.
-- **Historial** (botón del chat): lista las conversaciones del proyecto (de todos, en la pantalla global), con fecha, turnos y tokens. Se pueden retomar o eliminar.
+- **Historial** (menú «⋯» o `Ctrl+Shift+H`): lista las conversaciones del proyecto (de todos, en la pantalla global), con fecha, turnos, tokens y coste. Se pueden buscar (título, etiquetas y contenido), fijar, etiquetar, retomar o eliminar. Eliminar una borra también su contexto fijado.
 - **Nueva conversación** ya no borra nada: la actual queda en el historial.
 - Se conservan las 50 más recientes por proyecto y hasta 1,5 MB de transcripción por conversación (se descartan los turnos más antiguos).
 - Qué no se guarda: el texto parcial de una respuesta en curso ni las ejecuciones canceladas a mitad.
+- **Recargar la ventana a mitad de una respuesta** (Ctrl+R, recarga tras un fallo, o cerrar la ventana separada que la lanzó): la ejecución sigue en main. Al volver a abrir esa conversación, el chat recoge del monitor en vivo (`MonitorEnVivo`, `core:vivas`) lo que sigue en curso o terminó sin guardarse (hasta 3 min después), lo pinta, ofrece sus aprobaciones pendientes y lo guarda al terminar (`useAgente#adoptarVivas`, `en-vivo.ts#ejecucionesPorAdoptar`). Esos turnos se alimentan solo del monitor (eventos aligerados: sin imágenes, resultados ≤ 20 k).
 
 ## Pestañas
 

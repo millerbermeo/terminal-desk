@@ -1,8 +1,9 @@
-import { memo, useContext, useMemo, useState } from 'react'
+import { memo, useContext, useEffect, useMemo, useState } from 'react'
 import type { EventoAgente } from '@shared/core/agente'
 import { cambiosDelTurno, revertirArchivo, rutaRelativa, type ArchivoDelTurno } from '../agente/utilidades-chat'
 import { confirmar } from '../confirmar'
 import { Cambio, ProyectoDelChat } from './DiffEdicion'
+import { avisarCambiosLocales } from '../versiones/cambios-locales'
 
 const MOTIVO: Record<string, string> = {
   'ya-cambiado': 'El archivo cambió después de este turno (a mano o en otro mensaje): no se puede devolver trozo a trozo. Usa «Deshacer todo».',
@@ -11,8 +12,10 @@ const MOTIVO: Record<string, string> = {
 }
 
 const corta = (ruta: string): string => ruta.split(/[\\/]/).slice(-3).join('/')
+/** Cómo se nombra el archivo: relativo a la raíz del proyecto si está dentro (si no, sus tres últimos tramos). */
+const nombreArchivo = (ruta: string, raiz?: string): string => (raiz ? rutaRelativa(ruta, raiz) : undefined) ?? corta(ruta)
 
-function FilaArchivo({ a, proyectoId, revisado, onRevisado }: { a: ArchivoDelTurno; proyectoId?: string; revisado: boolean; onRevisado: (v: boolean) => void }) {
+function FilaArchivo({ a, proyectoId, raiz, deshecho, revisado, onRevisado }: { a: ArchivoDelTurno; proyectoId?: string; raiz?: string; deshecho: boolean; revisado: boolean; onRevisado: (v: boolean) => void }) {
   const [abierto, setAbierto] = useState(false)
   const [estado, setEstado] = useState<'' | 'trabajando' | 'devuelto'>('')
   const [aviso, setAviso] = useState('')
@@ -33,6 +36,7 @@ function FilaArchivo({ a, proyectoId, revisado, onRevisado }: { a: ArchivoDelTur
       const g = await window.api.archivos.guardar(proyectoId, rel, r.contenido, leido.mtimeMs)
       if (!g.ok) return void setAviso(g.motivo === 'conflicto' ? 'El archivo cambió mientras tanto: vuelve a intentarlo.' : (g.mensaje ?? 'No se pudo guardar.'))
       setEstado('devuelto')
+      avisarCambiosLocales(proyectoId)
       onRevisado(true)
       return
     } catch {
@@ -43,7 +47,7 @@ function FilaArchivo({ a, proyectoId, revisado, onRevisado }: { a: ArchivoDelTur
   }
 
   return (
-    <li className={`rv-archivo${revisado ? ' revisado' : ''}${estado === 'devuelto' ? ' devuelto' : ''}`}>
+    <li className={`rv-archivo${revisado ? ' revisado' : ''}${estado === 'devuelto' || deshecho ? ' devuelto' : ''}`}>
       <div className="rv-fila">
         <button className="rv-check" role="checkbox" aria-checked={revisado} onClick={() => onRevisado(!revisado)} title={revisado ? 'Marcar como pendiente' : 'Marcar como revisado'}>
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -52,15 +56,15 @@ function FilaArchivo({ a, proyectoId, revisado, onRevisado }: { a: ArchivoDelTur
         </button>
         <button className="rv-nombre" onClick={() => setAbierto((v) => !v)} aria-expanded={abierto} title={a.ruta}>
           <span className={`rv-chevron${abierto ? ' abierto' : ''}`} aria-hidden>›</span>
-          <code>{corta(a.ruta)}</code>
+          <code>{nombreArchivo(a.ruta, raiz)}</code>
           {a.reescribe && <span className="rv-etiqueta">nuevo o reescrito</span>}
-          {estado === 'devuelto' && <span className="rv-etiqueta ok">revertido</span>}
+          {estado === 'devuelto' && !deshecho && <span className="rv-etiqueta ok">revertido</span>}
         </button>
         <span className="rv-lineas">
           <span className="mas">+{a.agregadas}</span>
           <span className="menos">−{a.quitadas}</span>
         </span>
-        {proyectoId && !a.reescribe && (
+        {proyectoId && !a.reescribe && !deshecho && (
           <button className="rv-accion" disabled={estado !== ''} onClick={() => void revertir()} title="Devuelve este archivo a como estaba antes de este turno (solo este archivo)">
             {estado === 'trabajando' ? 'Revirtiendo…' : estado === 'devuelto' ? 'Revertido' : 'Revertir'}
           </button>
@@ -82,11 +86,18 @@ function FilaArchivo({ a, proyectoId, revisado, onRevisado }: { a: ArchivoDelTur
  * Revisión de lo que cambió un turno: todos los archivos juntos con sus líneas, el diff de cada uno, revertir un archivo concreto,
  * marcarlo como revisado, o deshacer el turno entero con el punto de control del CLI.
  */
-export const RevisionCambios = memo(function RevisionCambios({ eventos, onDeshacerTodo }: { eventos: EventoAgente[]; onDeshacerTodo?: () => void }) {
+export const RevisionCambios = memo(function RevisionCambios({ eventos, deshecho = false, onDeshacerTodo }: { eventos: EventoAgente[]; /** Sus cambios ya se deshicieron («Deshacer todo» desde aquí o desde un turno anterior). */ deshecho?: boolean; onDeshacerTodo?: () => void }) {
   const proyectoId = useContext(ProyectoDelChat)
   const archivos = useMemo(() => cambiosDelTurno(eventos), [eventos])
   const [abierto, setAbierto] = useState(false)
   const [revisados, setRevisados] = useState<Set<string>>(() => new Set())
+  const [raiz, setRaiz] = useState<string | undefined>()
+  useEffect(() => {
+    if (!proyectoId || archivos.length === 0) return
+    let vigente = true
+    window.api.archivos.rutaAbsoluta(proyectoId, '').then((r) => vigente && setRaiz(r), () => undefined)
+    return () => void (vigente = false)
+  }, [proyectoId, archivos.length])
   if (archivos.length === 0) return null
   const mas = archivos.reduce((s, a) => s + a.agregadas, 0)
   const menos = archivos.reduce((s, a) => s + a.quitadas, 0)
@@ -111,6 +122,7 @@ export const RevisionCambios = memo(function RevisionCambios({ eventos, onDeshac
             <span className="mas">+{mas}</span>
             <span className="menos">−{menos}</span>
           </span>
+          {deshecho && <span className="rv-etiqueta ok" title="Los archivos volvieron a como estaban antes de este mensaje">deshecho</span>}
         </button>
         <span className={`rv-progreso${listos === archivos.length ? ' completo' : ''}`} title="Archivos que marcaste como revisados">
           {listos}/{archivos.length} revisados
@@ -134,7 +146,7 @@ export const RevisionCambios = memo(function RevisionCambios({ eventos, onDeshac
       {abierto && (
         <ul className="rv-lista">
           {archivos.map((a) => (
-            <FilaArchivo key={a.ruta} a={a} {...(proyectoId ? { proyectoId } : {})} revisado={revisados.has(a.ruta)} onRevisado={(v) => marcar(a.ruta, v)} />
+            <FilaArchivo key={a.ruta} a={a} {...(proyectoId ? { proyectoId } : {})} {...(raiz ? { raiz } : {})} deshecho={deshecho} revisado={revisados.has(a.ruta)} onRevisado={(v) => marcar(a.ruta, v)} />
           ))}
         </ul>
       )}

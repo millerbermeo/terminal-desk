@@ -92,7 +92,18 @@ describe('clasificarEscritura', () => {
     ['/home/ana/Documentos/informe.md', 'permitida'],
     ['/home/ana/.bashrc', 'fuera'],
     ['/home/ana/dev/otro/a.ts', 'fuera'],
-    ['/home/ana/dev/web2/a.ts', 'fuera']
+    ['/home/ana/dev/web2/a.ts', 'fuera'],
+    // Dentro del proyecto, lo que ejecuta programas o da permisos al Asistente no es «editar el proyecto».
+    ['/home/ana/dev/web/.git/config', 'protegida'],
+    ['/home/ana/dev/web/.git/hooks/pre-commit', 'protegida'],
+    ['/home/ana/dev/web/sub/.git', 'protegida'],
+    ['/home/ana/dev/web/.claude/settings.json', 'protegida'],
+    ['/home/ana/dev/web/.claude/settings.local.json', 'protegida'],
+    ['/home/ana/dev/web/.claude/hooks/antes.sh', 'protegida'],
+    ['/home/ana/dev/web/.claude/skills/x/SKILL.md', 'proyecto'],
+    ['/home/ana/dev/web/.github/workflows/ci.yml', 'proyecto'],
+    ['/home/ana/dev/web/.gitignore', 'proyecto'],
+    ['/home/ana/dev/web/docs/.git-notas.md', 'proyecto']
   ])('%s → %s', (ruta, clase) => {
     expect(clasificarEscritura(ruta, raices).clase).toBe(clase)
   })
@@ -371,6 +382,15 @@ describe('gancho acceso.cjs', () => {
     expect(await correr({ tool_name: 'Edit', cwd, tool_input: {} })).toBe('ask')
     expect(await correr({ tool_name: 'Bash', cwd, tool_input: { command: 'ls' } })).toBe('ask')
     expect(await correr('{roto')).toBe('ask')
+  })
+
+  it('dentro del proyecto, la configuración de git y los ajustes de Claude Code piden permiso («Ediciones» los escribía solo)', async () => {
+    const cwd = await temporal()
+    for (const r of ['.git/config', '.git/hooks/pre-commit', 'sub/.git', '.claude/settings.json', '.claude/settings.local.json', '.claude/hooks/a.sh'])
+      expect(await correr({ tool_name: 'Write', cwd, tool_input: { file_path: join(cwd, r) } }), r).toBe('ask')
+    expect(await correr({ tool_name: 'Edit', cwd, tool_input: { file_path: '.git/config' } })).toBe('ask')
+    for (const r of ['.gitignore', '.github/workflows/ci.yml', '.claude/skills/x/SKILL.md', 'src/.gitkeep'])
+      expect(await correr({ tool_name: 'Write', cwd, tool_input: { file_path: join(cwd, r) } }), r).toBeNull()
   })
 
   it('un enlace dentro del proyecto que apunta fuera cuenta como fuera', async () => {

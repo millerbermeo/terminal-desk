@@ -141,12 +141,22 @@ export function ArranqueProyecto({ proyecto, onCerrar, onVer }: Props) {
     if (p !== undefined && !f.puerto.trim()) setF((x) => ({ ...x, puerto: String(p), esperar: x.esperar === 'nada' ? 'puerto' : x.esperar }))
   }
 
-  const mover = async (id: string, indice: number): Promise<void> => setComandos(await window.api.arranque.operar('mover', { proyectoId: proyecto.id, id, indice }))
-  const eliminar = async (id: string): Promise<void> => {
-    setComandos(await window.api.arranque.operar('eliminar', { proyectoId: proyecto.id, id }))
-    setEstados((x) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== id)))
-    if (f.id === id) setF(vacio())
+  /** Reordenar y eliminar piden conexión (y main puede fallar): el error se muestra en vez de perderse en una promesa sin capturar. */
+  const intentar = async (accion: () => Promise<void>): Promise<void> => {
+    setError('')
+    try {
+      await accion()
+    } catch (e) {
+      setError(limpiar((e as Error).message))
+    }
   }
+  const mover = (id: string, indice: number): Promise<void> => intentar(async () => setComandos(await window.api.arranque.operar('mover', { proyectoId: proyecto.id, id, indice })))
+  const eliminar = (id: string): Promise<void> =>
+    intentar(async () => {
+      setComandos(await window.api.arranque.operar('eliminar', { proyectoId: proyecto.id, id }))
+      setEstados((x) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== id)))
+      if (f.id === id) setF(vacio())
+    })
 
   const lanzar = async (ids: string[] | undefined, resoluciones: Record<string, Resolucion> = {}): Promise<void> => {
     setError('')
@@ -171,10 +181,11 @@ export function ArranqueProyecto({ proyecto, onCerrar, onVer }: Props) {
     }
   }
 
-  const detener = async (ids?: string[]): Promise<void> => {
-    const est = await window.api.arranque.operar('detener', { proyectoId: proyecto.id, ...(ids ? { ids } : {}) })
-    setEstados(Object.fromEntries(est.map((e) => [e.comandoId, e])))
-  }
+  const detener = (ids?: string[]): Promise<void> =>
+    intentar(async () => {
+      const est = await window.api.arranque.operar('detener', { proyectoId: proyecto.id, ...(ids ? { ids } : {}) })
+      setEstados(Object.fromEntries(est.map((e) => [e.comandoId, e])))
+    })
 
   const hayEnMarcha = Object.values(estados).some((e) => e.estado === 'arrancando' || e.estado === 'listo' || e.estado === 'pendiente')
   const bloqueantes = revision?.conflictos.filter((c) => c.bloquea) ?? []

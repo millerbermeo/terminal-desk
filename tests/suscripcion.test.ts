@@ -131,6 +131,15 @@ describe('suscripción (CLI claude)', () => {
     expect(await s.obtener('a')).toBe('x')
     expect(await s.obtener('b')).toBeUndefined()
   })
+
+  it('las sesiones del CLI aguantan guardados a la vez y se olvidan al borrar la conversación', async () => {
+    const s = new SesionesCli(join(dir, 'pref2', 'sesiones-cli.json'))
+    await Promise.all(Array.from({ length: 12 }, (_, i) => s.guardar(`c${i}`, `cli${i}`)))
+    for (let i = 0; i < 12; i++) expect(await s.obtener(`c${i}`)).toBe(`cli${i}`) // antes se perdían (leer-modificar-escribir sin cola)
+    await s.olvidar('c3')
+    expect(await s.obtener('c3')).toBeUndefined()
+    expect(await s.obtener('c4')).toBe('cli4')
+  })
 })
 
 describe('entornoEjecucion (Asistente)', () => {

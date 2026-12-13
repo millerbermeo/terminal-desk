@@ -22,7 +22,6 @@ export async function prepararRotacion(o: {
   /** Resumen de la rotación anterior (lo que ya no está en los turnos recientes). */
   resumenAnterior?: string
   carpeta?: string
-  cwd?: string
   senal?: AbortSignal
   alUso?: (u: UsoPorModelo[]) => void
 }): Promise<ResultadoRotacion | undefined> {
@@ -34,7 +33,6 @@ export async function prepararRotacion(o: {
     const entrada = `${anterior ? `<resumen_anterior>\n${anterior}\n</resumen_anterior>\n\n` : ''}<conversacion>\n${digest}\n</conversacion>`
     const r = await consultarCli(PROMPT_RESUMEN, entrada, {
       ...(o.carpeta ? { carpeta: o.carpeta } : {}),
-      ...(o.cwd ? { cwd: o.cwd } : {}),
       ...(o.senal ? { senal: o.senal } : {})
     })
     if (r.uso.length) o.alUso?.(r.uso)

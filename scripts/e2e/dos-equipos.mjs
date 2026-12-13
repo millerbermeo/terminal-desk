@@ -14,6 +14,7 @@ import { mkdirSync, openSync, writeFileSync, readFileSync, existsSync, rmSync, c
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { borrarCarpeta, cerrarApp } from './comun.mjs'
 
 const RAIZ = join(tmpdir(), 'odesk-e2e-equipos')
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -106,8 +107,7 @@ async function conectar(puerto, home) {
       } catch {
         /* ya cerrado */
       }
-      proc?.kill('SIGTERM')
-      await dormir(1500)
+      await cerrarApp(proc)
     }
   }
 }
@@ -313,6 +313,6 @@ try {
     }
   }
   sql(`delete from users where email in ('${EMAIL}','${OTRO}')`)
-  rmSync(RAIZ, { recursive: true, force: true })
+  await borrarCarpeta(RAIZ)
   console.log(process.exitCode ? '\nHAY FALLOS' : '\nTODO OK')
 }

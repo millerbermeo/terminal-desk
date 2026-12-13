@@ -388,6 +388,8 @@ describe('ServicioGitHub: clonar y publicar', () => {
     await expect(e.s.clonar({ repo: bare, carpetaPadre: 'relativa' })).rejects.toThrow(/ruta completa/)
     await expect(e.s.clonar({ repo: bare, carpetaPadre: join(padre, 'no-existe') })).rejects.toThrow(/no existe/)
     await expect(e.s.clonar({ repo: '--upload-pack=x', carpetaPadre: padre })).rejects.toThrow()
+    await expect(e.s.clonar({ repo: 'a/b\nc', carpetaPadre: padre })).rejects.toThrow('El repositorio no es válido.')
+    await expect(e.s.cambiarCuenta('a\nb')).rejects.toThrow('La cuenta no es válida.')
   })
 
   it('crea el repositorio en GitHub, lo enlaza como origin y envía el código', async () => {

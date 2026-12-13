@@ -15,9 +15,14 @@ Reglas de seguridad:
 
 - **`denegar` gana siempre** y se evalúa antes del aprobador (junto a los guardrails): lo denegado ni se pregunta.
 - **Lo destructivo nunca se permite por regla** (`rm`, `git push`, `reset --hard`, `clean`, `sudo`, `curl`, publicar…): siempre pide confirmación.
-  Tampoco se ofrece «Permitir siempre» en esas acciones. `git -c …` cuenta como destructivo (permite ejecutar programas).
+  Tampoco se ofrece «Permitir siempre» en esas acciones. `git -c …` cuenta como destructivo (permite ejecutar programas). Las opciones globales de git
+  (`git -C sub push`, `git --no-pager push`, `git --git-dir x reset --hard`) no lo esconden, y `git checkout .` y `git switch -f|--discard-changes`
+  descartan cambios. Lo lanzado con `npx`, `pnpm exec`, `npm exec`, `yarn dlx`… cuenta como el programa de dentro: `pnpm exec rm -rf x` es destructivo
+  aunque haya una regla `pnpm *` guardada de antes.
 - **Intérpretes con comodín no se permiten** (`node *`, `bash *`, `python *`, `npx *`, `env *`, `docker *`…): equivaldrían a «permitir todo». Sí se admite el
   comando exacto (`node scripts/seed.js`).
+- **Gestores de paquetes con comodín, tampoco** (`pnpm *`, `npm *`, `yarn *`, `pnpm exec *`, `npm exec|x *`, `pnpm|yarn dlx *`): ejecutan cualquier programa o
+  paquete. Sí un script concreto con comodín detrás (`pnpm test *`, `pnpm run *`).
 - Un binario con ruta (`./git`) no coincide con una regla del comando del PATH (`git`).
 - Los guardrails (credenciales, `.env`, `.git`) siguen activos por encima de cualquier regla.
 
@@ -36,6 +41,15 @@ permisos valen en los tres modos, y **lo destructivo siempre pide confirmación*
   y escrituras en la memoria. En el Flujo, la **confirmación final** del resultado también es siempre tuya.
 - Al agotarse el presupuesto, el agente se detiene (`limite_pasos` con «Presupuesto de tokens agotado»).
 - Activar «Autónomo» pide confirmación. Lo más seguro es usarlo con el Flujo aislado en una rama.
+- **Suscripción (`claude -p`)**: la tabla de arriba es la del modo API. Con suscripción, «Autónomo» aprueba todo `Bash` salvo lo catastrófico
+  (`guardrails/autonomo.ts#motivoBloqueoAutonomo`): `sudo`/`su`, borrar la raíz, el HOME (también por su ruta absoluta, `~usuario`, `~/.` o lo que lo
+  contiene), una carpeta del sistema o hacia arriba (`..`, `../*`), `find … -delete|-exec rm` desde ahí, `cd ~ && rm -rf *` (un `cd` a uno de esos sitios
+  hace catastrófico el borrado de `*`/`.` que le sigue en la misma línea), push forzado (`--force-with-lease` se deja pasar a propósito), discos, apagar,
+  `curl|sh`… en cadenas, subshells, `bash -c` y tras `npx`/`pnpm exec|dlx`.
+- **Archivos protegidos dentro del proyecto** (suscripción, `shared/acceso-equipo.ts#motivoProtegidaEnProyecto`): escribir con `Edit`/`Write` en `.git/` o en
+  los ajustes y ganchos de Claude Code (`.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/`) pide la contraseña del equipo cada vez
+  en «Preguntar» y «Ediciones», y se deniega en «Autónomo». Antes «Ediciones» los escribía sin preguntar: un `core.fsmonitor` en `.git/config` se
+  ejecutaba con el siguiente `git status` (de solo lectura, pasa solo) y unos ajustes del proyecto le daban permisos o ganchos al propio Asistente.
 - Cada turno ejecutado con menos confirmaciones lleva una etiqueta (autónomo / acepta ediciones).
 
 ## Comandos con `/`

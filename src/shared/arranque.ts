@@ -1,6 +1,7 @@
 /**
  * Comandos de arranque de un proyecto: los que hay que lanzar (en orden, uno por uno) para tener sus servicios en marcha
- * (API, frontend, base de datos, workers…). Viven SOLO en este equipo (`~/.odesk-agent/arranque/<proyecto>.json`).
+ * (API, frontend, base de datos, workers…). Viven en la cuenta (`/arranque` del API, tabla `project_start_commands`; ver
+ * `main/arranque/nube.ts`): los ven todos los equipos.
  *
  * Aquí está la parte pura (validación, duplicados, orden, clasificación de quién ocupa un puerto) para poder probarla y usarla
  * igual desde main y desde la interfaz.
@@ -216,7 +217,14 @@ export function conEntornoPython(comando: string, venv: string | undefined, wind
 // eslint-disable-next-line no-control-regex
 export const sinAnsi = (s: string): string => s.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[()][A-Za-z0-9]/g, '')
 
-export const contieneTexto = (salida: string, texto: string): boolean => texto !== '' && sinAnsi(salida).toLowerCase().includes(texto.toLowerCase())
+/**
+ * ¿Aparece `texto` en la salida? Sin colores, sin distinguir mayúsculas y sin contar cuántos espacios o saltos de línea separan las
+ * palabras: el texto guardado ya los junta (`normalizarEspacios`) y la salida no (Vite escribe «Local:   http://…»).
+ */
+export const contieneTexto = (salida: string, texto: string): boolean => {
+  const buscado = normalizarEspacios(texto).toLowerCase()
+  return buscado !== '' && sinAnsi(salida).replace(/\s+/g, ' ').toLowerCase().includes(buscado)
+}
 
 // ---------- Estado en marcha ----------
 

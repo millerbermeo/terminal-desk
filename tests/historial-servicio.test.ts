@@ -174,6 +174,29 @@ describe('punto de partida desde git', () => {
     expect((await s.versiones(PID, 'borrado.txt')).map((v) => v.origen)).toEqual(['externo', 'base'])
   })
 
+  it('en un proyecto que es una subcarpeta del repositorio, el punto de partida es SU archivo (no el de igual nombre en la raíz)', async () => {
+    const repo = await carpeta('hs-repo-')
+    sh(repo, 'init', '-q', '-b', 'main')
+    sh(repo, 'config', 'user.name', 'Ana')
+    sh(repo, 'config', 'user.email', 'ana@example.com')
+    await mkdir(join(repo, 'web'))
+    await writeFile(join(repo, 'package.json'), '{ "name": "raiz" }\n')
+    await writeFile(join(repo, 'web', 'package.json'), '{ "name": "web" }\n')
+    await writeFile(join(repo, 'web', 'solo-aqui.txt'), 'uno\n')
+    sh(repo, 'add', '-A')
+    sh(repo, 'commit', '-q', '-m', 'c')
+    const s = new ServicioHistorial({ dir: await carpeta('hs-dir-'), identidad: async () => ANA, cadaLimpiezaMs: 0, vigilar: false })
+    abiertos.push(s)
+    await s.sincronizarProyectos([{ id: PID, ruta: join(repo, 'web') }])
+    expect(await s.registrarRuta(PID, 'package.json', 'externo')).toBeNull() // igual a git: solo punto de partida
+    const base = (await s.versiones(PID, 'package.json'))[0]!
+    expect(base.origen).toBe('base')
+    expect(await s.leer(PID, 'package.json', base.id)).toEqual({ texto: '{ "name": "web" }\n' })
+    await writeFile(join(repo, 'web', 'solo-aqui.txt'), 'uno\ndos\n')
+    expect(await s.registrarRuta(PID, 'solo-aqui.txt', 'usuario')).toMatchObject({ mas: 1, menos: 0 }) // con base: solo la línea nueva
+    expect((await s.versiones(PID, 'solo-aqui.txt')).map((v) => v.origen)).toEqual(['usuario', 'base'])
+  })
+
   it('un archivo nuevo (que git no tiene) empieza en su primera versión', async () => {
     const { s, esc } = await nuevo({}, true)
     await esc('nuevo.ts', 'x\n')
@@ -474,6 +497,28 @@ describe('vigilante de archivos (cambios hechos fuera de la app)', () => {
     const ultima = await ultimaVersion()
     expect(ultima).toMatchObject({ origen: 'git', nota: 'Cambio de git (rama, pull o fusión)' })
     expect(await s.leer(PID, 'a.txt', ultima.id)).toEqual({ texto: 'en main\n' })
+  }, 20000)
+
+  it('en un proyecto que es una subcarpeta del repositorio, el cambio de rama también es de git (su .git está en la carpeta de arriba)', async () => {
+    const repo = await carpeta('hs-repo-')
+    sh(repo, 'init', '-q', '-b', 'main')
+    sh(repo, 'config', 'user.name', 'Ana')
+    sh(repo, 'config', 'user.email', 'ana@example.com')
+    await mkdir(join(repo, 'web'))
+    await writeFile(join(repo, 'web', 'a.txt'), 'en main\n')
+    sh(repo, 'add', '-A')
+    sh(repo, 'commit', '-q', '-m', 'c1')
+    sh(repo, 'checkout', '-q', '-b', 'otra')
+    await writeFile(join(repo, 'web', 'a.txt'), 'en otra\n')
+    sh(repo, 'commit', '-q', '-am', 'c2')
+    const s = new ServicioHistorial({ dir: await carpeta('hs-dir-'), identidad: async () => ANA, cadaLimpiezaMs: 0, debounceMs: 30 })
+    abiertos.push(s)
+    await s.sincronizarProyectos([{ id: PID, ruta: join(repo, 'web') }])
+    await esperar(async () => (await s.estado(PID)).vigilancia === 'completa')
+    await s.registrarRuta(PID, 'a.txt', 'usuario') // igual a git: queda su versión base
+    sh(repo, 'checkout', '-q', 'main')
+    await esperar(async () => (await s.versiones(PID, 'a.txt')).length >= 2)
+    expect((await s.versiones(PID, 'a.txt'))[0]).toMatchObject({ origen: 'git', nota: 'Cambio de git (rama, pull o fusión)' })
   }, 20000)
 
   it('si no puede vigilar todo el proyecto (demasiadas carpetas) lo dice y vigila las más cercanas', async () => {

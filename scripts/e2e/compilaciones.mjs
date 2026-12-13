@@ -13,6 +13,7 @@ import { createServer } from 'node:http'
 import { createServer as servidorTcp } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { borrarCarpeta, cerrarApp } from './comun.mjs'
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const RAIZ = join(APP, 'node_modules', '.cache', `odesk-e2e-compilaciones-${Date.now()}`)
@@ -125,11 +126,10 @@ const proc = spawn(join(APP, 'node_modules/.bin/electron'), ['.', `--remote-debu
   env: { ...entorno, HOME, PATH: `${BIN}:${entorno.PATH}`, ANDROID_HOME: SDK, ANDROID_SDK_ROOT: SDK, JAVA_HOME: '', ODESK_API_URL: URL_API, ODESK_PERMITIR_HTTP: '1', ODESK_SIN_CAVEMAN: '1', ODESK_SIN_PLAYWRIGHT: '1' }
 })
 async function limpiar() {
-  proc.kill('SIGTERM')
   api.close()
-  await dormir(1500)
+  await cerrarApp(proc)
   if (existsSync(join(INFORME, 'daemon.pid'))) try { process.kill(Number(readFileSync(join(INFORME, 'daemon.pid'), 'utf8')), 'SIGKILL') } catch { /* ya no está */ }
-  if (!process.env.CONSERVAR) rmSync(RAIZ, { recursive: true, force: true })
+  if (!process.env.CONSERVAR) await borrarCarpeta(RAIZ)
 }
 process.on('SIGINT', () => void limpiar().then(() => process.exit(1)))
 

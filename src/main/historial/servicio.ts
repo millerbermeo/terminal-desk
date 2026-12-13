@@ -160,8 +160,14 @@ export class ServicioHistorial {
   }
 
   private async iniciarVigilancia(p: Proyecto): Promise<void> {
+    // Dónde está de verdad la carpeta de git: en un proyecto que es una subcarpeta del repositorio (o en un worktree) no es `<raíz>/.git`,
+    // y sin vigilarla un cambio de rama se registraba como «externo».
+    const dirGit = await this.git(p.raiz, ['rev-parse', '--absolute-git-dir'], { timeoutMs: 5000 }).catch(() => undefined)
+    const carpetaGit = dirGit?.ok ? dirGit.stdout.trim() || undefined : undefined
+    if (p.vigilante || !p.activo || this.proyectos.get(p.id) !== p) return // mientras tanto lo arrancó otro, se apagó o se quitó
     const v = new VigilanteProyecto({
       raiz: p.raiz,
+      ...(carpetaGit ? { carpetaGit } : {}),
       debounceMs: this.d.debounceMs,
       maxCarpetas: this.d.maxCarpetas,
       alCambio: (ruta) => void this.cambioExterno(p, ruta),
@@ -222,9 +228,12 @@ export class ServicioHistorial {
 
   /** El archivo tal como está en el último commit (`HEAD`), si es un archivo versionado de texto. */
   private async baseGit(p: Proyecto, ruta: string): Promise<{ datos: Buffer; fecha: number } | undefined> {
-    const tam: ResultadoGit = await this.git(p.raiz, ['cat-file', '-s', `HEAD:${ruta}`], { timeoutMs: 5000 })
+    // `HEAD:./ruta`, no `HEAD:ruta`: sin `./` git la toma desde la raíz del repositorio y, en un proyecto que es una subcarpeta,
+    // `HEAD:package.json` es el de la raíz.
+    const objeto = `HEAD:./${ruta}`
+    const tam: ResultadoGit = await this.git(p.raiz, ['cat-file', '-s', objeto], { timeoutMs: 5000 })
     if (!tam.ok || esDemasiadoGrande(Number(tam.stdout.trim()))) return undefined
-    const r = await this.git(p.raiz, ['show', `HEAD:${ruta}`], { timeoutMs: 10_000 })
+    const r = await this.git(p.raiz, ['show', objeto], { timeoutMs: 10_000 })
     if (!r.ok) return undefined
     const datos = Buffer.from(r.stdout, 'utf8')
     if (esBinario(datos)) return undefined

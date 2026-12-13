@@ -71,3 +71,15 @@ describe('solicitudes dentro del chat', () => {
     expect(html).not.toContain('aria-modal')
   })
 })
+
+describe('nota del modal de contraseña', () => {
+  it('dice cuánto vale de verdad la autorización', async () => {
+    const { notaContrasena } = await import('../src/renderer/agente/solicitudes')
+    // Leer credenciales queda autorizado para el resto de la conversación (Nucleo.credencialesAutorizadas).
+    expect(notaContrasena({ credenciales: true })).toMatch(/resto de esta conversación/)
+    expect(notaContrasena({ credenciales: true })).not.toMatch(/no para los siguientes/)
+    // Escribir en algo protegido y `sudo` se autorizan cada vez.
+    expect(notaContrasena({ credenciales: true, escritura: true })).toMatch(/solo para este cambio/)
+    expect(notaContrasena({})).toMatch(/solo para este comando/)
+  })
+})

@@ -10,7 +10,7 @@ src/main/core/
   guardrails/
     secretos.ts            detectarSecretos (AWS, GitHub, Anthropic/OpenAI, Slack, Google, Stripe, JWT, claves privadas, URLs con credenciales…)
     rutas.ts               rutaSensible (.env, *.pem, id_rsa, .npmrc, .ssh/…) y rutaProtegidaEscritura (.git, node_modules)
-    destructivo.ts         esDestructiva: rm, mv, sudo, curl, git push/reset --hard/clean/rebase/branch -D…, publish, MCP delete/drop…
+    destructivo.ts         esDestructiva: rm, mv, sudo, curl, mkfs.*, git push/reset --hard/clean/rebase/branch -D/checkout ./switch -f… (también tras -C, --git-dir, --no-pager), publish, lo lanzado con npx/pnpm exec|dlx (cuenta el programa de dentro), MCP delete/drop…
     motor.ts               MotorGuardrails.validarLlamada (se conecta al Harness)
   hitl/aprobador.ts        crearAprobadorHumano: confirmación del usuario para escrituras y ejecuciones
   orchestrator/verificaciones.ts   typecheck / lint / test del propio proyecto (scripts de package.json)

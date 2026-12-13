@@ -21,7 +21,7 @@ export type ResultadoGuardar =
 export interface CambioArchivo {
   proyectoId: string
   carpeta: string // ruta relativa de la carpeta vigilada ('' = raíz)
-  nombre?: string // archivo o carpeta afectado dentro de ella (si el sistema lo informa)
+  nombres?: string[] // archivos o carpetas afectados dentro de ella en esa ráfaga (si el sistema los informa)
 }
 
 /** Marca de git de un archivo: M modificado, A añadido, D borrado, R renombrado, U sin seguimiento, C conflicto. */

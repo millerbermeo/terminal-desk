@@ -3,11 +3,12 @@ import { createPortal } from 'react-dom'
 import { EstadoVacio } from './EstadoVacio'
 import { IconoCarpeta, IconoCerrar, IconoChispa, IconoTerminal, IconoVentana } from './Iconos'
 import { LimiteErrores } from './LimiteErrores'
-import { extrasDe, extrasSinPty, MAX_PESTANAS, puedeDuplicar, TIPOS, tipoActivo, tituloPestana, type OperacionPestana, type TipoCelda } from '../duplicar'
+import { extrasDe, extrasSinPty, MAX_PESTANAS, puedeDuplicar, TIPOS, tipoActivo, tituloPestana, type OperacionPestana, type PestanaExtra, type TipoCelda } from '../duplicar'
 import { ChatAgente } from './ChatAgente'
 import { TerminalPanel } from './TerminalPanel'
 import { useAgente } from '../agente/useAgente'
-import { anotarAsistente, claveAsistente, olvidarAsistente } from '../agente/celdas'
+import { anotarAsistente, asistenteDe, claveAsistente, olvidarAsistente } from '../agente/celdas'
+import { confirmarCierre } from '../terminal/cierre'
 import type { TerminalInfo } from '../App'
 
 const PanelArchivos = lazy(() => import('../editor/PanelArchivos').then((m) => ({ default: m.PanelArchivos })))
@@ -129,6 +130,22 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
         <IconoVentana />
       </button>
     )
+  // Cerrar una celda o una pestaña duplicada: si algo trabaja (un programa en una de sus terminales, una tarea de su Asistente) se pregunta antes.
+  const nombreCelda = (t: TerminalInfo): string => t.titulo.split(' · ')[0] ?? t.titulo
+  const trabaja = (t: TerminalInfo, pestana?: string): boolean => !!asistenteDe(claveAsistente(t.id, pestana))?.trabajando
+  const pedirCerrar = (t: TerminalInfo): void => {
+    if (t.suelta) return onCerrar(t.id) // la ✕ de una pestaña suelta la devuelve a su celda: no corta nada
+    const terminalesCelda = [{ nombre: tituloPestana('terminal', 1), ptyId: t.ptyId }, ...extrasDe(t.extras, 'terminal').map((x) => ({ nombre: tituloPestana('terminal', x.n), ptyId: x.ptyId }))]
+    const asistentes = [...(trabaja(t) ? [tituloPestana('asistente', 1)] : []), ...extrasDe(t.extras, 'asistente').filter((x) => trabaja(t, x.id)).map((x) => tituloPestana('asistente', x.n))]
+    void confirmarCierre(`celda:${t.id}`, nombreCelda(t), terminalesCelda, asistentes).then((ok) => ok && onCerrar(t.id))
+  }
+  const pedirCerrarExtra = (t: TerminalInfo, x: PestanaExtra): void => {
+    const nombre = tituloPestana(x.tipo, x.n)
+    const terminalesExtra = x.tipo === 'terminal' ? [{ nombre, ptyId: x.ptyId }] : []
+    const asistentes = x.tipo === 'asistente' && trabaja(t, x.id) ? [nombre] : []
+    void confirmarCierre(`extra:${x.id}`, `${nombre} · ${nombreCelda(t)}`, terminalesExtra, asistentes).then((ok) => ok && onPestanas?.(t.id, { t: 'cerrar', id: x.id }))
+  }
+
   // El asistente y el editor de una celda se montan la primera vez que se muestran y ya no se desmontan (conservan la conversación
   // y los archivos abiertos con su historial de deshacer).
   const [montados, setMontados] = useState<Set<string>>(new Set())
@@ -341,7 +358,7 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
                 title="Cerrar"
                 onClick={(e) => {
                   e.stopPropagation()
-                  onCerrar(t.id)
+                  pedirCerrar(t)
                 }}
               >
                 <IconoCerrar />
@@ -376,7 +393,7 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
                     <IconoTerminal /> {t.titulo}
                   </span>
                   {botonSeparar(t)}
-                  <button className="cerrar" title="Cerrar" onPointerDown={(e) => e.stopPropagation()} onClick={() => onCerrar(t.id)}>
+                  <button className="cerrar" title="Cerrar" onPointerDown={(e) => e.stopPropagation()} onClick={() => pedirCerrar(t)}>
                     <IconoCerrar />
                   </button>
                 </div>
@@ -407,7 +424,7 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
                               {icono} {tituloPestana(tipo, x.n)}
                             </button>
                             {botonPestana(t, x.id, tituloPestana(tipo, x.n), x.ptyId, tipo)}
-                            {!estaFuera(t, x.id) && <button type="button" className="cerrar-extra" aria-label={`Cerrar ${tituloPestana(tipo, x.n)}`} title={`Cerrar ${tituloPestana(tipo, x.n)}`} onClick={() => onPestanas?.(t.id, { t: 'cerrar', id: x.id })}>
+                            {!estaFuera(t, x.id) && <button type="button" className="cerrar-extra" aria-label={`Cerrar ${tituloPestana(tipo, x.n)}`} title={`Cerrar ${tituloPestana(tipo, x.n)}`} onClick={() => pedirCerrarExtra(t, x)}>
                               ×
                             </button>}
                           </span>

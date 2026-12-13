@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { readlink } from 'node:fs/promises'
+import { readFile, readlink } from 'node:fs/promises'
 import { get } from 'node:http'
 import { connect } from 'node:net'
 import type { ProcesoPuerto } from '@shared/arranque'
@@ -138,12 +138,22 @@ export async function cwdDe(pid: number, ejecutar: Ejecutar = ejecutarReal): Pro
   return t.split('\n').find((l) => l.startsWith('n'))?.slice(1).trim() || undefined
 }
 
+/**
+ * Node (y otros programas) le ponen al hilo principal el nombre «MainThread», y `ss`/`ps` dan ese nombre en vez del programa:
+ * el aviso decía «ocupado por MainThread». En Linux se usa entonces el programa de la orden (`/proc/<pid>/cmdline`).
+ */
+async function nombrePrograma(pid: number, nombre: string | undefined): Promise<string | undefined> {
+  if (process.platform !== 'linux' || (nombre !== undefined && nombre !== 'MainThread')) return nombre
+  const programa = (await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')).split('\0')[0]?.split('/').pop()
+  return programa || nombre
+}
+
 /** Todo lo necesario para decidir de quién es un puerto ocupado. */
 export async function duenoDePuerto(puerto: number, ejecutar: Ejecutar = ejecutarReal): Promise<ProcesoPuerto | undefined> {
   const p = await procesoEnPuerto(puerto, ejecutar)
   if (!p) return undefined
-  const [ancestros, cwd] = await Promise.all([ancestrosDe(p.pid, ejecutar), cwdDe(p.pid, ejecutar)])
-  return { pid: p.pid, ...(p.proceso ? { proceso: p.proceso } : {}), ...(cwd ? { cwd } : {}), ancestros }
+  const [ancestros, cwd, proceso] = await Promise.all([ancestrosDe(p.pid, ejecutar), cwdDe(p.pid, ejecutar), nombrePrograma(p.pid, p.proceso)])
+  return { pid: p.pid, ...(proceso ? { proceso } : {}), ...(cwd ? { cwd } : {}), ancestros }
 }
 
 const vivo = (pid: number): boolean => {

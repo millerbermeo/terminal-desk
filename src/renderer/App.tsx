@@ -34,6 +34,7 @@ import { EVENTO_IR_A_ARCHIVO, type DestinoArchivo } from './irArchivo'
 import { Servicios } from './components/Servicios'
 import { ModalAgregar } from './components/ModalAgregar'
 import { ModalClonarPendientes } from './components/ModalClonarPendientes'
+import { ofrecerClonarPendientes } from './github/pendientes'
 import { ModalConfirmar } from './components/ModalConfirmar'
 import { ModalMultiproyecto } from './components/ModalMultiproyecto'
 import { TerminalGrid, type Modo } from './components/TerminalGrid'
@@ -141,6 +142,8 @@ interface PropsApp {
 
 export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
   const [datos, setDatos] = useState<DatosProyectos>({ grupos: [], proyectos: [] })
+  /** Ya llegó la lista de proyectos de este equipo (hasta entonces `datos` está vacío aunque haya proyectos). */
+  const [proyectosCargados, setProyectosCargados] = useState(false)
   const [pendientes, setPendientes] = useState<PendienteClonar[]>([])
   const [clonarPend, setClonarPend] = useState<{ inicial?: string } | null>(null)
   const [avisosEquipos, setAvisosEquipos] = useState<AvisoEquipo[]>([])
@@ -207,17 +210,23 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
   // En un equipo recién estrenado (sin ningún proyecto) y con proyectos esperando en la cuenta, se ofrece clonarlos de entrada.
   const ofrecido = useRef(false)
   useEffect(() => {
-    if (ofrecido.current || pendientes.length === 0 || datos.proyectos.length > 0) return
+    if (ofrecido.current || !ofrecerClonarPendientes({ pendientes: pendientes.length, proyectos: datos.proyectos.length, proyectosCargados })) return
     ofrecido.current = true
     setClonarPend({})
-  }, [pendientes, datos.proyectos.length])
+  }, [pendientes, datos.proyectos.length, proyectosCargados])
   useEffect(() => {
     void cargarPendientes()
     return cadaVisible(() => void cargarPendientes(), 60_000)
   }, [cargarPendientes, datos.proyectos.length])
 
   useEffect(() => {
-    void window.api.proyectos.listar().then(setDatos).catch(onSesionPerdida)
+    void window.api.proyectos
+      .listar()
+      .then((d) => {
+        setDatos(d)
+        setProyectosCargados(true)
+      })
+      .catch(onSesionPerdida)
     void window.api.proveedores.listar().then(setProveedores).catch(() => undefined)
     void window.api.agentes.listar().then(setBiblioteca).catch(() => undefined)
   }, [onSesionPerdida])
@@ -721,9 +730,10 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
       const t = v.terminales.find((x) => x.id === termId)
       if (!t?.ptyId || extrasSinPty(t)) return
       if (celdaTrabajando(t.id)) return avisarAsistenteTrabajando(t.titulo)
+      // con una pestaña suya en otra ventana no se separa; antes de marcar nada (un pty marcado ya no se mataría al cerrar la celda)
+      if (t.fuera?.length) return
       transferidas.add(t.ptyId)
       ptysDeExtras(t).forEach((p) => transferidas.add(p))
-      if (t.fuera?.length) return
       const posicion = v.terminales.indexOf(t)
       window.api.ventana.separar({ ventanaId: v.id, nombre: v.nombre, modo: v.modo, titulo: t.titulo, posicion, hija: true, ...tamDe(t.id), terminales: [aPayload(conSesiones({ ...t, ptyId: t.ptyId }))] })
       if (v.terminales.length === 1) cerrarVentana(v.id)

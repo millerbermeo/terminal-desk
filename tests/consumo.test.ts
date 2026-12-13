@@ -126,6 +126,15 @@ describe('digestDeConversacion', () => {
     expect(digestDeConversacion([turno(1), turno(2, { lateral: true })])).not.toContain('pide 2')
   })
 
+  it('no resume como vigente lo descartado ni lo deshecho (Regenerar, Editar, «Deshacer todo»)', () => {
+    // Lo descartado se volvió a pedir en el turno siguiente (con «Editar», con otro texto): no cuenta.
+    const d = digestDeConversacion([turno(1), { ...turno(2), eventos: [{ ejecucionId: 'e', agente: 'asistente', profundidad: 0, tipo: 'texto', texto: 'respuesta vieja' }], descartado: true }, turno(3, { archivosDeshechos: true })])
+    expect(d).not.toContain('respuesta vieja')
+    expect(d).not.toContain('pide 2')
+    expect(d).toMatch(/Turno 3[^#]*deshizo/)
+    expect(d).toContain('Asistente: hecho 3')
+  })
+
   it('al pasar el tope descarta los turnos más antiguos y conserva los recientes', () => {
     const turnos = Array.from({ length: 60 }, (_, i) => turno(i + 1, { prompt: 'x'.repeat(1000) + ` fin${i + 1}` }))
     const d = digestDeConversacion(turnos, 8000)

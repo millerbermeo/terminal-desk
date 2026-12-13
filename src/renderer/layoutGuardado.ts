@@ -1,5 +1,5 @@
 import type { Nodo } from './arbol'
-import { hojas } from './arbol'
+import { hojas, renumerar } from './arbol'
 
 const PREFIJO = 'odesk.layout.'
 
@@ -61,7 +61,9 @@ export function cargarLayout(clave: string, terminales: Identificable[]): Nodo |
     const porClave = new Map([...claves].map(([id, k]) => [k, id]))
     const hojasGuardadas = hojas(guardado)
     if (hojasGuardadas.length !== terminales.length || !hojasGuardadas.every((k) => porClave.has(k))) return null
-    return renombrar(guardado, (k) => porClave.get(k))
+    const arbol = renombrar(guardado, (k) => porClave.get(k))
+    // los ids de división guardados son de otra sesión: se renumeran para que no choquen con los que se creen ahora
+    return arbol && renumerar(arbol)
   } catch {
     return null
   }

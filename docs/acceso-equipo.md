@@ -6,7 +6,7 @@ suscripción) fuera de la carpeta del proyecto, sin darle todo el equipo.
 | Qué | Cómo |
 | --- | --- |
 | Leer | En cualquier carpeta. Lo sensible (`.env`, claves, `printenv`…) sigue pidiendo la contraseña del equipo (`acceso-sensible.ts`). |
-| Escribir en el proyecto (y su grupo) | Como siempre. |
+| Escribir en el proyecto (y su grupo) | Como siempre, salvo `.git/` y los ajustes y ganchos de Claude Code (`.claude/settings*.json`, `.claude/hooks/`): contraseña del equipo cada vez; en «Autónomo», se deniega. |
 | Escribir en una **carpeta permitida** | Se copia el archivo antes y se cambia. En «Preguntar», tras confirmar. |
 | Escribir **fuera** | Se pregunta cada vez (sin «recordar» ni reglas) y se copia antes. En «Autónomo», se deniega. |
 | Escribir en carpetas **del sistema o de credenciales** | Contraseña del equipo cada vez. En «Autónomo», se deniega. |
@@ -26,7 +26,9 @@ suscripción) fuera de la carpeta del proyecto, sin darle todo el equipo.
   - `paraEjecucion`.
 - **Gancho** del plugin `odesk-acceso` (`SCRIPT_ACCESO`, en `sesiones/acceso-<hash>/`):
   - `PreToolUse` de `Edit|Write|MultiEdit|NotebookEdit` contesta «ask» si la ruta real (con enlaces resueltos) cae fuera de la
-    carpeta de trabajo. Así la escritura llega a `permiso-cli.ts` aunque `Edit` esté en `--allowedTools`.
+    carpeta de trabajo, o dentro en `.git/`, `.claude/settings*.json` o `.claude/hooks/` (la misma regla que
+    `motivoProtegidaEnProyecto`; si cambias una, cambia la otra). Así la escritura llega a `permiso-cli.ts` aunque `Edit` esté en
+    `--allowedTools` o el CLI esté en `acceptEdits` («Ediciones»), y `clasificarEscritura` la marca `protegida`.
   - Con aislamiento, también `Bash` (siempre «ask»). Así ningún comando se salta el envoltorio, ni los que permita el
     `.claude/settings.json` del proyecto.
   - Falla cerrado: sin `node` o ante un error, «ask».
@@ -107,3 +109,11 @@ bwrap --ro-bind / / --dev-bind /dev /dev --tmpfs /dev/shm --proc /proc
   anotados como «sin copia».
 
 Pruebas: `tests/acceso-equipo.test.ts`. Incluye bubblewrap y Landlock reales si el equipo lo permite; si no, esos casos se omiten.
+
+## Límite conocido: `.git/config` desde `Bash`
+
+El aislamiento deja escribir el proyecto entero, `.git/` incluido (`git commit`, `git config`, `git push -u` lo necesitan). Un comando
+aislado podría poner un `core.fsmonitor` o un gancho en `.git/` que luego ejecuta, **fuera** del aislamiento, el `git status` que
+hace la propia app (Versiones, «Mis equipos» cada 30 s). Solo `Edit`/`Write` sobre `.git/` piden contraseña. Cerrarlo del todo
+(montar `.git/config` y `.git/hooks` de solo lectura, o que la app llame a git con `-c core.fsmonitor=false -c core.hooksPath=…`) rompe
+flujos normales y está pendiente de decidir.

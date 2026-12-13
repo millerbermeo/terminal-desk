@@ -1,3 +1,6 @@
+// `secretos.ts` es puro y no importa nada: es el mismo detector de credenciales que usa el resto de la app.
+import { detectarSecretos } from '../main/core/guardrails/secretos'
+
 /** Lógica pura de las sugerencias de historial de la terminal (la comparten el proceso principal y la interfaz). */
 
 export const MAX_COMANDO = 500
@@ -17,7 +20,8 @@ export function comandoRegistrable(comando: string): boolean {
   if (!comando || comando.length > MAX_COMANDO) return false
   if (/^\s/.test(comando) || /[\r\n]/.test(comando)) return false
   if (!comando.trim()) return false
-  return !SECRETO.test(comando)
+  // Además de las palabras clave, las credenciales que reconoce toda la app (un token suelto como argumento o dentro de una URL).
+  return !SECRETO.test(comando) && !detectarSecretos(comando).length
 }
 
 /** El comando más reciente (la lista va de más nuevo a más viejo) que empieza por `texto` y lo alarga. */

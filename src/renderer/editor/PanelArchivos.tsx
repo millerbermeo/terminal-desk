@@ -22,6 +22,8 @@ import {
   apilarCerradas,
   fijarPestana,
   finDeLinea,
+  textoDisco,
+  textoEditor,
   grupoDe,
   grupoVacio,
   moverPestana,
@@ -38,7 +40,8 @@ import { confirmar } from '../confirmar'
 
 interface Abierto {
   ruta: string
-  original: string // lo que hay en disco (según lo último que se leyó o guardó)
+  original: string // lo que hay en disco (según lo último que se leyó o guardó), con «\n» como el editor (`textoEditor`)
+  eol: 'LF' | 'CRLF' // fin de línea del archivo en disco: se le devuelve al guardar
   mtimeMs: number
   sucio: boolean
   estado: 'ok' | 'guardando' | 'error' | 'conflicto'
@@ -55,6 +58,9 @@ interface Props {
 }
 
 type Vista = 'explorador' | 'buscar' | 'git'
+
+/** Texto de disco tal como lo guarda `Abierto`: con «\n» (como el editor) y el fin de línea del archivo aparte. */
+const deDisco = (contenido: string): Pick<Abierto, 'original' | 'eol'> => ({ original: textoEditor(contenido), eol: finDeLinea(contenido) })
 
 const MOTIVOS: Record<string, string> = {
   binario: 'Es un archivo binario: no se puede mostrar como texto.',
@@ -145,7 +151,7 @@ function PestanaDiff({ proyectoId, ruta, tick, versionGit, letra, obtener }: { p
   const [baseGit, setBaseGit] = useState<string | null | undefined>(undefined)
   useEffect(() => {
     let vigente = true
-    void window.api.archivos.contenidoGit(proyectoId, ruta).then((b) => vigente && setBaseGit(b), () => vigente && setBaseGit(null))
+    void window.api.archivos.contenidoGit(proyectoId, ruta).then((b) => vigente && setBaseGit(b === null ? null : textoEditor(b)), () => vigente && setBaseGit(null))
     return () => {
       vigente = false
     }
@@ -329,7 +335,7 @@ export function PanelArchivos({ proyectoId, nombre, visible }: Props) {
         if (texto === undefined || (texto === a.original && !a.sucio)) return
         parche(ruta, { estado: 'guardando' })
         try {
-          const r = await api.guardar(proyectoId, ruta, texto, a.externo?.tipo === 'borrado' ? undefined : a.mtimeMs)
+          const r = await api.guardar(proyectoId, ruta, textoDisco(texto, a.eol), a.externo?.tipo === 'borrado' ? undefined : a.mtimeMs)
           if (r.ok) {
             const ahora = editorDe(ruta)?.texto(ruta)
             parche(ruta, { original: texto, mtimeMs: r.mtimeMs, sucio: ahora !== texto, estado: 'ok', externo: undefined })
@@ -391,7 +397,7 @@ export function PanelArchivos({ proyectoId, nombre, visible }: Props) {
           poner((as) =>
             as.some((a) => a.ruta === ruta)
               ? as
-              : [...as, r.ok ? { ruta, original: r.contenido, mtimeMs: r.mtimeMs, sucio: false, estado: 'ok' } : { ruta, original: '', mtimeMs: 0, sucio: false, estado: 'ok', noEditable: MOTIVOS[r.motivo] ?? 'No se puede abrir.' }]
+              : [...as, r.ok ? { ruta, ...deDisco(r.contenido), mtimeMs: r.mtimeMs, sucio: false, estado: 'ok' } : { ruta, original: '', eol: 'LF', mtimeMs: 0, sucio: false, estado: 'ok', noEditable: MOTIVOS[r.motivo] ?? 'No se puede abrir.' }]
           )
           if (r.ok) cargarBase(ruta)
         } catch (e) {
@@ -475,29 +481,32 @@ export function PanelArchivos({ proyectoId, nombre, visible }: Props) {
       if (c.proyectoId !== proyectoId) return
       if (refExpandidas.current.has(c.carpeta)) void cargar(c.carpeta)
       refrescarGit()
-      if (!c.nombre) return
-      const ruta = unir(c.carpeta, c.nombre)
-      if (refGrupos.current.some((g) => g.pestanas.some((k) => k !== ruta && rutaDePestana(k) === ruta))) avisarCambio() // vista previa o diff de ese archivo
-      const a = buscar(ruta)
-      if (!a || a.noEditable) return
-      const r = await api.leer(proyectoId, ruta).catch(() => undefined)
-      if (!r) return
-      if (!r.ok) {
-        if (r.motivo !== 'no-existe') return
-        if (a.sucio) parche(ruta, { externo: { tipo: 'borrado' } })
-        else void cerrar(ruta)
-        return
+      // todos los archivos de la ráfaga (un `git checkout` o la IA cambian varios a la vez)
+      for (const nombre of c.nombres ?? []) {
+        const ruta = unir(c.carpeta, nombre)
+        if (refGrupos.current.some((g) => g.pestanas.some((k) => k !== ruta && rutaDePestana(k) === ruta))) avisarCambio() // vista previa o diff de ese archivo
+        const a = buscar(ruta)
+        if (!a || a.noEditable) continue
+        const r = await api.leer(proyectoId, ruta).catch(() => undefined)
+        if (!r) continue
+        if (!r.ok) {
+          if (r.motivo !== 'no-existe') continue
+          if (a.sucio) parche(ruta, { externo: { tipo: 'borrado' } })
+          else void cerrar(ruta)
+          continue
+        }
+        const ed = editorDe(ruta)
+        const disco = deDisco(r.contenido)
+        if (r.mtimeMs === a.mtimeMs || disco.original === ed?.texto(ruta)) {
+          if (r.mtimeMs !== a.mtimeMs) parche(ruta, { mtimeMs: r.mtimeMs, ...disco })
+          continue // es nuestro propio guardado (o el contenido ya coincide)
+        }
+        if (!a.sucio) {
+          ed?.reemplazar(ruta, disco.original) // sin cambios propios: se actualiza solo (p. ej. lo que acaba de escribir el agente)
+          parche(ruta, { ...disco, mtimeMs: r.mtimeMs, estado: 'ok', externo: undefined })
+          avisarCambio()
+        } else parche(ruta, { externo: { tipo: 'cambiado', mtimeMs: r.mtimeMs }, estado: 'conflicto' })
       }
-      const ed = editorDe(ruta)
-      if (r.mtimeMs === a.mtimeMs || r.contenido === ed?.texto(ruta)) {
-        if (r.mtimeMs !== a.mtimeMs) parche(ruta, { mtimeMs: r.mtimeMs, original: r.contenido })
-        return // es nuestro propio guardado (o el contenido ya coincide)
-      }
-      if (!a.sucio) {
-        ed?.reemplazar(ruta, r.contenido) // sin cambios propios: se actualiza solo (p. ej. lo que acaba de escribir el agente)
-        parche(ruta, { original: r.contenido, mtimeMs: r.mtimeMs, estado: 'ok', externo: undefined })
-        avisarCambio()
-      } else parche(ruta, { externo: { tipo: 'cambiado', mtimeMs: r.mtimeMs }, estado: 'conflicto' })
     },
     [api, proyectoId, cargar, refrescarGit, parche, cerrar, editorDe, avisarCambio]
   )
@@ -510,8 +519,9 @@ export function PanelArchivos({ proyectoId, nombre, visible }: Props) {
       if (!a || a.noEditable || a.sucio) continue
       const r = await api.leer(proyectoId, ruta).catch(() => undefined)
       if (!r?.ok) continue
-      editorDe(ruta)?.reemplazar(ruta, r.contenido)
-      parche(ruta, { original: r.contenido, mtimeMs: r.mtimeMs, estado: 'ok', externo: undefined })
+      const disco = deDisco(r.contenido)
+      editorDe(ruta)?.reemplazar(ruta, disco.original)
+      parche(ruta, { ...disco, mtimeMs: r.mtimeMs, estado: 'ok', externo: undefined })
     }
     avisarCambio()
     refrescarGit()
@@ -530,8 +540,9 @@ export function PanelArchivos({ proyectoId, nombre, visible }: Props) {
     }
     const r = await api.leer(proyectoId, ruta)
     if (r.ok) {
-      editorDe(ruta)?.reemplazar(ruta, r.contenido)
-      parche(ruta, { original: r.contenido, mtimeMs: r.mtimeMs, sucio: false, estado: 'ok', externo: undefined })
+      const disco = deDisco(r.contenido)
+      editorDe(ruta)?.reemplazar(ruta, disco.original)
+      parche(ruta, { ...disco, mtimeMs: r.mtimeMs, sucio: false, estado: 'ok', externo: undefined })
     }
   }
 
@@ -847,7 +858,7 @@ export function PanelArchivos({ proyectoId, nombre, visible }: Props) {
 
   const actual = abiertos.find((a) => a.ruta === activa)
   const estado = !actual || actual.noEditable ? '' : actual.estado === 'guardando' ? 'Guardando…' : actual.estado === 'error' ? `Error: ${actual.mensaje}` : actual.estado === 'conflicto' ? 'Conflicto con el disco' : actual.sucio ? (auto ? 'Sin guardar…' : 'Sin guardar') : 'Guardado'
-  const formato = useMemo(() => (actual && !actual.noEditable ? { sangria: sangriaDe(actual.original), eol: finDeLinea(actual.original) } : null), [actual?.ruta, actual?.original]) // eslint-disable-line react-hooks/exhaustive-deps
+  const formato = useMemo(() => (actual && !actual.noEditable ? { sangria: sangriaDe(actual.original), eol: actual.eol } : null), [actual?.ruta, actual?.original, actual?.eol]) // eslint-disable-line react-hooks/exhaustive-deps
   const cambiosGit = Object.keys(marcas).length
 
   /** Texto actual de un archivo: el del editor si está abierto, si no el del disco. */

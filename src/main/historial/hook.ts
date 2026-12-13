@@ -37,12 +37,16 @@ export function peticionDeHook(momento: 'antes' | 'despues', texto: string): Pet
  * cambió, para que el historial lo registre como hecho por la IA. Nunca falla ni bloquea a Claude: si la app no está abierta, no pasa nada.
  */
 export async function ejecutarHookHistorial(momento: 'antes' | 'despues', entrada: AsyncIterable<Buffer | string>, dir: string, proyectoId?: string): Promise<void> {
-  let texto = ''
+  // Se junta en bytes y se decodifica al final: decodificar cada trozo por separado convertía en «�» un carácter partido entre dos.
+  const trozos: Buffer[] = []
+  let bytes = 0
   for await (const trozo of entrada) {
-    texto += trozo.toString()
-    if (texto.length > MAX_ENTRADA) return
+    const b = typeof trozo === 'string' ? Buffer.from(trozo, 'utf8') : trozo
+    trozos.push(b)
+    bytes += b.length
+    if (bytes > MAX_ENTRADA) return
   }
-  const p = peticionDeHook(momento, texto)
+  const p = peticionDeHook(momento, Buffer.concat(trozos).toString('utf8'))
   if (!p || !proyectoId) return
   // Sin reintentos: el gancho corre en cada escritura de Claude y nunca debe frenarlo.
   await llamarTareas(dir, HERRAMIENTA_HOOK_HISTORIAL, p, proyectoId, 4000, undefined, 0)

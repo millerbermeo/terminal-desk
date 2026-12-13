@@ -1,15 +1,16 @@
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, stat, utimes, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { DatosProyectos } from '@shared/modelos'
-import { ESTADOS_POR_DEFECTO, evaluarTransicion, haceCiclo, referenciasTareas, siguienteTarea, validarEstados, type Tarea } from '@shared/tareas'
+import { ESTADOS_POR_DEFECTO, evaluarTransicion, fechaCorta, haceCiclo, referenciasTareas, siguienteTarea, validarEstados, type Tarea } from '@shared/tareas'
 import { aplicarMencionTarea, detectarMencionTarea, opcionesTarea } from '../src/renderer/agente/tareas-chat'
 import { HERRAMIENTAS_ODESK } from '@shared/herramientas-odesk'
 import { HERRAMIENTAS_TAREAS } from '@shared/tareas-herramientas'
 import { AlmacenJson } from '../src/main/core/memory/almacen'
-import { llamarTareas, rutaSocketTareas } from '../src/main/core/tareas/cliente'
+import { archivoTokenTareas, llamarTareas, rutaSocketTareas } from '../src/main/core/tareas/cliente'
 import { ejecutarHerramientaTareas } from '../src/main/core/tareas/herramientas'
 import { archivoMcpTareas, configurarMcpTareas } from '../src/main/core/tareas/mcp-config'
 import { servirMcpTareas } from '../src/main/core/tareas/mcp-servidor'
@@ -422,5 +423,81 @@ describe('socket local y servidor MCP', () => {
     // Sin el servidor compilado no se ofrece (y nada se rompe)
     configurarMcpTareas({ raizApp: join(raiz, 'no-existe'), dirDatos: dir })
     expect(await archivoMcpTareas('p1')).toBeUndefined()
+  })
+})
+
+describe('fechas, codificación, permisos y escrituras', () => {
+  /** Ejecuta `f` con otra zona horaria y deja la de antes (Node relee TZ al asignarla). */
+  const enZona = async (zona: string, f: () => Promise<void> | void): Promise<void> => {
+    const antes = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+    process.env.TZ = zona
+    try {
+      await f()
+    } finally {
+      process.env.TZ = antes
+    }
+  }
+
+  it('el vencimiento se muestra en el día local, no en UTC (en UTC−5 el 20 a las 23:59 salía como 21)', async () => {
+    await enZona('America/Bogota', async () => {
+      expect(fechaCorta(new Date('2026-12-20T23:59:59').getTime())).toBe('2026-12-20') // como lo guarda el campo de fecha
+      await ejecutarHerramientaTareas(s, 'crear_tarea', { titulo: 'Con fecha', vence: '2026-12-20' }, {})
+      expect(JSON.parse((await ejecutarHerramientaTareas(s, 'obtener_tarea', { tarea: '1' }, {})).texto).tarea.vence).toBe('2026-12-20')
+      expect(JSON.parse((await ejecutarHerramientaTareas(s, 'listar_tareas', { todos_los_proyectos: true }, {})).texto).tareas[0].vence).toBe('2026-12-20')
+      expect(await s.contextoParaIA('p1', 'Tienda', 'mira la #1')).toContain('vence 2026-12-20')
+    })
+    await enZona('Europe/Madrid', () => {
+      expect(fechaCorta(new Date('2026-12-20T00:00:00').getTime())).toBe('2026-12-20') // inicio: medianoche local (en UTC, el 19)
+    })
+  })
+
+  it.skipIf(process.platform === 'win32')('la respuesta del socket no rompe un acento que llega partido en dos trozos', async () => {
+    await writeFile(archivoTokenTareas(dir), 'z'.repeat(48) + '\n')
+    const servidor = createServer((c) => {
+      c.once('data', (d) => {
+        const { id } = JSON.parse(String(d).trim()) as { id: string }
+        const datos = Buffer.from(JSON.stringify({ id, texto: 'Canción del ñandú' }) + '\n')
+        const corte = datos.indexOf(Buffer.from('ó')) + 1 // a mitad de los dos bytes de «ó»
+        c.write(datos.subarray(0, corte))
+        setTimeout(() => c.end(datos.subarray(corte)), 30)
+      })
+    })
+    await new Promise<void>((r) => servidor.listen(rutaSocketTareas(dir), r))
+    try {
+      expect((await llamarTareas(dir, 'listar_tareas', {})).texto).toBe('Canción del ñandú')
+    } finally {
+      await new Promise((r) => servidor.close(r))
+    }
+  })
+
+  it.skipIf(process.platform === 'win32')('el --mcp-config (con la marca de Autónomo y el entorno de otros servidores MCP) solo lo lee su dueño', async () => {
+    const raiz = await mkdtemp(join(tmpdir(), 'raiz-'))
+    await mkdir(join(raiz, 'out', 'main'), { recursive: true })
+    await writeFile(join(raiz, 'out', 'main', 'mcp-tareas.js'), '')
+    configurarMcpTareas({ raizApp: raiz, dirDatos: dir })
+    const externo = { comando: 'npx', args: ['servidor'], env: { API_TOKEN: 'secreto' }, deshabilitado: false, riesgo: 'ejecucion' as const }
+    const a = (await archivoMcpTareas('p1', { externo }, 'marca'))!
+    expect((await stat(a)).mode & 0o077).toBe(0)
+    expect((await stat(join(dir, 'mcp'))).mode & 0o077).toBe(0)
+    // Los que ya existían (versiones anteriores los dejaban 0664 en una carpeta 0775) se corrigen al reutilizarlos.
+    await chmod(join(dir, 'mcp'), 0o775)
+    await chmod(a, 0o664)
+    expect(await archivoMcpTareas('p1', { externo }, 'marca')).toBe(a)
+    expect((await stat(a)).mode & 0o077).toBe(0)
+    expect((await stat(join(dir, 'mcp'))).mode & 0o077).toBe(0)
+  })
+
+  it('la hidratación sin cambios no reescribe tareas.json (con dos Odesk abiertos, su copia vieja pisaba lo que guardaba el otro)', async () => {
+    const t = await s.crear({ titulo: 'Una' }, 'usuario')
+    const archivo = join(dir, 'tareas', 'tareas.json')
+    const hace = new Date(Date.now() - 60_000)
+    await utimes(archivo, hace, hace)
+    const marca = (await stat(archivo)).mtimeMs
+    expect(await s.fusionar([])).toBe(0)
+    expect(await s.fusionar([{ ...t, titulo: 'vieja', actualizada: t.actualizada - 1 }])).toBe(0)
+    expect(await s.quitarRemotas([])).toBe(0)
+    expect(await s.fijarEstados(ESTADOS_POR_DEFECTO.map((e) => ({ ...e })))).toBe(false)
+    expect((await stat(archivo)).mtimeMs).toBe(marca)
+    expect(cambios).toBe(1) // solo el crear
   })
 })

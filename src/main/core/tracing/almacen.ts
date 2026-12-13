@@ -1,5 +1,3 @@
-import { stat } from 'node:fs/promises'
-import { join } from 'node:path'
 import type { ResumenTraza, Traza } from '@shared/core/traza'
 import { AlmacenJson } from '../memory/almacen'
 
@@ -33,24 +31,37 @@ export class AlmacenTrazas {
   /** Resúmenes de todas las trazas; solo se vuelven a leer las que cambiaron. */
   private readonly resumenes: () => Promise<ResumenTraza[]>
 
-  /** Incorpora una traza de otra computadora si aún no está aquí (las trazas no cambian una vez terminadas). */
+  /**
+   * Incorpora una traza de otra computadora si aún no está aquí (las trazas no cambian una vez terminadas). Una que ya está no se
+   * reescribe, y con el almacén lleno no entra una más antigua que todas las que se conservan: ya se podó aquí y volvía en cada arranque.
+   */
   async fusionar(remota: Traza): Promise<boolean> {
+    if (await this.almacen.leer(remota.id)) return false
+    const todas = await this.resumenes()
+    if (todas.length >= MAX_TRAZAS && todas.every((r) => r.inicio >= remota.inicio)) return false
     let cambio = false
     await this.almacen.actualizar(remota.id, (local) => {
       if (local) return local
       cambio = true
       return remota
     })
+    if (cambio) await this.podar()
     return cambio
   }
 
   async guardar(t: Traza): Promise<void> {
     await this.almacen.actualizar(t.id, () => t)
-    const ids = await this.almacen.ids()
-    if (ids.length > MAX_TRAZAS) {
-      const fechas = await Promise.all(ids.map(async (id) => ({ id, m: await stat(join(this.dir, `${id}.json`)).then((s) => s.mtimeMs, () => 0) })))
-      for (const { id } of fechas.sort((a, b) => a.m - b.m).slice(0, ids.length - MAX_TRAZAS)) await this.almacen.actualizar(id, () => undefined)
-    }
+    await this.podar()
+  }
+
+  /**
+   * Conserva las `MAX_TRAZAS` de inicio más reciente. Por fecha del archivo no: la hidratación las reescribía al arrancar y la
+   * poda borraba justo la traza más nueva.
+   */
+  private async podar(): Promise<void> {
+    const todas = await this.resumenes()
+    if (todas.length <= MAX_TRAZAS) return
+    for (const { id } of [...todas].sort((a, b) => a.inicio - b.inicio).slice(0, todas.length - MAX_TRAZAS)) await this.almacen.actualizar(id, () => undefined)
   }
 
   obtener(id: string): Promise<Traza | undefined> {

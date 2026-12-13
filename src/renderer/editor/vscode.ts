@@ -223,7 +223,7 @@ export interface MarcaMargen {
 
 /** Marcas del margen comparando el texto actual con el de `HEAD` (como las barras de color de VS Code). */
 export function marcasMargen(base: string, actual: string, tope = 5000): MarcaMargen[] {
-  const a = base.split('\n')
+  const a = textoEditor(base).split('\n') // HEAD llega con los «\r\n» del archivo; el editor, sin ellos
   const b = actual.split('\n')
   if (a.length + b.length > 40_000) return [] // archivos enormes: no merece la pena
   const salida: MarcaMargen[] = []
@@ -274,6 +274,30 @@ export const finDeLinea = (texto: string): 'LF' | 'CRLF' => {
   const lf = (texto.match(/\n/g)?.length ?? 0) - crlf
   return crlf > lf ? 'CRLF' : 'LF'
 }
+
+/**
+ * CodeMirror trabaja siempre con «\n» (parte también por «\r\n» y «\r» suelto): el texto del disco se normaliza al abrirlo y
+ * se compara así con el del editor; al guardar, `textoDisco` le devuelve el fin de línea del archivo. Sin esto, guardar un
+ * archivo CRLF lo pasaba entero a LF.
+ */
+export const textoEditor = (texto: string): string => texto.replace(/\r\n?/g, '\n')
+export const textoDisco = (texto: string, eol: 'LF' | 'CRLF'): string => (eol === 'CRLF' ? texto.replace(/\r?\n/g, '\r\n') : texto)
+
+/**
+ * Prefijo del proyecto dentro de su repositorio («paquete/»; '' si es la raíz; null si no está dentro). `git:operar` da las
+ * rutas desde la raíz del repositorio y el editor las quiere relativas al proyecto.
+ */
+export function prefijoProyecto(raizRepo: string, raizProyecto: string): string | null {
+  const partes = (r: string): string[] => r.split(/[\\/]+/).filter(Boolean)
+  const a = partes(raizRepo)
+  const b = partes(raizProyecto)
+  if (b.length < a.length || a.some((s, i) => s !== b[i])) return null
+  const resto = b.slice(a.length).join('/')
+  return resto ? `${resto}/` : ''
+}
+
+/** Ruta de un cambio de git (desde la raíz del repositorio) dentro del proyecto; null si es de fuera del proyecto. */
+export const rutaEnProyecto = (rutaRepo: string, prefijo: string): string | null => (rutaRepo.startsWith(prefijo) ? rutaRepo.slice(prefijo.length) : null)
 
 // ---------------------------------------------------------------- paleta
 

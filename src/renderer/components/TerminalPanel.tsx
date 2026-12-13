@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Terminal } from '@xterm/xterm'
+import { Terminal, type ILink } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -12,10 +12,11 @@ import { IconoAlerta, IconoBuscar, IconoChispa, IconoCopiar, IconoPegar, IconoSe
 import { fijarSugerencias, SugerenciasTerminal, sugerenciasActivadas } from '../terminal/sugerencias'
 import { fijarWebglDesactivado, VigilanteAtlas, webglDesactivado } from '../terminal/reparacion'
 import { ComandosTerminal, duracion, type ComandoTerminado } from '../terminal/comandos'
-import { buscarRutas, rutaEnProyecto } from '../terminal/rutas'
-import { avisosPegado, citarRuta } from '../terminal/pegado'
-import { cambiarTamanoFuente, EVENTO_FUENTE, tamanoFuente } from '../terminal/fuente'
+import { buscarRutas, candidatosRuta, comprobadorArchivos, elegirRuta, rutaEnProyecto } from '../terminal/rutas'
+import { avisosPegado, citarRuta, limpiarPegado } from '../terminal/pegado'
+import { alCambiarFuente, cambiarTamanoFuente, tamanoFuente } from '../terminal/fuente'
 import { mensajeExplicar, pedirExplicacion } from '../terminal/explicar'
+import { TEMA_TERMINAL } from '../terminal/tema'
 import { pedirIrAArchivo } from '../irArchivo'
 import { BuscadorTerminal } from './BuscadorTerminal'
 import { ModalConfirmar } from './ModalConfirmar'
@@ -42,6 +43,8 @@ const MAX_WEBGL = 8
 let contextosWebgl = 0
 /** Un comando que tarda al menos esto avisa con una notificación al terminar si no se está mirando su terminal. */
 const MS_AVISO_LARGO = 30_000
+/** ¿Existe este archivo del proyecto? Para no enlazar rutas que no abren nada (compartido por todas las terminales de la ventana). */
+const existeArchivo = comprobadorArchivos((proyectoId, carpeta) => window.api.archivos.listar(proyectoId, carpeta))
 
 /** ptys que pasan a otra ventana: al desmontar el panel no se matan. */
 export const transferidas = new Set<string>()
@@ -142,17 +145,7 @@ export const TerminalPanel = memo(function TerminalPanel({ id, cwd, proveedorId,
       allowProposedApi: true,
       overviewRuler: { width: 8 }, // marcas de los comandos y de la búsqueda junto a la barra de desplazamiento
       allowTransparency: true, // deja ver la marca de agua de `.terminal`
-      theme: {
-        background: '#00000000',
-        foreground: '#e4e4e9',
-        cursor: '#818cf8',
-        selectionBackground: 'rgba(129, 140, 248, 0.32)',
-        black: '#16181e', red: '#f87171', green: '#34d399', yellow: '#fbbf24',
-        blue: '#818cf8', magenta: '#c084fc', cyan: '#67e8f9', white: '#d4d4dc',
-        brightBlack: '#52525e', brightRed: '#fca5a5', brightGreen: '#6ee7b7', brightYellow: '#fde68a',
-        brightBlue: '#a5b4fc', brightMagenta: '#d8b4fe', brightCyan: '#a5f3fc', brightWhite: '#f4f4f8',
-        overviewRulerBorder: 'transparent'
-      }
+      theme: TEMA_TERMINAL
     })
     const f = new FitAddon()
     t.loadAddon(f)
@@ -182,18 +175,24 @@ export const TerminalPanel = memo(function TerminalPanel({ id, cwd, proveedorId,
     )
     comandos.current = cmds
 
-    // Rutas de archivo clicables (errores de compilación, tests, trazas): abren el editor de Odesk en esa línea.
+    // Rutas de archivo clicables (errores de compilación, tests, trazas): abren el editor de Odesk en esa línea. Solo si el archivo
+    // existe (una ruta con espacios se prueba entera primero: `candidatosRuta`), resuelta en la carpeta del comando que la escribió.
     const enlacesRutas = t.registerLinkProvider({
       provideLinks: (y, devolver) => {
         const { proyectoId: pid, cwd: raiz } = datosRef.current
         const linea = t.buffer.active.getLine(y - 1)
         if (!pid || !raiz || !linea) return devolver(undefined)
         const texto = linea.translateToString(true)
-        const enlaces = buscarRutas(texto).flatMap((r) => {
-          const rel = rutaEnProyecto(r.ruta, cmds.cwd ?? raiz, raiz)
-          if (!rel) return []
-          return [
-            {
+        const encontradas = buscarRutas(texto)
+        if (!encontradas.length) return devolver(undefined)
+        const base = cmds.cwdEnLinea(y - 1) ?? raiz
+        const relativa = (ruta: string): string | null => rutaEnProyecto(ruta, base, raiz)
+        void Promise.all(encontradas.map((r) => elegirRuta(candidatosRuta(texto, r), async (ruta) => !!relativa(ruta) && existeArchivo(pid, relativa(ruta)!)))).then((elegidas) => {
+          const enlaces: ILink[] = []
+          for (const r of elegidas) {
+            const rel = r && relativa(r.ruta)
+            if (!r || !rel || enlaces.some((e) => r.inicio < e.range.end.x && r.fin > e.range.start.x - 1)) continue
+            enlaces.push({
               range: { start: { x: r.inicio + 1, y }, end: { x: r.fin, y } },
               text: texto.slice(r.inicio, r.fin),
               decorations: { pointerCursor: true, underline: true },
@@ -201,10 +200,10 @@ export const TerminalPanel = memo(function TerminalPanel({ id, cwd, proveedorId,
                 if (e.button !== 0) return
                 pedirIrAArchivo({ proyectoId: pid, ruta: rel, linea: r.linea ?? 1 })
               }
-            }
-          ]
+            })
+          }
+          devolver(enlaces.length ? enlaces : undefined)
         })
-        devolver(enlaces.length ? enlaces : undefined)
       }
     })
 
@@ -313,8 +312,9 @@ export const TerminalPanel = memo(function TerminalPanel({ id, cwd, proveedorId,
     pegarRef.current = (texto: string): void => {
       if (!texto) return
       const avisos = avisosPegado(texto, t.modes.bracketedPasteMode)
-      if (avisos.length) setPegado({ texto, avisos })
-      else t.paste(texto)
+      const limpio = limpiarPegado(texto)
+      if (avisos.length) setPegado({ texto: limpio, avisos })
+      else t.paste(limpio)
     }
     const alPegarNativo = (e: ClipboardEvent): void => {
       const texto = e.clipboardData?.getData('text/plain') ?? ''
@@ -333,8 +333,7 @@ export const TerminalPanel = memo(function TerminalPanel({ id, cwd, proveedorId,
       t.options.fontSize = tamanoFuente()
       remedirRef.current()
     }
-    window.addEventListener(EVENTO_FUENTE, alFuente)
-    bajas.push(() => window.removeEventListener(EVENTO_FUENTE, alFuente))
+    bajas.push(alCambiarFuente(alFuente))
 
     // Redimensionar un panel dispara muchos eventos: se ajusta como mucho cada INTERVALO ms
     // (con ajuste final garantizado) para no saturar ni el render de xterm ni el SIGWINCH del shell.
@@ -383,6 +382,13 @@ export const TerminalPanel = memo(function TerminalPanel({ id, cwd, proveedorId,
       bajas.push(() => entrada.dispose())
     }
 
+    // Main no pudo crear o adjuntar el proceso (carpeta de red caída…): se dice en la terminal en vez de dejarla en blanco.
+    const noAbrio = (err: unknown): void => {
+      if (!vivo) return
+      const motivo = (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '').replace(/[\x00-\x1f\x7f]+/g, ' ')
+      t.write(`\x1b[31m[No se pudo abrir la terminal: ${motivo}]\x1b[0m\r\n`)
+    }
+
     if (ptyExistente) {
       // Viene de otra ventana: se escucha primero (en cola), se repinta lo que ya mostraba y se suelta la cola.
       const pid = ptyExistente
@@ -396,15 +402,21 @@ export const TerminalPanel = memo(function TerminalPanel({ id, cwd, proveedorId,
         }),
         window.api.terminal.onSalida((e) => e.id === pid && t.write('\r\n[proceso terminado]\r\n'))
       )
-      void window.api.terminal.adjuntar(pid, t.cols, t.rows).then(({ texto, fin }) => {
+      void window.api.terminal.adjuntar(pid, t.cols, t.rows).then(({ texto, fin, terminada }) => {
         if (!vivo) return
+        if (terminada) {
+          // terminó mientras pasaba de una ventana a otra: su aviso de salida lo recibió la anterior
+          cola = null
+          t.write('[proceso terminado]\r\n')
+          return
+        }
         t.write(texto)
         // lo que ya viene incluido en el historial (fin <= histórico) no se vuelve a escribir
         cola?.forEach((d) => d.fin > fin && escribir(d.datos))
         cola = null
         conectar(pid)
         ajustarYa()
-      })
+      }, noAbrio)
     } else {
       void window.api.terminal.crear({ cols: t.cols, rows: t.rows, cwd, proveedorId, proyectoId }).then((pid) => {
         if (!vivo) {
@@ -418,7 +430,7 @@ export const TerminalPanel = memo(function TerminalPanel({ id, cwd, proveedorId,
         conectar(pid)
         alPty.current?.(id, pid)
         ajustarYa()
-      })
+      }, noAbrio)
     }
 
     const ro = new ResizeObserver(ajustar)
@@ -502,7 +514,7 @@ export const TerminalPanel = memo(function TerminalPanel({ id, cwd, proveedorId,
     const rutas = [...e.dataTransfer.files].map((f) => window.api.terminal.rutaDeArchivo(f)).filter(Boolean)
     const t = term.current
     if (!t || !rutas.length) return
-    t.paste(rutas.map(citarRuta).join(' ') + ' ')
+    t.paste(limpiarPegado(rutas.map(citarRuta).join(' ') + ' '))
     t.focus()
   }
 
@@ -558,6 +570,7 @@ export const TerminalPanel = memo(function TerminalPanel({ id, cwd, proveedorId,
           texto={`${pegado.avisos.map((a) => `• ${a}`).join('\n')}\n\n${pegado.texto.length > 600 ? `${pegado.texto.slice(0, 600)}…` : pegado.texto}`}
           etiqueta="Pegar igual"
           tono="aviso"
+          enfoque="cancelar"
           onConfirmar={() => {
             term.current?.paste(pegado.texto)
             term.current?.focus()

@@ -250,21 +250,38 @@ export async function sugerirRutas(prefijo: string): Promise<string[]> {
  */
 async function nombreOcupado(nombre: string, datos: DatosProyectos, ruta: string): Promise<boolean> {
   const k = claveNombre(nombre)
-  if (datos.proyectos.some((p) => claveNombre(p.nombre) === k)) return true
+  const vinculo = await leerVinculo(ruta).catch(() => undefined)
+  // El proyecto que la carpeta va a retomar (se movió de carpeta) no choca consigo mismo: antes había que inventar otro nombre, que
+  // luego se ignoraba. Si en realidad es una copia, `copiaDeProyecto` lo frena con su propio mensaje.
+  if (datos.proyectos.some((p) => claveNombre(p.nombre) === k && p.id !== vinculo)) return true
   const sinCarpeta = await proyectosSinCarpeta().catch(() => [])
   const coincide = sinCarpeta.filter((p) => claveNombre(p.nombre) === k)
   if (coincide.length === 0) return false
-  const vinculo = await leerVinculo(ruta).catch(() => undefined)
   const remoto = await repoDe(ruta).catch(() => undefined)
   const clave = remoto ? claveRepo(remoto) : undefined
   return coincide.some((p) => p.id !== vinculo && !(clave && p.repo && claveRepo(p.repo) === clave))
 }
 
+/**
+ * Si la carpeta trae el `.odesk/project.json` de un proyecto que en este equipo ya está en OTRA carpeta que sigue enlazada a él (un
+ * worktree, un segundo clon o una copia: el archivo va en git), el mensaje de error. Retomarlo movía el proyecto aquí sin avisar y
+ * la carpeta original dejaba de serlo. Si la anterior ya no lo tiene enlazado (se movió o se borró), no es una copia: se retoma.
+ */
+async function copiaDeProyecto(ruta: string, datos: DatosProyectos): Promise<string | undefined> {
+  const id = await leerVinculo(ruta)
+  const otro = id ? datos.proyectos.find((p) => p.id === id && p.ruta !== ruta) : undefined
+  if (!otro || (await leerVinculo(otro.ruta)) !== id) return undefined
+  return `Esa carpeta trae el enlace de «${otro.nombre}», que en este equipo ya está en ${otro.ruta} (una copia, un worktree o un segundo clon). Si lo moviste aquí, usa «Cambiar carpeta» en Configurar proyectos; si es otra copia y la quieres como proyecto aparte, borra su .odesk/project.json y vuelve a agregarla.`
+}
+
+/** Tope de los nombres de proyecto y de grupo (el servidor admite 200, pero renombrar y crear grupo ya limitaban a 120). */
+const MAX_NOMBRE = 120
+
 /** Cambia el nombre de un proyecto de la cuenta o local. No admite el nombre de otro proyecto. */
 export async function renombrarProyecto(id: string, nombre: string): Promise<DatosProyectos> {
   const limpio = nombre.trim()
   if (!limpio) throw new Error('Falta el nombre.')
-  if (limpio.length > 120) throw new Error('El nombre es demasiado largo (máximo 120 caracteres).')
+  if (limpio.length > MAX_NOMBRE) throw new Error(`El nombre es demasiado largo (máximo ${MAX_NOMBRE} caracteres).`)
   const datos = await leerProyectos()
   const k = claveNombre(limpio)
   const sinCarpeta = await proyectosSinCarpeta().catch(() => [])
@@ -294,11 +311,17 @@ export async function agregarProyectos(sol: SolicitudAgregar): Promise<Resultado
     const v = await validarRuta(p.ruta)
     rutas.push(v.ruta)
     if (!p.nombre.trim()) errores.push({ indice, mensaje: 'Falta el nombre' })
+    else if (p.nombre.trim().length > MAX_NOMBRE) errores.push({ indice, mensaje: `El nombre es demasiado largo (máximo ${MAX_NOMBRE} caracteres).` })
     else if (!v.ok) errores.push({ indice, mensaje: `${v.mensaje}: ${v.ruta || p.ruta}` })
     else if (rutas.indexOf(v.ruta) !== indice) errores.push({ indice, mensaje: 'Ruta repetida en el formulario' })
     else if (sol.proyectos.some((o, j) => j < indice && claveNombre(o.nombre) === claveNombre(p.nombre))) errores.push({ indice, mensaje: `Nombre repetido en el formulario: «${p.nombre.trim()}»` })
     else if (await nombreOcupado(p.nombre, datos, v.ruta)) errores.push({ indice, mensaje: `Ya existe un proyecto llamado «${p.nombre.trim()}». Elige otro nombre.` })
+    else if (sol.modo !== 'local') {
+      const copia = await copiaDeProyecto(v.ruta, datos)
+      if (copia) errores.push({ indice, mensaje: copia })
+    }
   }
+  if ((sol.grupoNuevo?.trim().length ?? 0) > MAX_NOMBRE) errores.push({ indice: -1, mensaje: `El nombre del grupo es demasiado largo (máximo ${MAX_NOMBRE} caracteres).` })
   if (sol.grupoId && !datos.grupos.some((g) => g.id === sol.grupoId)) {
     errores.push({ indice: -1, mensaje: 'El grupo no existe' })
   }
@@ -444,12 +467,11 @@ export async function moverProyectoAGrupo(id: string, grupoId: string | null): P
   return leerProyectos()
 }
 
-/** Borra el grupo; sus proyectos pasan a "sin grupo". */
 /** Crea un grupo vacío de la cuenta (los grupos se reutilizan por nombre: si ya hay uno con ese nombre, se devuelve ese). */
 export async function crearGrupo(nombre: string): Promise<{ id: string; datos: DatosProyectos }> {
   const limpio = nombre.trim()
   if (!limpio) throw new Error('Falta el nombre.')
-  if (limpio.length > 120) throw new Error('El nombre es demasiado largo (máximo 120 caracteres).')
+  if (limpio.length > MAX_NOMBRE) throw new Error(`El nombre es demasiado largo (máximo ${MAX_NOMBRE} caracteres).`)
   let creado: { id: string }
   try {
     creado = await servidor.post<{ id: string }>('/groups', { name: limpio })
@@ -462,7 +484,7 @@ export async function crearGrupo(nombre: string): Promise<{ id: string; datos: D
 export async function renombrarGrupo(id: string, nombre: string): Promise<DatosProyectos> {
   const limpio = nombre.trim()
   if (!limpio) throw new Error('Falta el nombre.')
-  if (limpio.length > 120) throw new Error('El nombre es demasiado largo (máximo 120 caracteres).')
+  if (limpio.length > MAX_NOMBRE) throw new Error(`El nombre es demasiado largo (máximo ${MAX_NOMBRE} caracteres).`)
   if (esGrupoLocal(id)) {
     await cambiarArchivoLocales((a) => ({ ...a, grupos: a.grupos.map((g) => (g.id === id ? { ...g, nombre: limpio } : g)) }))
   } else {
@@ -476,6 +498,7 @@ export async function renombrarGrupo(id: string, nombre: string): Promise<DatosP
   return leerProyectos()
 }
 
+/** Borra el grupo; sus proyectos pasan a "sin grupo". */
 export async function eliminarGrupo(id: string): Promise<DatosProyectos> {
   if (esGrupoLocal(id)) {
     await cambiarArchivoLocales((a) => ({ grupos: a.grupos.filter((g) => g.id !== id), proyectos: a.proyectos.map((p) => (p.grupo === id ? { id: p.id, nombre: p.nombre, ruta: p.ruta } : p)) }))

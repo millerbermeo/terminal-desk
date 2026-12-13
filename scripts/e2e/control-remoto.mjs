@@ -14,13 +14,14 @@
  */
 import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { abrirSobre, azar, cifrarSobre, claveDePareja, FiltroRepeticion, leerQr, nuevaIdentidad, pruebaVinculacion } from '../../src/shared/remoto-cripto.ts'
 import { aplicarEvento, turnoNuevo } from '../../src/shared/remoto-turnos.ts'
+import { borrarCarpeta, cerrarApp } from './comun.mjs'
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const API_DIR = resolve(APP, '..', 'terminal-desk-api')
@@ -151,11 +152,9 @@ const proc = spawn(ELECTRON, ['.', `--remote-debugging-port=${CDP}`], {
 const celulares = []
 async function limpiar() {
   for (const c of celulares) c.cerrar()
-  proc.kill('SIGTERM')
-  await dormir(1500)
-  try { proc.kill('SIGKILL') } catch { /* ya terminó */ }
+  await cerrarApp(proc)
   for (const h of hijos) try { h.kill('SIGTERM') } catch { /* ya terminó */ }
-  if (!process.env.CONSERVAR) rmSync(RAIZ, { recursive: true, force: true })
+  if (!process.env.CONSERVAR) await borrarCarpeta(RAIZ)
 }
 process.on('SIGINT', () => void limpiar().then(() => process.exit(1)))
 

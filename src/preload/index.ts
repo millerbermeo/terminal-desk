@@ -272,6 +272,7 @@ const api: ApiCentro = {
     redimensionar: (id, cols, rows) => ipcRenderer.send(Canales.terminalRedimensionar, id, cols, rows),
     cerrar: (id) => ipcRenderer.send(Canales.terminalCerrar, id),
     enShell: (id) => ipcRenderer.invoke(Canales.terminalEnShell, id),
+    ocupada: (id) => ipcRenderer.invoke(Canales.terminalOcupada, id),
     historialComandos: () => ipcRenderer.invoke(Canales.terminalHistorialComandos),
     registrarComando: (comando) => ipcRenderer.send(Canales.terminalRegistrarComando, comando),
     onDatos: (cb) => suscribir<DatosTerminal>(Canales.terminalDatos, cb),

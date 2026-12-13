@@ -337,8 +337,15 @@ export function tareasDelProyecto(todas: readonly Tarea[], proyectoId: string, g
   return todas.filter((t) => t.proyectoId === proyectoId || (!t.proyectoId && grupoId !== undefined && t.grupoId === grupoId))
 }
 
-/** Cómo se muestra una fecha de vencimiento en el contexto que se le da a la IA. */
-export const fechaCorta = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
+/**
+ * Día (AAAA-MM-DD) de una fecha en la zona horaria local, como se muestra en la interfaz y a la IA. El campo de fecha guarda el
+ * vencimiento a las 23:59 locales y el inicio a medianoche: en UTC (`toISOString`) caían en el día siguiente (UTC−5) o en el
+ * anterior (UTC+1).
+ */
+export const fechaCorta = (ms: number): string => {
+  const d = new Date(ms)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
 // ------------------------------------------------------------------ operaciones (lo que viaja por IPC, MCP y herramientas)
 

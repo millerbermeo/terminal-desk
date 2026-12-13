@@ -190,7 +190,9 @@ const objetivo = (entrada: Record<string, unknown> | undefined): string => {
 export function digestDeConversacion(turnos: readonly TurnoGuardado[], maxCaracteres = 48_000): string {
   const bloques: string[] = []
   turnos.forEach((t, i) => {
-    if (t.lateral) return
+    // Lateral: se respondió aparte. Descartado («Regenerar», «Editar»): se volvió a pedir en un turno posterior; resumirlo como vigente
+    // le contaba a la sesión nueva una respuesta y unos cambios que la persona ya había tirado.
+    if (t.lateral || t.descartado) return
     const textos = t.eventos.filter((e): e is Extract<typeof e, { tipo: 'texto' }> => e.tipo === 'texto').map((e) => e.texto)
     const herramientas = new Set<string>()
     for (const e of t.eventos) {
@@ -204,6 +206,7 @@ export function digestDeConversacion(turnos: readonly TurnoGuardado[], maxCaract
     const ultimo = textos.at(-1)
     if (ultimo) lineas.push(`Asistente: ${corto(ultimo, MAX_RESPUESTA)}`)
     if (t.estado === 'error' && t.error) lineas.push(`(terminó con error: ${corto(t.error, 200)})`)
+    if (t.archivosDeshechos && lista.length) lineas.push('(la persona deshizo después los cambios de archivos de este turno: ya no están en el código)')
     bloques.push(lineas.join('\n'))
   })
   const elegidos: string[] = []

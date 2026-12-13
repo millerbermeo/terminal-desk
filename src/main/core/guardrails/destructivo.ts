@@ -22,11 +22,18 @@ const BINARIOS: Record<string, string> = {
 }
 
 const PUBLICAR = new Set(['publish', 'deploy', 'unpublish'])
+const LANZADORES = new Set(['npx', 'pnpx', 'bunx'])
+const GESTORES = new Set(['npm', 'pnpm', 'yarn', 'bun'])
+/** Subcomandos del gestor de paquetes que ejecutan cualquier programa. */
+export const EJECUTA = new Set(['exec', 'dlx', 'x'])
 
 function destructivoGit(args: readonly string[]): string | null {
   // `git -c clave=valor` y similares permiten ejecutar programas arbitrarios (core.pager, alias con «!»…).
   if (args.some((a) => a === '-c' || a.startsWith('--exec-path') || a.startsWith('--config-env') || a === '--upload-pack')) return 'cambia la configuración de git en línea (puede ejecutar programas)'
-  const [sub = '', ...resto] = args
+  // Opciones globales antes del subcomando (`git -C sub push`, `git --no-pager push`, `git --git-dir .git reset --hard`).
+  let i = 0
+  while (i < args.length && args[i]!.startsWith('-')) i += /^(-C|--git-dir|--work-tree|--namespace)$/.test(args[i]!) ? 2 : 1
+  const [sub = '', ...resto] = args.slice(i)
   switch (sub) {
     case 'push':
       return 'sube cambios a un repositorio remoto (push)'
@@ -39,7 +46,10 @@ function destructivoGit(args: readonly string[]): string | null {
       return 'reescribe el historial'
     case 'checkout':
     case 'restore':
-      return resto.includes('--') || resto.includes('-f') || resto.includes('--force') || sub === 'restore' ? 'descarta cambios en archivos' : null
+      // `git checkout .` (o una ruta) descarta igual que `git checkout -- .`; cambiar de rama no.
+      return resto.includes('--') || resto.includes('-f') || resto.includes('--force') || resto.includes('.') || sub === 'restore' ? 'descarta cambios en archivos' : null
+    case 'switch':
+      return resto.some((a) => a === '-f' || a === '--force' || a === '--discard-changes') ? 'descarta cambios en archivos' : null
     case 'branch':
       return resto.some((a) => /^-[dD]$|^--delete$/.test(a)) ? 'elimina ramas' : null
     case 'stash':
@@ -78,7 +88,15 @@ export function esDestructiva(herramienta: string, entrada: Record<string, unkno
   if (herramienta === 'ejecutar_comando') {
     const bin = basename(String(entrada.comando ?? ''))
     const args = Array.isArray(entrada.args) ? entrada.args.map(String) : []
+    // `npx rm …`, `pnpm exec rm …`, `yarn dlx …`: cuenta el programa de dentro (una regla `pnpm *` no debe taparlo).
+    const salto = LANZADORES.has(bin) ? 0 : GESTORES.has(bin) && EJECUTA.has(args[0] ?? '') ? 1 : -1
+    if (salto >= 0) {
+      const resto = args.slice(salto)
+      const k = resto.findIndex((a) => !a.startsWith('-'))
+      if (k >= 0) return esDestructiva('ejecutar_comando', { comando: resto[k], args: resto.slice(k + 1) })
+    }
     if (bin === 'git') return destructivoGit(args)
+    if (/^mkfs(\.|$)/.test(bin)) return BINARIOS.mkfs!
     if (['npm', 'pnpm', 'yarn', 'cargo', 'docker'].includes(bin) && args.some((a) => PUBLICAR.has(a) || a === 'push')) return 'publica artefactos'
     return BINARIOS[bin] ?? null
   }

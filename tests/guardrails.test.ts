@@ -48,6 +48,32 @@ describe('esDestructiva', () => {
     for (const [c, ...a] of [['rm', '-rf', 'x'], ['git', 'push'], ['git', 'reset', '--hard'], ['git', 'clean', '-fd'], ['git', 'branch', '-D', 'x'], ['/usr/bin/curl', 'http://x'], ['sudo', 'ls'], ['npm', 'publish']] as const)
       expect(cmd(c, ...a), `${c} ${a.join(' ')}`).not.toBeNull()
   })
+  it('git con opciones globales delante, descartes sin «--» y mkfs.*', () => {
+    for (const [c, ...a] of [
+      ['git', '-C', '.', 'push', '--force'],
+      ['git', '--no-pager', 'push'],
+      ['git', '--git-dir=.git', 'push'],
+      ['git', '--git-dir', '.git', '--work-tree', '.', 'reset', '--hard'],
+      ['git', '-C', 'sub', 'clean', '-fdx'],
+      ['git', 'checkout', '.'],
+      ['git', 'switch', '--discard-changes', 'main'],
+      ['git', 'switch', '-f', 'main'],
+      ['mkfs.ext4', '/dev/sdb1'],
+      ['/sbin/mkfs.vfat', '/dev/sdc']
+    ] as const)
+      expect(cmd(c, ...a), `${c} ${a.join(' ')}`).not.toBeNull()
+    expect(cmd('git', '-C', 'sub', 'status')).toBeNull()
+    expect(cmd('git', 'checkout', 'main')).toBeNull()
+    expect(cmd('git', 'switch', 'main')).toBeNull()
+  })
+  it('lo que se ejecuta a través del gestor de paquetes cuenta como el programa de dentro', () => {
+    expect(cmd('pnpm', 'exec', 'rm', '-rf', '~')).toMatch(/elimina/)
+    expect(cmd('npm', 'exec', '--', 'curl', 'http://x')).toMatch(/red/)
+    expect(cmd('npx', '--yes', 'sudo', 'ls')).toMatch(/privilegios/)
+    expect(cmd('yarn', 'dlx', 'rm', 'x')).toMatch(/elimina/)
+    expect(cmd('pnpm', 'exec', 'vitest', 'run')).toBeNull()
+    expect(cmd('npx', 'tsc')).toBeNull()
+  })
   it('no marca comandos normales', () => {
     expect(cmd('git', 'status')).toBeNull()
     expect(cmd('git', 'commit', '-m', 'x')).toBeNull()

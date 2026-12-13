@@ -17,3 +17,20 @@ export function cambiarTamanoFuente(paso: -1 | 0 | 1): void {
   else localStorage.setItem(CLAVE, String(n))
   window.dispatchEvent(new Event(EVENTO_FUENTE))
 }
+
+/**
+ * Avisa de cada cambio de tamaño: los de esta ventana (`EVENTO_FUENTE`) y los de otra ventana de la app (pestaña separada o la
+ * principal), que solo llegan como evento `storage`. Devuelve la función para dejar de escuchar.
+ */
+export function alCambiarFuente(cb: () => void): () => void {
+  const almacen = (e: Event): void => {
+    const clave = (e as StorageEvent).key
+    if (clave === CLAVE || clave === null) cb()
+  }
+  window.addEventListener(EVENTO_FUENTE, cb)
+  window.addEventListener('storage', almacen)
+  return () => {
+    window.removeEventListener(EVENTO_FUENTE, cb)
+    window.removeEventListener('storage', almacen)
+  }
+}

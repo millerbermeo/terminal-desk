@@ -78,6 +78,7 @@ export const Canales = {
   ajustesLeer: 'ajustes:leer',
   ajustesFijar: 'ajustes:fijar',
   terminalEnShell: 'terminal:en-shell',
+  terminalOcupada: 'terminal:ocupada',
   terminalHistorialComandos: 'terminal:historial-comandos',
   terminalRegistrarComando: 'terminal:registrar-comando',
   ventanaSeparar: 'ventana:separar',
@@ -242,6 +243,8 @@ export interface DatosTerminal {
 export interface HistorialTerminal {
   texto: string
   fin: number // el historial incluye la salida hasta esta posición
+  /** El proceso ya no existe (terminó mientras pasaba de una ventana a otra): no hay nada que adjuntar. */
+  terminada?: boolean
 }
 
 export interface NuevoProyecto {
@@ -685,8 +688,9 @@ export interface ApiCentro {
     renombrar(id: string, nombre: string): Promise<DatosProyectos>
     eliminarGrupo(id: string): Promise<DatosProyectos>
     /**
-     * Pasa un grupo (o los proyectos «sin grupo», `grupoId = null`) a local (se borran de la cuenta y quedan solo en este equipo) o a
-     * remoto (se suben a la cuenta). Tareas y conversaciones de este equipo pasan al id nuevo.
+     * Pasa un grupo (o los proyectos «sin grupo», `grupoId = null`) a local (siguen en la cuenta con el id de este equipo y solo
+     * este equipo los ve; se suelta su `.odesk/project.json` si no está versionado) o a remoto (los ven todos los equipos; se
+     * escribe el enlace). No cambia ids.
      */
     cambiarModo(grupoId: string | null, modo: 'local' | 'remoto'): Promise<{ datos: DatosProyectos; avisos: string[] }>
   }
@@ -708,6 +712,8 @@ export interface ApiCentro {
     cerrar(id: string): void
     /** ¿Está el shell esperando una orden (y no un programa en primer plano)? Base de las sugerencias de historial. */
     enShell(id: string): Promise<boolean>
+    /** ¿Hay un programa en primer plano (un servidor, un CLI…)? `false` si el proceso terminó o no se puede saber (Windows). Para avisar antes de cerrarla. */
+    ocupada(id: string): Promise<boolean>
     /** Comandos escritos antes en las terminales, del más reciente al más antiguo. */
     historialComandos(): Promise<string[]>
     /** Guarda un comando recién ejecutado para sugerirlo después. */
