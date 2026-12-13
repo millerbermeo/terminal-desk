@@ -110,17 +110,20 @@ const decodificar = (s: string): string =>
     e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : (ENTIDADES[e] ?? todo)
   )
 
-/** Convierte el XML de `uiautomator dump` en un árbol (sin dependencias: el formato es siempre el mismo, `<node …>` anidados). */
+/**
+ * Convierte el XML de `uiautomator dump` en un árbol (sin dependencias: el formato es siempre el mismo, `<node …>` anidados). Un texto
+ * con comillas dobles llega entre comillas simples: antes se perdía y el elemento salía sin nombre ni valor.
+ */
 export function analizarVolcadoUi(xml: string): NodoUi[] {
   const raiz: NodoUi[] = []
   const pila: NodoUi[] = []
-  for (const m of xml.matchAll(/<(\/?)node\b([^>]*?)(\/?)>/g)) {
+  for (const m of xml.matchAll(/<(\/?)node\b((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>/g)) {
     if (m[1]) {
       pila.pop()
       continue
     }
     const a: Record<string, string> = {}
-    for (const x of m[2]!.matchAll(/([\w:-]+)="([^"]*)"/g)) a[x[1]!] = decodificar(x[2]!)
+    for (const x of m[2]!.matchAll(/([\w:-]+)=(?:"([^"]*)"|'([^']*)')/g)) a[x[1]!] = decodificar(x[2] ?? x[3] ?? '')
     const b = /\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/.exec(a.bounds ?? '')
     const nodo: NodoUi = {
       clase: a.class ?? '',
@@ -261,12 +264,34 @@ export function buscarPorTexto(raiz: NodoUi[], buscado: string): NodoUi | undefi
 }
 
 /**
- * Texto para `input text` (se manda por `adb shell`, que lo pasa al shell del teléfono): espacios como %s y todo entre comillas simples.
- * `input text` solo admite ASCII imprimible.
+ * Orden `input text` para el shell del teléfono: espacios como %s y todo entre comillas simples. «%s» es el ÚNICO escape que entiende
+ * (`\%` se escribía tal cual: «100\%»), así que un «%s» de verdad va en dos órdenes. Solo admite ASCII imprimible.
  */
 export function textoParaInput(texto: string): string {
   if (/[^\x20-\x7e]/.test(texto)) throw new Error('`input text` de Android solo escribe caracteres ASCII (sin tildes, ñ ni emojis). Escribe el texto sin ellos o pégalo a mano.')
-  return `'${texto.replace(/%/g, '\\%').replace(/ /g, '%s').replace(/'/g, `'\\''`)}'`
+  return texto
+    .split(/(?<=%)(?=s)/)
+    .map((t) => `input text '${t.replace(/ /g, '%s').replace(/'/g, `'\\''`)}'`)
+    .join(' && ')
+}
+
+/** El campo que tiene el foco (para saber qué hay escrito y si es de contraseña). */
+export function campoEnfocado(raiz: NodoUi[]): NodoUi | undefined {
+  for (const n of raiz) {
+    const dentro = campoEnfocado(n.hijos)
+    if (dentro) return dentro
+    if (n.enfocado && rolDe(n) === 'textbox') return n
+  }
+  return undefined
+}
+
+/**
+ * Vaciar el campo enfocado: borra hacia atrás y hacia delante tantas veces como caracteres tiene, así da igual dónde quedó el cursor
+ * (Ctrl+A no siempre llega a los campos). Sin saber cuántos hay, 80.
+ */
+export function teclasParaVaciar(largo: number | undefined): string {
+  const n = Math.min(Math.max(largo ?? 80, 1) + 5, 5000)
+  return `input keyevent ${Array(n).fill(67).join(' ')}; input keyevent ${Array(n).fill(112).join(' ')}`
 }
 
 const TECLAS_MOVIL: Record<string, number> = {
@@ -276,19 +301,20 @@ const TECLAS_MOVIL: Record<string, number> = {
   delete: 112, espacio: 62, space: 62, despertar: 224, wakeup: 224, dormir: 223, sleep: 223
 }
 
-/** Código de tecla de Android: por nombre («atras», «enter»…), `KEYCODE_*` o número. */
-export function codigoTecla(spec: string): number {
+/** Código de tecla de Android: por nombre («atras», «enter»…), `KEYCODE_*` (los que no están en la lista los resuelve Android) o número. */
+export function codigoTecla(spec: string): number | string {
   const t = String(spec ?? '').trim()
   if (/^\d+$/.test(t)) return Number(t)
   const k = t.toLowerCase().replace(/^keycode_/, '').replace(/[\s-]/g, '_').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   const c = TECLAS_MOVIL[k]
+  if (c === undefined && /^KEYCODE_[A-Z0-9_]+$/.test(t)) return t
   if (c === undefined) throw new Error(`Tecla desconocida: «${spec}». Usa atras, inicio, enter, borrar, tab, recientes, menu, arriba/abajo/izquierda/derecha, subir_volumen… o un número de KEYCODE.`)
   return c
 }
 
-/** Tamaño de pantalla de `wm size` (prefiere el «Override» si lo hay). */
+/** Tamaño de pantalla: el de ahora, ya girado (`cur=` de `dumpsys window displays`), o el de `wm size` (prefiere el «Override»). */
 export function analizarTamano(salida: string): { ancho: number; alto: number } | undefined {
-  const m = /Override size:\s*(\d+)x(\d+)/.exec(salida) ?? /Physical size:\s*(\d+)x(\d+)/.exec(salida)
+  const m = /\bcur=(\d+)x(\d+)/.exec(salida) ?? /Override size:\s*(\d+)x(\d+)/.exec(salida) ?? /Physical size:\s*(\d+)x(\d+)/.exec(salida)
   return m ? { ancho: Number(m[1]), alto: Number(m[2]) } : undefined
 }
 
@@ -298,13 +324,56 @@ export function analizarPrimerPlano(salida: string): string | undefined {
   return m?.[1]
 }
 
+/** Líneas del registro de cierres inesperados (`logcat -b crash -v time`) de los procesos de esa app. */
+export function fallosDe(lineas: readonly string[], paquete: string): string[] {
+  const pidDe = (l: string): string | undefined => /^[\d-]+ [\d:.]+ \w\/[^(]*\(\s*(\d+)\)/.exec(l)?.[1]
+  const pids = new Set(lineas.filter((l) => cayo(l, paquete)).map(pidDe))
+  return lineas.filter((l) => pids.has(pidDe(l)))
+}
+
+/** ¿Dice ese registro que se cayó esa app? Java/Kotlin: «Process: com.app, PID»; nativo: «Cmdline: com.app» o «>>> com.app <<<». */
+export function cayo(registro: string, paquete: string): boolean {
+  const p = paquete.replace(/[.$]/g, '\\$&')
+  return new RegExp(`(Process:|Cmdline:|>>>)\\s*${p}(?![\\w.])`).test(registro)
+}
+
+/** ¿`am start` / `monkey` no pudo abrir? Solo por sus líneas de error: el enlace que se abre también sale y puede decir «error». */
+export const falloAlAbrir = (salida: string): boolean => /^\s*(Error\b|Exception\b|java\.lang\.|\*\* No activities found)/m.test(salida)
+
+/** Carpetas donde la IA puede borrar por lotes: la temporal de adb y la propia de cada app en el almacenamiento. */
+const BORRABLE = /^(\/data\/local\/tmp|\/(sdcard|storage\/emulated\/\d+|storage\/self\/primary)\/Android\/(data|media)\/[\w.]+)\/[^/]/
+
+/** ¿Borra por lotes (recursivo, con comodines o con find) fuera de las carpetas de prueba? */
+function borradoMasivo(comando: string): boolean {
+  for (const trozo of comando.split(/&&|\|\||[;&|\n`()]/)) {
+    const p = trozo.split(/\s+/).filter(Boolean).map((x) => x.replace(/["'\\]/g, ''))
+    const rm = p.findIndex((x) => /^(.*\/)?(rm|rmdir|unlink)$/.test(x))
+    const buscar = p.findIndex((x) => /^(.*\/)?find$/.test(x))
+    if (buscar >= 0 && p.some((x) => x === '-delete' || /^(.*\/)?(rm|unlink)$/.test(x))) {
+      if (!BORRABLE.test(`${p[buscar + 1] ?? ''}/x`) || p.some((x) => x.includes('..'))) return true
+      continue
+    }
+    if (rm < 0) continue
+    const args = p.slice(rm + 1)
+    const rutas = args.filter((x) => !x.startsWith('-'))
+    const porLotes = args.some((x) => /^-\w*[rR]/.test(x) || x === '--recursive') || rutas.some((x) => /[*?[{]/.test(x)) || (rm > 0 && /^(.*\/)?xargs$/.test(p[0]!))
+    if (porLotes && (!rutas.length || rutas.some((x) => !BORRABLE.test(x) || x.includes('..')))) return true
+  }
+  return false
+}
+
 /** Comandos de `movil_shell` que no se ejecutan: elevar privilegios o tocar la seguridad del sistema queda fuera (lo hace la persona). */
-export function motivoShellBloqueado(comando: string): string | null {
+export function motivoShellBloqueado(original: string): string | null {
+  if (borradoMasivo(original)) return 'Borrar carpetas o varios archivos a la vez solo se permite en /data/local/tmp y en la carpeta propia de una app (/sdcard/Android/data/<paquete>/…): lo demás lo borra la persona.'
+  // Sin comillas ni barras, los comandos dentro de `sh -c "…"` o `$(…)` se ven igual que sueltos.
+  const comando = original.replace(/["'`\\(){}$]/g, ' ').replace(/(^|[\s;&|])\/(system|vendor|apex|product)\/[\w./-]*\//g, '$1')
   if (/(^|[\s;&|`(])(su|sudo|magisk|setenforce|resetprop)(\s|$|;)/.test(comando)) return 'No se eleva privilegios (su, sudo, magisk, setenforce, resetprop): si de verdad hace falta, hazlo tú en el dispositivo.'
   if (/(^|[\s;&|])(reboot\s+(bootloader|recovery|fastboot|edl)|fastboot|dd\s|mkfs|wipe|recovery\s+--wipe)/.test(comando)) return 'Ese comando puede dejar el teléfono inservible o borrarlo: no se ejecuta desde la IA.'
-  if (/(^|[\s;&|])rm\s+-[a-z]*r[a-z]*\s+\/(\s|$|system|data|sdcard\/?(\s|$))/.test(comando)) return 'Borrado masivo del almacenamiento: no se ejecuta desde la IA.'
+  if (/(^|[\s;&|])(cmd\s+)?(testharness\s+enable|locksettings\s|device_policy\s+(set|remove)|sm\s+(format|partition))|(^|[\s;&|])dpm\s+(set|remove)|MASTER_CLEAR|FACTORY_RESET/.test(comando))
+    return 'Restablecer el teléfono, formatear o cambiar su bloqueo de pantalla no se hace desde la IA.'
+  if (/(^|[\s;&|])content\s+delete\b/.test(comando)) return 'Borrar contactos, mensajes u otros datos del teléfono lo hace la persona: la IA no tiene herramientas que borren.'
   // Como en git/GitHub, la IA no borra: ni datos de apps ni apps (eso lo hace la persona).
-  if (/(^|[\s;&|])(pm|cmd\s+package)\s+(clear|uninstall|uninstall-system-updates)\b/.test(comando)) return 'Borrar los datos de una app o desinstalarla lo haces tú (Ajustes → Apps): la IA no tiene herramientas que borren.'
+  if (/(^|[\s;&|])(pm|cmd\s+package)\s+(clear|uninstall|uninstall-system-updates|trim-caches)\b/.test(comando)) return 'Borrar los datos de una app o desinstalarla lo haces tú (Ajustes → Apps): la IA no tiene herramientas que borren.'
   if (/settings\s+put\s+(global|secure)\s+(adb_enabled|development_settings_enabled|package_verifier|verifier_verify_adb_installs)/.test(comando)) return 'No se cambian ajustes de seguridad o de depuración del sistema desde la IA.'
   return null
 }

@@ -1,6 +1,7 @@
 import type { DefHerramientaTareas } from './tareas-herramientas'
 import { CHROME_PUEDEN_CONFIRMAR } from './chrome-herramientas'
 import { COMPILACIONES_PUEDEN_CONFIRMAR } from './compilaciones-herramientas'
+import { MOVIL_LARGAS } from './movil-herramientas'
 import { VIDEOS_PUEDEN_CONFIRMAR } from './videos-herramientas'
 
 /**
@@ -462,11 +463,12 @@ export function confirmacionApp(nombre: string, e: Record<string, unknown>): str
   }
 }
 
-/** Herramientas que pueden quedarse esperando a la persona: el cliente MCP les da más tiempo. */
+/** Herramientas que pueden quedarse esperando a la persona (o que tardan de por sí): el cliente MCP les da más tiempo. */
 export const PUEDEN_CONFIRMAR = new Set([
   ...CHROME_PUEDEN_CONFIRMAR,
   ...COMPILACIONES_PUEDEN_CONFIRMAR,
   ...VIDEOS_PUEDEN_CONFIRMAR,
+  ...MOVIL_LARGAS,
   'proyecto_quitar',
   'terminal_cerrar',
   'servicios_detener',

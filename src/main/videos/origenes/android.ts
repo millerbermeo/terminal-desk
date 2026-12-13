@@ -184,7 +184,7 @@ export class OrigenAndroid implements OrigenGrabacion {
     if (elegido.estado !== 'listo') throw new Error(elegido.ayuda ?? 'El teléfono no está listo.')
     this.serie = elegido.serie
     this.modelo = elegido.modelo
-    const [wm, rot] = await Promise.all([this.sh(['shell', 'wm size']), this.sh(['shell', 'dumpsys input | grep -m1 SurfaceOrientation']).catch(() => '')])
+    const [wm, rot] = await Promise.all([this.sh(['shell', 'wm size']), this.sh(['shell', "dumpsys input | grep -m1 SurfaceOrientation; dumpsys window displays | grep -m1 -o 'mCurrentRotation=[A-Z_0-9]*'"]).catch(() => '')])
     const t = analizarTamano(wm) ?? { ancho: 1080, alto: 1920 }
     const rotacion = analizarRotacion(rot)
     this.tamano = rotacion % 2 ? { ancho: t.alto, alto: t.ancho } : t

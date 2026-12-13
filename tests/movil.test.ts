@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   analizarDispositivos,
   analizarPrimerPlano,
@@ -6,17 +9,23 @@ import {
   analizarVolcadoUi,
   ayudaEstado,
   buscarPorTexto,
+  campoEnfocado,
+  cayo,
   codigoTecla,
   explicarErrorAdb,
+  falloAlAbrir,
+  fallosDe,
   instantaneaMovil,
   motivoShellBloqueado,
+  teclasParaVaciar,
   textoParaInput
 } from '@shared/movil'
 import { HERRAMIENTAS_ODESK } from '@shared/herramientas-odesk'
-import { HERRAMIENTAS_MOVIL } from '@shared/movil-herramientas'
+import { PUEDEN_CONFIRMAR } from '@shared/app-herramientas'
+import { HERRAMIENTAS_MOVIL, MOVIL_LARGAS } from '@shared/movil-herramientas'
 import { crearEjecutorOdesk, type ControlNavegador, type ServiciosOdesk } from '../src/main/core/herramientas-odesk'
 import { permisosCli } from '../src/main/core/suscripcion'
-import { localizarAdb } from '../src/main/movil'
+import { localizarAdb, MovilIA } from '../src/main/movil'
 
 const VOLCADO = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">
 <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.tienda" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1080,2400]">
@@ -86,6 +95,10 @@ describe('pantalla (uiautomator)', () => {
     )
     expect(elementos.get('e4')).toMatchObject({ x: 540, y: 920, desc: 'clicable «Entrar & seguir»' })
   })
+  it('un texto con comillas dobles llega entre comillas simples y no se pierde', () => {
+    const [n] = analizarVolcadoUi(`<hierarchy><node text='di &quot;a&quot; "b" y it&apos;s <c>' class="android.widget.TextView" content-desc="" bounds="[0,0][10,10]" /></hierarchy>`)
+    expect(n).toMatchObject({ texto: `di "a" "b" y it's <c>`, clase: 'android.widget.TextView', limites: { x2: 10 } })
+  })
   it('busca por texto prefiriendo lo tocable', () => {
     expect(buscarPorTexto(raiz, 'recordarme')?.clase).toBe('android.widget.CheckBox')
     expect(buscarPorTexto(raiz, 'Entrar')?.texto).toBe('Entrar & seguir')
@@ -101,15 +114,19 @@ describe('pantalla (uiautomator)', () => {
 
 describe('entrada', () => {
   it('texto para input con escapes del shell del teléfono', () => {
-    expect(textoParaInput('hola mundo')).toBe("'hola%smundo'")
-    expect(textoParaInput("it's")).toBe(`'it'\\''s'`)
-    expect(textoParaInput('a;rm -rf /')).toBe("'a;rm%s-rf%s/'")
+    expect(textoParaInput('hola mundo')).toBe("input text 'hola%smundo'")
+    expect(textoParaInput("it's")).toBe(`input text 'it'\\''s'`)
+    expect(textoParaInput('a;rm -rf /')).toBe("input text 'a;rm%s-rf%s/'")
+    // «%s» es el único escape de `input text`: el % va tal cual y un «%s» de verdad, en dos órdenes.
+    expect(textoParaInput('100% de')).toBe("input text '100%%sde'")
+    expect(textoParaInput('50%s')).toBe("input text '50%' && input text 's'")
     expect(() => textoParaInput('canción')).toThrow(/ASCII/)
   })
   it('teclas por nombre, KEYCODE o número', () => {
     expect(codigoTecla('atrás')).toBe(4)
     expect(codigoTecla('KEYCODE_ENTER')).toBe(66)
     expect(codigoTecla('187')).toBe(187)
+    expect(codigoTecla('KEYCODE_CAMERA')).toBe('KEYCODE_CAMERA')
     expect(() => codigoTecla('patata')).toThrow(/desconocida/)
   })
   it('el shell no eleva privilegios ni rompe el teléfono', () => {
@@ -118,11 +135,103 @@ describe('entrada', () => {
     expect(motivoShellBloqueado('su -c id')).toMatch(/privilegios/)
     expect(motivoShellBloqueado('ls; su')).toMatch(/privilegios/)
     expect(motivoShellBloqueado('reboot bootloader')).toMatch(/inservible/)
-    expect(motivoShellBloqueado('rm -rf /sdcard')).toMatch(/Borrado/)
+    expect(motivoShellBloqueado('rm -rf /sdcard')).toMatch(/Borrar carpetas/)
     expect(motivoShellBloqueado('settings put global adb_enabled 0')).toMatch(/seguridad/)
     expect(motivoShellBloqueado('pm clear com.tienda')).toMatch(/borren/)
     expect(motivoShellBloqueado('cmd package uninstall com.tienda')).toMatch(/borren/)
     expect(motivoShellBloqueado('pm list packages')).toBeNull()
+  })
+  it('tampoco borra por lotes ni restablece, aunque vaya dentro de otro shell', () => {
+    for (const c of [
+      'rm -rf /sdcard/*',
+      'rm -fr /sdcard/DCIM',
+      'rm -r -f "/storage/emulated/0/Pictures"',
+      'rm /sdcard/DCIM/Camera/*',
+      'cd /sdcard && rm -rf DCIM',
+      'rm -rf /data/local/tmp/../../media',
+      'find /sdcard -name "*.jpg" -delete',
+      'find /sdcard -type f -exec rm {} +',
+      'ls /sdcard/DCIM | xargs rm',
+      'sh -c "pm clear com.tienda"',
+      'echo $(pm uninstall com.tienda)',
+      '/system/bin/pm clear com.tienda',
+      'cmd testharness enable',
+      'locksettings clear --old 1234',
+      'content delete --uri content://sms',
+      'am broadcast -a android.intent.action.MASTER_CLEAR'
+    ])
+      expect(motivoShellBloqueado(c), c).toBeTruthy()
+    for (const c of ['rm -rf /data/local/tmp/prueba', 'rm /data/local/tmp/*.xml', 'rm /sdcard/informe.txt', 'rm -rf /sdcard/Android/data/com.tienda/cache', 'find /sdcard -name "*.apk"', 'pm list packages | grep rm', 'content query --uri content://settings/system', 'ls -R /sdcard/Download'])
+      expect(motivoShellBloqueado(c), c).toBeNull()
+  })
+})
+
+describe('cierres inesperados y apertura', () => {
+  const REGISTRO = `12-13 01:37:56.080 E/AndroidRuntime( 4505): FATAL EXCEPTION: main
+12-13 01:37:56.080 E/AndroidRuntime( 4505): Process: com.tienda, PID: 4505
+12-13 01:37:56.080 E/AndroidRuntime( 4505): \tat com.otra.Cosa.hacer(Cosa.java:1)
+12-13 01:38:00.000 F/DEBUG   ( 5000): Cmdline: com.otra.app
+12-13 01:38:00.000 F/DEBUG   ( 5000): pid: 4999, tid: 4999  >>> com.otra.app <<<`.split('\n')
+  it('reconoce la app que se cayó, no las que salen en la traza ni las de nombre parecido', () => {
+    const todo = REGISTRO.join('\n')
+    expect(cayo(todo, 'com.tienda')).toBe(true)
+    expect(cayo(todo, 'com.otra.app')).toBe(true)
+    expect(cayo(todo, 'com.otra')).toBe(false)
+    expect(cayo(todo, 'com.tiend')).toBe(false)
+    expect(fallosDe(REGISTRO, 'com.tienda')).toEqual(REGISTRO.slice(0, 3))
+  })
+  it('un enlace que dice «error» no es un fallo', () => {
+    expect(falloAlAbrir('Starting: Intent { act=android.intent.action.VIEW dat=miapp://error/1 }\nStatus: ok')).toBe(false)
+    expect(falloAlAbrir('Starting: Intent { }\nError: Activity not started, unable to resolve Intent')).toBe(true)
+    expect(falloAlAbrir('** No activities found to run, monkey aborted.')).toBe(true)
+  })
+  it('la pantalla girada manda sobre el tamaño natural', () => {
+    expect(analizarTamano('cur=2400x1080\nPhysical size: 1080x2400')).toEqual({ ancho: 2400, alto: 1080 })
+  })
+  it('vaciar borra hacia los dos lados tantas veces como caracteres hay', () => {
+    expect(teclasParaVaciar(200).match(/\b67\b/g)).toHaveLength(205)
+    expect(teclasParaVaciar(200).match(/\b112\b/g)).toHaveLength(205)
+    expect(campoEnfocado(analizarVolcadoUi(VOLCADO))?.texto).toBe('ana@x.com')
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('MovilIA con un adb falso', () => {
+  let dir = ''
+  const previo = process.env.ODESK_ADB
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+    if (previo === undefined) delete process.env.ODESK_ADB
+    else process.env.ODESK_ADB = previo
+  })
+  /** `casos`: ramas de un `case` de sh sobre la línea de órdenes completa. */
+  const conAdb = (casos: string): InstanceType<typeof MovilIA> => {
+    dir = mkdtempSync(join(tmpdir(), 'movil-'))
+    const adb = join(dir, 'adb')
+    writeFileSync(adb, `#!/bin/sh\necho "$*" >> '${dir}/log'\ncase "$*" in\n*'devices -l') printf 'List of devices attached\\nX1 device model:Uno\\n';;\n${casos}\nesac\n`)
+    chmodSync(adb, 0o755)
+    process.env.ODESK_ADB = adb
+    return new MovilIA(dir)
+  }
+  const FRENTE = `*topResumedActivity*) echo 'topResumedActivity=ActivityRecord{1 u0 com.tienda/.Main t1}';;
+*' date '*|*'shell date'*) echo '12-13 01:00:00.000';;`
+
+  it('un crash durante la acción se avisa aunque la app siga delante, y solo se mira desde esa acción', async () => {
+    const m = conAdb(`${FRENTE}\n*'-b crash'*"-t '12-13 01:00:00.000'") echo '12-13 01:00:01.000 E/AndroidRuntime( 9): Process: com.tienda, PID: 9';;`)
+    expect((await m.ejecutar('movil_tecla', { tecla: 'atras' })).texto).toContain('com.tienda se cerró de forma inesperada')
+  })
+  it('un comando sin resultados no es un fallo de adb; un teléfono desconectado sí', async () => {
+    const m = conAdb(`*grep*) exit 1;;\n*uptime) echo "adb: device 'X1' not found" >&2; exit 1;;`)
+    expect((await m.ejecutar('movil_shell', { comando: 'pm list packages | grep nada' })).texto).toBe('(sin salida)\n(código de salida 1)')
+    await expect(m.ejecutar('movil_shell', { comando: 'uptime' })).rejects.toThrow('se desconectó')
+  })
+  it('escribir sin ref avisa a Videos si el campo es de contraseña', async () => {
+    const xml = VOLCADO.replace('focused="true"', 'focused="false"').replace(/(text="secreto".*?)focused="false"/, '$1focused="true"')
+    const m = conAdb(`*uiautomator*) cat '${'DIR'}/ui.xml';;\n${FRENTE}`.replace('DIR', '$(dirname "$0")').replace(/'(\$\(dirname "\$0"\))\/ui.xml'/, '"$1/ui.xml"'))
+    writeFileSync(join(dir, 'ui.xml'), xml)
+    const avisos: boolean[] = []
+    m.observar((a) => void (a.tipo === 'texto-inicio' && avisos.push(a.contrasena === true)))
+    await m.ejecutar('movil_escribir', { texto: 'abc' })
+    expect(avisos).toEqual([true])
   })
 })
 
@@ -134,6 +243,9 @@ describe('herramientas movil_*', () => {
     expect(permisosCli('ediciones', [], true)).toContain('mcp__odesk__movil_instalar')
     expect(permisosCli('ediciones', [], true)).not.toContain('mcp__odesk__movil_shell')
     expect(permisosCli('autonomo', [], true)).toContain('mcp__odesk__movil_shell')
+    // Instalar un APK grande pasa del minuto que espera el cliente MCP por defecto.
+    expect(PUEDEN_CONFIRMAR.has('movil_instalar')).toBe(true)
+    for (const n of MOVIL_LARGAS) expect(HERRAMIENTAS_MOVIL.some((h) => h.nombre === n)).toBe(true)
   })
   it('resuelve el APK relativo a la carpeta del proyecto', async () => {
     const llamadas: Record<string, unknown>[] = []

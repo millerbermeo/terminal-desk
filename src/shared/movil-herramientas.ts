@@ -11,6 +11,9 @@ const DISPOSITIVO = t('Número de serie del dispositivo (movil_dispositivos). Si
 const REF = t('Referencia del elemento tal como sale en movil_instantanea (p. ej. e7)')
 const PAQUETE = t('Paquete de la app, p. ej. com.miempresa.miapp')
 
+/** Pueden tardar más de un minuto (instalar un APK grande, esperar un texto): el cliente MCP no las corta antes. */
+export const MOVIL_LARGAS: readonly string[] = ['movil_instalar', 'movil_esperar', 'movil_logcat', 'movil_shell']
+
 export const HERRAMIENTAS_MOVIL: readonly DefHerramientaTareas[] = [
   {
     nombre: 'movil_dispositivos',
@@ -138,7 +141,7 @@ export const HERRAMIENTAS_MOVIL: readonly DefHerramientaTareas[] = [
       type: 'object',
       properties: {
         dispositivo: DISPOSITIVO,
-        paquete: t('Solo los registros de esta app (debe estar en marcha)'),
+        paquete: t('Solo los registros de esta app (en marcha, o con fallos: true los de sus cierres)'),
         solo_errores: b('Solo errores (nivel E y F)'),
         fallos: b('Solo el registro de cierres inesperados (buffer crash)'),
         lineas: n('Cuántas líneas recientes (por defecto 200, máximo 2000)'),

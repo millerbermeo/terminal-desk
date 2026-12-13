@@ -13,10 +13,15 @@ import {
   ayudaEstado,
   AYUDA_SIN_DISPOSITIVOS,
   buscarPorTexto,
+  campoEnfocado,
+  cayo,
   codigoTecla,
   explicarErrorAdb,
+  falloAlAbrir,
+  fallosDe,
   instantaneaMovil,
   motivoShellBloqueado,
+  teclasParaVaciar,
   textoParaInput,
   type DispositivoAdb,
   type ElementoMovil,
@@ -64,7 +69,17 @@ export function localizarAdb(entorno: NodeJS.ProcessEnv = process.env): string |
 interface SalidaAdb {
   stdout: Buffer
   stderr: string
+  /** Código de salida del comando (distinto de 0 solo con `tolerante`). */
+  codigo: number
 }
+
+/** Cómo estaba el teléfono antes de una acción: qué app había delante y qué hora marcaba (para no contar cierres de antes). */
+interface EstadoPrevio {
+  frente?: string
+  hora?: string
+}
+
+const FIRMA_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
 /** Una acción hecha en el teléfono (coordenadas en píxeles reales de la pantalla; `t` = hora del equipo al terminar el comando). */
 export interface AccionMovil {
@@ -93,7 +108,6 @@ export class MovilIA implements ControlNavegador {
   private ultimo?: string
   /** Última instantánea de cada dispositivo: sus refs son las que entiende movil_tocar. */
   private readonly instantaneas = new Map<string, InstantaneaMovil>()
-  private readonly tamanos = new Map<string, { ancho: number; alto: number }>()
   /** Una acción a la vez por dispositivo (dos conversaciones no se pisan los toques). */
   private readonly colas = new Map<string, Promise<unknown>>()
 
@@ -151,7 +165,8 @@ export class MovilIA implements ControlNavegador {
     return adb
   }
 
-  private async correr(args: string[], opciones: { serie?: string; timeoutMs?: number } = {}): Promise<SalidaAdb> {
+  /** Con `tolerante`, un código de salida distinto de 0 del comando del teléfono no es un error (un fallo de adb sí). */
+  private async correr(args: string[], opciones: { serie?: string; timeoutMs?: number; tolerante?: boolean } = {}): Promise<SalidaAdb> {
     const adb = await this.binario()
     const completos = [...(opciones.serie ? ['-s', opciones.serie] : []), ...args]
     return new Promise((resolver, rechazar) => {
@@ -160,10 +175,12 @@ export class MovilIA implements ControlNavegador {
         if (err) {
           const e = err as NodeJS.ErrnoException & { killed?: boolean }
           if (e.killed) return rechazar(new Error(`adb tardó demasiado (${Math.round((opciones.timeoutMs ?? 30_000) / 1000)} s) en: ${args.join(' ')}. ¿El teléfono está bloqueado o se desconectó?`))
+          const codigo = (err as { code?: unknown }).code
+          if (opciones.tolerante && typeof codigo === 'number' && !/^(adb|error): /m.test(textoErr)) return resolver({ stdout, stderr: textoErr, codigo })
           const detalle = (textoErr || stdout.toString('utf8') || e.message).trim()
           return rechazar(new Error(explicarErrorAdb(detalle)))
         }
-        resolver({ stdout, stderr: textoErr })
+        resolver({ stdout, stderr: textoErr, codigo: 0 })
       })
     })
   }
@@ -218,12 +235,20 @@ export class MovilIA implements ControlNavegador {
 
   // ── pantalla ────────────────────────────────────────────────────────────────────────────────────────
 
+  /** Medidas tal como está girada ahora la pantalla (los toques van en esas coordenadas): no se recuerdan entre acciones. */
   private async tamano(serie: string): Promise<{ ancho: number; alto: number }> {
-    const guardado = this.tamanos.get(serie)
-    if (guardado) return guardado
-    const t = analizarTamano(await this.shell(serie, 'wm size')) ?? { ancho: 1080, alto: 1920 }
-    this.tamanos.set(serie, t)
-    return t
+    return analizarTamano(await this.shell(serie, "dumpsys window displays | grep -m1 -o 'cur=[0-9x]*'; wm size")) ?? { ancho: 1080, alto: 1920 }
+  }
+
+  private async antes(serie: string): Promise<EstadoPrevio> {
+    const [frente, hora] = await Promise.all([this.primerPlano(serie), this.shell(serie, "date '+%m-%d %H:%M:%S.000'", 10_000).catch(() => '')])
+    return { ...(frente ? { frente } : {}), ...(/^\d\d-\d\d [\d:.]+$/.test(hora.trim()) ? { hora: hora.trim() } : {}) }
+  }
+
+  /** ¿Se cerró esa app de forma inesperada desde `hora`? */
+  private async seCayo(serie: string, paq: string, hora?: string): Promise<boolean> {
+    if (!hora) return false
+    return cayo(await this.shell(serie, `logcat -b crash -d -v time -t ${q(hora)}`, 10_000).catch(() => ''), paq)
   }
 
   private async primerPlano(serie: string): Promise<string | undefined> {
@@ -277,19 +302,17 @@ export class MovilIA implements ControlNavegador {
     throw new Error('Indica ref, texto o x/y.')
   }
 
-  /** Tras actuar: la app en primer plano, y aviso si la app que estaba delante desapareció (posible cierre inesperado). */
-  private async pie(serie: string, antes?: string): Promise<string> {
+  /** Tras actuar: la app en primer plano, y aviso si la que estaba delante se cerró de forma inesperada o ya no está. */
+  private async pie(serie: string, antes: EstadoPrevio): Promise<string> {
     await espera(500)
-    const ahora = await this.primerPlano(serie)
-    const paqAntes = antes?.split('/')[0]
+    const paqAntes = antes.frente?.split('/')[0]
+    const [ahora, caida] = await Promise.all([this.primerPlano(serie), paqAntes ? this.seCayo(serie, paqAntes, antes.hora) : false])
     const paqAhora = ahora?.split('/')[0]
-    let aviso = ''
-    if (paqAntes && paqAhora && paqAntes !== paqAhora) {
-      const crash = await this.shell(serie, 'logcat -b crash -d -t 40', 10_000).catch(() => '')
-      aviso = crash.includes(paqAntes)
-        ? `\n⚠ ${paqAntes} se cerró de forma inesperada (crash). Mira movil_logcat con fallos: true.`
-        : `\nAhora delante: ${paqAhora} (antes ${paqAntes}).`
-    }
+    const aviso = caida
+      ? `\n⚠ ${paqAntes} se cerró de forma inesperada (crash). Mira movil_logcat con fallos: true.`
+      : paqAntes && paqAhora && paqAntes !== paqAhora
+        ? `\nAhora delante: ${paqAhora} (antes ${paqAntes}).`
+        : ''
     return `Primer plano: ${ahora ?? 'desconocido'}${aviso}`
   }
 
@@ -301,14 +324,14 @@ export class MovilIA implements ControlNavegador {
       case 'movil_info': {
         const props = await this.shell(
           s,
-          'for p in ro.product.manufacturer ro.product.model ro.build.version.release ro.build.version.sdk ro.product.cpu.abi ro.build.fingerprint; do echo "$p=$(getprop $p)"; done; wm size; wm density; dumpsys battery | grep -E "level|status|AC powered|USB powered"'
+          'for p in ro.product.manufacturer ro.product.model ro.build.version.release ro.build.version.sdk ro.product.cpu.abi ro.build.fingerprint; do echo "$p=$(getprop $p)"; done; wm size; wm density; dumpsys battery | grep -E "level|status|AC powered|USB powered"; true'
         )
         return { texto: `Serie: ${s}\n${props.trim()}\nPrimer plano: ${(await this.primerPlano(s)) ?? 'desconocido'}` }
       }
       case 'movil_instantanea':
         return { texto: recortar((await this.instantanea(d)).texto) }
       case 'movil_tocar': {
-        const antes = await this.primerPlano(s)
+        const antes = await this.antes(s)
         const o = await this.objetivo(d, e)
         await this.shell(s, e.largo === true ? `input swipe ${o.x} ${o.y} ${o.x} ${o.y} 800` : `input tap ${o.x} ${o.y}`)
         await this.avisar(s, { tipo: 'toque', x: o.x, y: o.y })
@@ -317,6 +340,7 @@ export class MovilIA implements ControlNavegador {
       case 'movil_escribir': {
         const texto = String(e.texto ?? '')
         const entrada = textoParaInput(texto) // valida antes de tocar nada
+        const antes = await this.antes(s)
         let contrasena = false
         if (typeof e.ref === 'string' && e.ref) {
           const el = this.elemento(s, e.ref)
@@ -325,19 +349,21 @@ export class MovilIA implements ControlNavegador {
           await this.avisar(s, { tipo: 'toque', x: el.x, y: el.y })
           await espera(300)
         }
-        if (e.limpiar === true) {
-          // Al final del campo y borrar hacia atrás: funciona en todas las versiones (Ctrl+A no siempre llega a los campos).
-          await this.shell(s, `input keyevent 123; input keyevent ${Array(80).fill(67).join(' ')}`)
+        if (e.limpiar === true || (!e.ref && this.observadores.size)) {
+          // Cuánto hay escrito (borrar 80 caracteres dejaba el resto) y, sin ref, si es un campo de contraseña (Videos lo difumina).
+          const campo = campoEnfocado(await this.volcado(s).catch(() => [] as NodoUi[]))
+          contrasena ||= campo?.contrasena === true
+          if (e.limpiar === true) await this.shell(s, teclasParaVaciar(campo?.texto.length), 60_000)
         }
         // El texto solo viaja en memoria al observador (para saber si es una credencial); nunca se guarda.
         if (texto) await this.avisar(s, { tipo: 'texto-inicio', texto, contrasena })
-        if (texto) await this.shell(s, `input text ${entrada}`)
+        if (texto) await this.shell(s, entrada)
         if (texto) await this.avisar(s, { tipo: 'texto-fin', contrasena })
         if (e.enviar === true) await this.shell(s, 'input keyevent 66')
-        return { texto: `Escrito${e.enviar === true ? ' y pulsado Intro' : ''}.\n${await this.pie(s)}` }
+        return { texto: `Escrito${e.enviar === true ? ' y pulsado Intro' : ''}.\n${await this.pie(s, antes)}` }
       }
       case 'movil_tecla': {
-        const antes = await this.primerPlano(s)
+        const antes = await this.antes(s)
         const codigo = codigoTecla(String(e.tecla))
         await this.shell(s, `input keyevent ${codigo}`)
         await this.avisar(s, { tipo: 'tecla', tecla: String(e.tecla) })
@@ -359,9 +385,10 @@ export class MovilIA implements ControlNavegador {
           ;[x1, y1, x2, y2] =
             dir === 'arriba' ? [cx, cy + dy, cx, cy - dy] : dir === 'abajo' ? [cx, cy - dy, cx, cy + dy] : dir === 'izquierda' ? [cx + dx, cy, cx - dx, cy] : [cx - dx, cy, cx + dx, cy]
         }
+        const antes = await this.antes(s)
         await this.shell(s, `input swipe ${x1} ${y1} ${x2} ${y2} ${ms}`)
         await this.avisar(s, { tipo: 'deslizar', x: x1, y: y1, x2, y2 })
-        return { texto: `Deslizado de (${x1}, ${y1}) a (${x2}, ${y2}).\n${await this.pie(s)}` }
+        return { texto: `Deslizado de (${x1}, ${y1}) a (${x2}, ${y2}).\n${await this.pie(s, antes)}` }
       }
       case 'movil_esperar': {
         const tope = Math.min(Math.max(Number(e.segundos) || 0, 0) * 1000 || (e.texto || e.desaparece ? 15_000 : 1000), MAX_ESPERA_MS)
@@ -414,21 +441,20 @@ export class MovilIA implements ControlNavegador {
         if (!p && !enlace) throw new Error('Indica paquete (o un enlace).')
         if (enlace && !/^[a-z][\w+.-]*:\/\/\S+$/i.test(enlace)) throw new Error('El enlace debe ser una URL, p. ej. miapp://perfil/1 o https://…')
         if (p && !(await this.shell(s, `pm path ${q(p)}`).catch(() => '')).includes('package:')) throw new Error(`${p} no está instalada en ${s}: instálala con movil_instalar.`)
+        const { hora } = await this.antes(s)
         let salida: string
         if (enlace) salida = await this.shell(s, `am start -W -a android.intent.action.VIEW -d ${q(enlace)}${p ? ` ${q(p)}` : ''}`, 30_000)
         else if (typeof e.actividad === 'string' && e.actividad) {
           if (!/^[\w.$]+$/.test(e.actividad)) throw new Error('Actividad no válida.')
           salida = await this.shell(s, `am start -W -n ${q(`${p}/${e.actividad}`)}`, 30_000)
-        } else salida = await this.shell(s, `monkey -p ${q(p!)} -c android.intent.category.LAUNCHER 1`, 30_000)
-        if (/Error|No activities found|does not exist|aborted/i.test(salida)) throw new Error(`No se pudo abrir: ${salida.trim().split(/\r?\n/).slice(-3).join(' ')}`)
+        } else salida = await this.lanzar(s, p!)
+        if (falloAlAbrir(salida)) throw new Error(`No se pudo abrir: ${salida.trim().split(/\r?\n/).slice(-3).join(' ')}`)
         await espera(1500)
         const frente = await this.primerPlano(s)
         const tiempo = /TotalTime:\s*(\d+)/.exec(salida)?.[1]
         let aviso = ''
-        if (p && frente && !frente.startsWith(p + '/')) {
-          const crash = await this.shell(s, 'logcat -b crash -d -t 40', 10_000).catch(() => '')
-          aviso = crash.includes(p) ? `\n⚠ ${p} se cerró nada más abrirse (crash). Mira movil_logcat con fallos: true.` : `\nOjo: delante está ${frente}, no ${p}.`
-        }
+        if (p && (await this.seCayo(s, p, hora))) aviso = `\n⚠ ${p} se cerró nada más abrirse (crash). Mira movil_logcat con fallos: true.`
+        else if (p && frente && !frente.startsWith(p + '/')) aviso = `\nOjo: delante está ${frente}, no ${p}.`
         this.instantaneas.delete(s)
         return { texto: `Abierta ${p ?? enlace}${tiempo ? ` (arranque ${tiempo} ms)` : ''}.\nPrimer plano: ${frente ?? 'desconocido'}${aviso}` }
       }
@@ -453,11 +479,23 @@ export class MovilIA implements ControlNavegador {
         if (!comando) throw new Error('Indica el comando.')
         const bloqueo = motivoShellBloqueado(comando)
         if (bloqueo) throw new Error(bloqueo)
-        const salida = await this.shell(s, comando, 60_000)
-        return { texto: recortar(salida.trim() || '(sin salida)') }
+        // Un código distinto de 0 (un `grep` sin resultados) es una respuesta, no un fallo de adb.
+        const { stdout, stderr, codigo } = await this.correr(['shell', comando], { serie: s, timeoutMs: 60_000, tolerante: true })
+        const salida = [stdout.toString('utf8').trim(), stderr.trim()].filter(Boolean).join('\n')
+        return { texto: `${recortar(salida || '(sin salida)')}${codigo ? `\n(código de salida ${codigo})` : ''}` }
       }
     }
     throw new Error(`Herramienta de móvil desconocida: ${nombre}`)
+  }
+
+  /** Abre la pantalla principal de una app como lo hace el lanzador del teléfono. */
+  private async lanzar(s: string, p: string): Promise<string> {
+    const intento = '-a android.intent.action.MAIN -c android.intent.category.LAUNCHER'
+    const lista = await this.shell(s, `cmd package query-activities --brief --components ${intento} ${q(p)}`).catch(() => '')
+    const actividad = lista.split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith(`${p}/`) && /^[\w.$/]+$/.test(l))
+    if (actividad) return this.shell(s, `am start -W ${intento} -f 0x10200000 -n ${q(actividad)}`, 30_000)
+    // Android antiguo: `monkey` deja activado el giro automático, así que se devuelve a como estaba.
+    return this.shell(s, `g=$(settings get system accelerometer_rotation); monkey -p ${q(p)} ${intento.slice(intento.indexOf('-c'))} 1; case "$g" in 0|1) settings put system accelerometer_rotation $g;; esac`, 30_000)
   }
 
   private async carpetaEvidencias(serie: string): Promise<string> {
@@ -467,7 +505,9 @@ export class MovilIA implements ControlNavegador {
   }
 
   private async captura(d: DispositivoAdb, e: E): Promise<ResultadoHerramienta> {
-    const { stdout } = await this.correr(['exec-out', 'screencap', '-p'], { serie: d.serie, timeoutMs: 30_000 })
+    const salida = await this.correr(['exec-out', 'screencap', '-p'], { serie: d.serie, timeoutMs: 30_000 })
+    // Con varias pantallas (plegables) `screencap` escribe un aviso delante del PNG.
+    const stdout = salida.stdout.subarray(Math.max(0, salida.stdout.indexOf(FIRMA_PNG)))
     let img = nativeImage.createFromBuffer(stdout)
     if (img.isEmpty()) throw new Error('La captura salió vacía (¿pantalla apagada o app que bloquea capturas, FLAG_SECURE?). Prueba movil_tecla despertar.')
     const real = img.getSize()
@@ -499,12 +539,13 @@ export class MovilIA implements ControlNavegador {
       }
     }
     // `-t N` corta ANTES de filtrar por nivel: con filtros se piden muchas más y se recorta aquí.
-    const filtrando = !!filtroPaquete || e.solo_errores === true || (typeof e.filtro === 'string' && !!e.filtro)
+    const filtrando = !!filtroPaquete || e.solo_errores === true || (e.fallos === true && !!e.paquete) || (typeof e.filtro === 'string' && !!e.filtro)
     args.push('-t', String(filtrando ? 20_000 : lineas))
     if (e.solo_errores === true) args.push('*:E')
     const { stdout } = await this.correr(args, { serie: s, timeoutMs: 60_000 })
     let texto = stdout.toString('utf8')
     let lista = texto.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith('--------- beginning of'))
+    if (e.fallos === true && typeof e.paquete === 'string' && e.paquete) lista = fallosDe(lista, paquete(e.paquete))
     if (filtroPaquete) lista = lista.filter((l) => l.includes(filtroPaquete!))
     if (typeof e.filtro === 'string' && e.filtro) lista = lista.filter((l) => l.includes(e.filtro as string))
     lista = lista.slice(-lineas)

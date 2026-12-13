@@ -29,9 +29,9 @@ El asistente puede usar teléfonos Android **físicos conectados por USB** (tamb
 | `movil_logcat` | lectura | Registros de la app (`--pid`), solo errores, buffer de crash; `guardar` como evidencia |
 | `movil_shell` | ejecucion | Comando en el shell del teléfono (usuario `shell`, sin root) |
 
-Los permisos siguen las reglas de siempre: lectura siempre; acciones desde «Aceptar ediciones»; `movil_shell` solo en «Autónomo». **Sin herramientas que borren**, como en git/GitHub: no hay borrar datos ni desinstalar, y `movil_shell` rechaza `pm clear`/`uninstall`, elevar privilegios (`su`, `magisk`, `setenforce`…), comandos que pueden dejar inservible el teléfono y cambios de ajustes de depuración o seguridad.
+Los permisos siguen las reglas de siempre: lectura siempre; acciones desde «Aceptar ediciones»; `movil_shell` solo en «Autónomo». **Sin herramientas que borren**, como en git/GitHub: no hay borrar datos ni desinstalar, y `movil_shell` rechaza `pm clear`/`uninstall`, elevar privilegios (`su`, `magisk`, `setenforce`…), comandos que pueden dejar inservible el teléfono, restablecerlo o cambiar su bloqueo, `content delete` (contactos, mensajes) y cambios de ajustes de depuración o seguridad, también dentro de `sh -c "…"` o `$(…)`. Borrar carpetas o con comodines (`rm -r`, `rm *`, `find -delete`) solo en `/data/local/tmp` y en la carpeta propia de una app (`/sdcard/Android/data/<paquete>/…`).
 
-Tras cada acción se informa de la app en primer plano y se avisa si la app que estaba delante desapareció (y si fue un crash, mirando el buffer `crash`). Evidencias en `~/.odesk-agent/evidencias/movil/<serie>/` (personal de la cuenta, no sale del equipo).
+Tras cada acción se informa de la app en primer plano y se avisa si la app que estaba delante se cerró de forma inesperada (buffer `crash` **desde la hora del teléfono en que empezó la acción**: antes un cierre viejo se anunciaba en cada acción) o ya no está. Evidencias en `~/.odesk-agent/evidencias/movil/<serie>/` (personal de la cuenta, no sale del equipo).
 
 ## Cómo está hecho
 
@@ -39,6 +39,19 @@ Tras cada acción se informa de la app en primer plano y se avisa si la app que 
 - `src/shared/movil-herramientas.ts`: definiciones (en `HERRAMIENTAS_ODESK`, así que llegan por el mismo socket/MCP que tareas, git y navegador).
 - `src/main/movil.ts` (`MovilIA`, conectado con `nucleo.conectarMovil` en `index.ts`): `execFile` de adb (sin shell del equipo; lo que va al shell del teléfono va entre comillas), cola por dispositivo, refs por dispositivo hasta la siguiente instantánea, reintentos del volcado y explicación cuando otra herramienta (Appium, Maestro) ocupa UiAutomator.
 - `core/herramientas-odesk.ts#ejecutarControlado`: validación común de navegador y móvil; resuelve el APK relativo con la carpeta del proyecto.
+
+## Detalles que engañan
+
+- **Medidas**: las de ahora, ya giradas (`cur=` de `dumpsys window displays`); `wm size` da siempre las naturales y con la pantalla girada los toques válidos «caían fuera». No se recuerdan entre acciones. Videos lee el giro de `mCurrentRotation`: los Android recientes ya no dan `SurfaceOrientation`.
+- **`input text`**: su único escape es `%s` (espacio). Un `%` va tal cual y un «%s» de verdad se parte en dos órdenes. El teclado del teléfono puede corregir las palabras por su cuenta.
+- **Vaciar un campo**: se borra hacia los dos lados tantas veces como caracteres tiene.
+- **Abrir una app**: `am start` de su actividad de inicio. `monkey` (solo si el teléfono no sabe resolverla) deja activado el giro automático, así que se devuelve a como estaba.
+- **XML de uiautomator**: un texto con comillas dobles llega entre comillas simples.
+- Un comando de `movil_shell` con código distinto de 0 (un `grep` sin resultados) devuelve su salida y el código, no un error de adb.
+
+## Probarlo de verdad
+
+`ODESK_MOVIL_REAL=<serie> pnpm exec vitest run tests/movil-real.test.ts` (mejor un emulador: escribe, gira la pantalla, graba y abre Ajustes). Se omite sin la variable. Para no mezclarlo con el adb del equipo, emulador y prueba con el mismo `ANDROID_ADB_SERVER_PORT`, y el AVD con `-read-only`.
 
 ## Límites y herramientas especializadas
 
