@@ -212,6 +212,15 @@ La app móvil compilada para web la sirve el API en `https://<tu-servidor>/contr
   abierto en un equipo ajeno, desvincúlalo desde el panel del PC.
 - Las acciones peligrosas piden la contraseña del PC igual que desde el celular. Sin avisos push en el navegador.
 
+### Desde el Odesk del otro PC (sin navegador)
+
+- **El PC desde el que controlas** necesita un Odesk Code con esta función («Controlar otro PC» en la barra lateral). El PC
+  controlado puede ser cualquiera que ya tenga «Control desde el celular». No hay que publicar nada en el servidor.
+- **Usarla**: en el PC a manejar, «Control desde el celular» → activar → «Mostrar código QR» → «Copiar código». En el otro,
+  «Controlar otro PC» → «Vincular otro equipo» → pegar el código. Misma cuenta en los dos.
+- **Antes de compilar instaladores**, si cambió la app móvil: `pnpm control:web` (compila el móvil y lo copia a `control-web/`) y
+  sube `control-web/` con este repositorio.
+
 ## 21. Acceso del Asistente al equipo (bubblewrap)
 
 - **Linux**: los comandos aislados necesitan bubblewrap. Instálalo con `sudo apt install bubblewrap` (o con el paquete

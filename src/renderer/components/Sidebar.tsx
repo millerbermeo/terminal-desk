@@ -7,7 +7,7 @@ import { useChat } from '../chat/almacen'
 import { resumenActivas, useCompilaciones } from '../compilaciones/almacen'
 import { resumenVideosActivos, useVideos } from '../videos/almacen'
 import { IconoMartillo } from '../compilaciones/Iconos'
-import { IconoCarpeta, IconoAbrirTodas, IconoChevron, IconoChispa, IconoEngranaje, IconoApi, IconoBuscar, IconoChat, IconoGitHub, IconoCelular, IconoEscudo, IconoGlobo, IconoInicio, IconoLibro, IconoMas, IconoNota, IconoNube, IconoPanelLateral, IconoRama, IconoRayo, IconoTareas, IconoTeclado, IconoUsuario } from './Iconos'
+import { IconoCarpeta, IconoAbrirTodas, IconoChevron, IconoChispa, IconoEngranaje, IconoApi, IconoBuscar, IconoChat, IconoGitHub, IconoCelular, IconoEscudo, IconoGlobo, IconoInicio, IconoLibro, IconoMas, IconoMonitor, IconoNota, IconoNube, IconoPanelLateral, IconoRama, IconoRayo, IconoTareas, IconoTeclado, IconoUsuario } from './Iconos'
 
 interface Props {
   datos: DatosProyectos
@@ -81,14 +81,15 @@ const NAV: { grupo: string; items: ItemNav[] }[] = [
       { vista: 'compilaciones', icono: <IconoMartillo />, texto: 'Compilaciones', titulo: 'Compilar apps móviles (Expo y React Native) para Android e iOS, instalarlas y gestionar el espacio' },
       { vista: 'videos', icono: <IconoVideo />, texto: 'Videos', titulo: 'Tutoriales en video de cualquier app: grabar, narrar y exportar a MP4' },
       { vista: 'api', icono: <IconoApi />, texto: 'Cliente API' },
-      { vista: 'navegador', icono: <IconoGlobo />, texto: 'Navegador' }
+      { vista: 'navegador', icono: <IconoGlobo />, texto: 'Navegador' },
+      { vista: 'controlar-pc', icono: <IconoMonitor />, texto: 'Controlar otro PC', titulo: 'Maneja desde aquí otro PC tuyo con Odesk abierto: su Asistente, proyectos, terminales y archivos' }
     ]
   },
   {
     grupo: 'Ajustes',
     items: [
       { vista: 'github', icono: <IconoGitHub />, texto: 'GitHub', titulo: 'Tu cuenta de GitHub: perfil, permisos, organizaciones, repositorios y lo pendiente' },
-      { vista: 'remoto', icono: <IconoCelular />, texto: 'Control desde el celular', titulo: 'Vincular la app móvil para manejar este equipo y su Asistente desde el celular' },
+      { vista: 'remoto', icono: <IconoCelular />, texto: 'Control desde el celular', titulo: 'Manejar este equipo y su Asistente desde el celular, desde el navegador o desde el Odesk de otro PC' },
       { vista: 'acceso', icono: <IconoEscudo />, texto: 'Acceso del Asistente', titulo: 'Dónde puede escribir el Asistente fuera del proyecto, comandos aislados y copias de respaldo' },
       { vista: 'agentes', icono: <IconoChispa />, texto: 'Skills', titulo: 'Skills de Claude Code por grupo o proyecto (los subagentes los crea Claude solo)' },
       { vista: 'proveedores', icono: <IconoChispa />, texto: 'Proveedores de IA' },
@@ -132,7 +133,7 @@ function useBarraCompacta(): [boolean, boolean, () => void] {
   return [manual || estrecho, estrecho, alternar]
 }
 
-export type Vista = 'inicio' | 'chat' | 'terminales' | 'servicios' | 'config' | 'github' | 'remoto' | 'acceso' | 'proveedores' | 'agentes' | 'asistente' | 'tareas' | 'versiones' | 'compilaciones' | 'videos' | 'acerca' | 'api' | 'navegador' | 'guia' | 'atajos'
+export type Vista = 'inicio' | 'chat' | 'terminales' | 'servicios' | 'config' | 'github' | 'remoto' | 'controlar-pc' | 'acceso' | 'proveedores' | 'agentes' | 'asistente' | 'tareas' | 'versiones' | 'compilaciones' | 'videos' | 'acerca' | 'api' | 'navegador' | 'guia' | 'atajos'
 
 interface MenuIA {
   proyecto: Proyecto

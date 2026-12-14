@@ -21,6 +21,22 @@ function leerNivel(): number {
 let nivelGuardado = leerNivel()
 
 /**
+ * Atiende Ctrl + / − / 0 en `origen` y cambia el zoom de `ventana` (que avisa a su interfaz del porcentaje). Son distintos en el
+ * `<webview>` de «Controlar otro PC»: sus teclas cambian el zoom de la ventana que lo contiene, y él lo hereda.
+ */
+export function teclasDeZoom(origen: WebContents, ventana: WebContents): void {
+  origen.on('before-input-event', (evento, input) => {
+    const accion = accionDeTecla(input)
+    if (!accion || ventana.isDestroyed()) return
+    evento.preventDefault()
+    nivelGuardado = nivelSiguiente(ventana.getZoomLevel(), accion)
+    ventana.setZoomLevel(nivelGuardado)
+    ventana.send(Canales.zoomCambio, estadoDe(nivelGuardado))
+    void writeFile(ARCHIVO, JSON.stringify({ nivel: nivelGuardado }) + '\n').catch(() => undefined)
+  })
+}
+
+/**
  * Zoom de una ventana con Ctrl + / Ctrl − / Ctrl 0 (solo con el teclado: la rueda del ratón no hace zoom). Se intercepta la tecla antes de
  * que llegue a la página, así que tampoco la usa el menú predeterminado y el terminal no la recibe. Avisa al renderer para que muestre
  * el porcentaje unos segundos.
@@ -34,13 +50,5 @@ export function instalarZoom(wc: WebContents, opciones: { teclas?: boolean } = {
   aplicar()
   wc.on('did-finish-load', aplicar)
   if (opciones.teclas === false) return
-  wc.on('before-input-event', (evento, input) => {
-    const accion = accionDeTecla(input)
-    if (!accion) return
-    evento.preventDefault()
-    nivelGuardado = nivelSiguiente(wc.getZoomLevel(), accion)
-    aplicar()
-    wc.send(Canales.zoomCambio, estadoDe(nivelGuardado))
-    void writeFile(ARCHIVO, JSON.stringify({ nivel: nivelGuardado }) + '\n').catch(() => undefined)
-  })
+  teclasDeZoom(wc, wc)
 }

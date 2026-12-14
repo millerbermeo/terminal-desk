@@ -11,6 +11,9 @@ files:
 extraResources:
   - from: extension
     to: extension-chrome
+  # «Controlar otro PC»: la app de control (`pnpm control:web`), suelta para servirla desde el disco (`main/remoto/control-pc.ts`).
+  - from: control-web
+    to: control-web
   # Módulo Videos: licencia completa de FFmpeg (GPL v3) y avisos de terceros junto al programa instalado («Acerca de» los cita).
   - from: node_modules/ffmpeg-static/ffmpeg.LICENSE
     to: licencias/ffmpeg.LICENSE

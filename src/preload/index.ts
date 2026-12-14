@@ -178,6 +178,9 @@ const api: ApiCentro = {
     },
     onEstado: (cb) => suscribir<EstadoRemoto>(Canales.remotoEstado, cb)
   },
+  controlPc: {
+    estado: () => ipcRenderer.invoke(Canales.controlPcEstado)
+  },
   acceso: {
     operar: async (op, entrada) => {
       const r = (await ipcRenderer.invoke(Canales.accesoOperar, op, entrada)) as { ok: true; valor: never } | { ok: false; mensaje: string }

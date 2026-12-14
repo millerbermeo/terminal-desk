@@ -305,7 +305,7 @@ export function aligerarTurno(t: TurnoRemoto, maxBytes: number): TurnoRemoto {
     let saltar = herramientas - quedan
     const omitidos = saltar
     const bloques = t.bloques.filter((b) => !(b.t === 'herramienta' && saltar-- > 0)).map((b) => (b.t === 'herramienta' && b.resultado && b.resultado.length > 300 ? { ...b, resultado: recortar(b.resultado, 300) } : b))
-    r = { ...r, bloques: omitidos > 0 ? [{ t: 'aviso', texto: `${omitidos} pasos anteriores no se muestran en el celular (la conversación es muy larga).` }, ...bloques] : bloques }
+    r = { ...r, bloques: omitidos > 0 ? [{ t: 'aviso', texto: `${omitidos} pasos anteriores no se muestran aquí (la conversación es muy larga).` }, ...bloques] : bloques }
   }
   for (let max = 8000; pesoTurno(r) > maxBytes && max >= 500; max = Math.floor(max / 2))
     r = { ...r, prompt: recortar(r.prompt, max), parcial: recortar(r.parcial, max), bloques: r.bloques.map((b) => (b.t === 'texto' || b.t === 'aviso' ? { ...b, texto: recortar(b.texto, max) } : b.t === 'solicitud' ? { ...b, contenido: recortar(b.contenido, max) } : b)) }

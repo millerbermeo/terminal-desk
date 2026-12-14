@@ -128,11 +128,20 @@
 .cr .cr-qr { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .cr .cr-qr img { background: #fff; border-radius: 12px; padding: 8px; image-rendering: pixelated; }
 .cr .cr-codigo { width: 100%; font-size: 11px; resize: none; margin: 6px 0; }
-.cr .cr-otro-pc { display: flex; flex-direction: column; gap: 6px; width: 100%; }
-.cr .cr-botones { display: flex; gap: 8px; flex-wrap: wrap; }
+.cr .cr-opciones { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; width: 100%; }
+.cr .cr-opciones li { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding-top: 12px; border-top: 1px solid var(--borde); }
+.cr .cr-opciones button { margin-top: 4px; }
 .cr .cr-lista, .cr .cr-actividad { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .cr .cr-lista li { display: flex; align-items: center; gap: 10px; }
 .cr .cr-lista-datos { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+
+/* Controlar otro PC (components/ControlarPc.tsx): la app de control ocupa todo lo que queda bajo la barra. */
+.control-pc { flex: 1; min-width: 0; min-height: 0; flex-direction: column; isolation: isolate; /* la barra no queda por encima de los modales */ }
+.control-pc-barra { display: flex; align-items: center; gap: 10px; flex: none; }
+.control-pc-barra h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.control-pc-hueco { position: relative; flex: 1; min-height: 0; display: flex; }
+.control-pc-hueco webview { flex: 1; min-width: 0; }
+.control-pc-hueco > .spinner { position: absolute; top: 50%; left: 50%; }
 
 /* Acceso del Asistente (components/AccesoEquipo.tsx) */
 .ae .ae-icono { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--fondo-elevado, rgba(255,255,255,.06)); }

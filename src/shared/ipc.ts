@@ -1,4 +1,5 @@
 import type { AccionIa, ClienteMcpExterno, EstadoMcpExterno } from './control-app'
+import type { EstadoControlPc } from './control-pc'
 import type { AvisoExterno, EstadoRemoto, NombreOperacionRemoto, OperacionesRemoto } from './remoto'
 import type { NombreOperacionAcceso, OperacionesAcceso } from './acceso-equipo'
 import type { AvisoEnVivo, InstantaneaEnVivo } from './core/en-vivo'
@@ -127,6 +128,10 @@ export const Canales = {
   notasOperar: 'notas:operar',
   /** Control desde el celular: panel de vinculación (QR), celulares vinculados y actividad. */
   remotoOperar: 'remoto:operar',
+  /** «Controlar otro PC»: si se puede mostrar la app de control (interfaz) y lo que pide ella desde su `<webview>` (`preload/control-pc.ts`). */
+  controlPcEstado: 'control-pc:estado',
+  controlPcInicial: 'control-pc:inicial',
+  controlPcGuardarVinculos: 'control-pc:guardar-vinculos',
   /** «Acceso al equipo» del Asistente: carpetas permitidas, aislamiento de comandos y respaldos. */
   accesoOperar: 'acceso:operar',
   /** main → interfaz: cambió el estado del control remoto. */
@@ -590,6 +595,10 @@ export interface ApiCentro {
   remoto: {
     operar<K extends NombreOperacionRemoto>(op: K, entrada: OperacionesRemoto[K]['entrada']): Promise<OperacionesRemoto[K]['salida']>
     onEstado(cb: (e: EstadoRemoto) => void): () => void
+  }
+  /** «Controlar otro PC»: manejar otro Odesk de la cuenta desde esta ventana. */
+  controlPc: {
+    estado(): Promise<EstadoControlPc>
   }
   /** Hasta dónde llega el Asistente fuera del proyecto (carpetas con escritura, Bash aislado, copias de respaldo). */
   acceso: {

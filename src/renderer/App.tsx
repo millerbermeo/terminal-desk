@@ -52,6 +52,7 @@ const Documentacion = lazy(() => import('./components/Documentacion').then((m) =
 const ConfigProyectos = lazy(() => import('./components/ConfigProyectos').then((m) => ({ default: m.ConfigProyectos })))
 const ConfigAgentes = lazy(() => import('./components/ConfigAgentes').then((m) => ({ default: m.ConfigAgentes })))
 const AccesoEquipo = lazy(() => import('./components/AccesoEquipo').then((m) => ({ default: m.AccesoEquipo })))
+const ControlarPc = lazy(() => import('./components/ControlarPc').then((m) => ({ default: m.ControlarPc })))
 const ControlRemoto = lazy(() => import('./components/ControlRemoto').then((m) => ({ default: m.ControlRemoto })))
 const GitHubCuenta = lazy(() => import('./components/GitHubCuenta').then((m) => ({ default: m.GitHubCuenta })))
 const ConfigProveedores = lazy(() => import('./components/ConfigProveedores').then((m) => ({ default: m.ConfigProveedores })))
@@ -170,6 +171,9 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
   const [vista, setVista] = useState<Vista>('inicio')
   const [guiaAbierta, setGuiaAbierta] = useState(false)
   if (vista === 'guia' && !guiaAbierta) setGuiaAbierta(true)
+  // Igual que la guía: se monta la primera vez que se abre y luego solo se oculta (no se corta lo que se hace en el otro PC).
+  const [controlPcAbierto, setControlPcAbierto] = useState(false)
+  if (vista === 'controlar-pc' && !controlPcAbierto) setControlPcAbierto(true)
   const solicitudes = useSolicitudes()
   useEffect(() => escucharSolicitudes(), [])
   useEffect(() => atenderDecodificacionesRemotas(), [])
@@ -1090,6 +1094,11 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
       {vista === 'atajos' && (
         <Suspense fallback={null}>
           <Atajos />
+        </Suspense>
+      )}
+      {controlPcAbierto && (
+        <Suspense fallback={null}>
+          <ControlarPc visible={vista === 'controlar-pc'} />
         </Suspense>
       )}
       {guiaAbierta && (

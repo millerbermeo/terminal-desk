@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { direccionControlWeb, enlaceControlWeb, type EstadoRemoto } from '@shared/remoto'
+import { tipoControlador } from '@shared/control-pc'
 import { IconoCelular } from './Iconos'
 
 const mensajeDe = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -13,7 +14,8 @@ const relativa = (iso: string | number): string => {
 }
 
 /**
- * «Control desde el celular»: activar el control remoto, vincular celulares con un QR de un solo uso y revocarlos.
+ * «Control desde el celular»: activar el control remoto, vincular con un código de un solo uso (el celular escanea el QR; otro PC usa el
+ * enlace en su navegador o pega el código en «Controlar otro PC» de su Odesk) y revocar lo vinculado.
  * Toda la lógica y la seguridad viven en main (`remoto/servicio.ts`); aquí solo se muestra el estado.
  */
 export function ControlRemoto() {
@@ -64,7 +66,7 @@ export function ControlRemoto() {
         <span className="cr-icono"><IconoCelular /></span>
         <div className="gc-cab-datos">
           <h2>Control desde el celular</h2>
-          <p className="vc-nota">Maneja este equipo y su Asistente desde la app móvil de Odesk. Todo va cifrado de extremo a extremo.</p>
+          <p className="vc-nota">Maneja este equipo y su Asistente desde la app móvil, desde un navegador o desde el Odesk de otro PC. Todo va cifrado de extremo a extremo.</p>
         </div>
         <span className="ag-espacio" />
         <label className="cr-interruptor">
@@ -99,31 +101,32 @@ export function ControlRemoto() {
               <div className="cr-qr">
                 <img src={estado.qr.imagen} alt="Código QR de vinculación" width={240} height={240} data-testid="remoto-qr" />
                 <p className="vc-nota">
-                  Abre la app Odesk en el celular (con esta misma cuenta) → <b>Vincular equipo</b> y escanea el código. Caduca en{' '}
-                  {Math.floor(restante / 60)}:{String(restante % 60).padStart(2, '0')} y sirve una sola vez.
+                  Elige desde dónde. Con esta misma cuenta; caduca en {Math.floor(restante / 60)}:{String(restante % 60).padStart(2, '0')} y sirve una sola vez.
                 </p>
-                <div className="cr-otro-pc" data-testid="remoto-otro-pc">
-                  <p className="vc-nota">
-                    <b>Desde otro PC</b>: abre el enlace en su navegador
-                    {direccionControlWeb(estado.qr.texto) ? (
-                      <>
-                        {' '}
-                        (o entra en <span className="mono">{direccionControlWeb(estado.qr.texto)}</span> y pega el código)
-                      </>
-                    ) : null}
-                    , inicia sesión con esta cuenta y listo.
-                  </p>
-                  <div className="cr-botones">
-                    {enlaceControlWeb(estado.qr.texto) && (
-                      <button className="primario" onClick={() => copiar('enlace', enlaceControlWeb(estado.qr!.texto)!)} data-testid="remoto-copiar-enlace">
-                        {copiado === 'enlace' ? 'Copiado ✓' : 'Copiar enlace'}
-                      </button>
-                    )}
-                    <button onClick={() => copiar('codigo', estado.qr!.texto)} data-testid="remoto-copiar-codigo">
+                <ul className="cr-opciones">
+                  <li>
+                    <b>Celular</b>
+                    <p className="vc-nota">En la app Odesk → «Vincular equipo», escanea el código QR.</p>
+                  </li>
+                  <li data-testid="remoto-otro-odesk">
+                    <b>Odesk de otro PC</b>
+                    <p className="vc-nota">En su Odesk → «Controlar otro PC» → «Vincular otro equipo», pega el código.</p>
+                    <button className="primario" onClick={() => copiar('codigo', estado.qr!.texto)} data-testid="remoto-copiar-codigo">
                       {copiado === 'codigo' ? 'Copiado ✓' : 'Copiar código'}
                     </button>
-                  </div>
-                </div>
+                  </li>
+                  {enlaceControlWeb(estado.qr.texto) && (
+                    <li data-testid="remoto-otro-pc">
+                      <b>Navegador de otro PC</b>
+                      <p className="vc-nota">
+                        Sin instalar nada: abre el enlace e inicia sesión (o entra en <span className="mono">{direccionControlWeb(estado.qr.texto)}</span> y pega el código).
+                      </p>
+                      <button onClick={() => copiar('enlace', enlaceControlWeb(estado.qr!.texto)!)} data-testid="remoto-copiar-enlace">
+                        {copiado === 'enlace' ? 'Copiado ✓' : 'Copiar enlace'}
+                      </button>
+                    </li>
+                  )}
+                </ul>
                 <details>
                   <summary>Ver el código</summary>
                   <textarea readOnly className="cr-codigo mono" value={estado.qr.texto} data-testid="remoto-codigo" rows={3} />
@@ -132,7 +135,7 @@ export function ControlRemoto() {
               </div>
             ) : (
               <>
-                <p className="vc-nota">Genera un código QR y escanéalo con la app, o copia el enlace para manejar este equipo desde el navegador de otro PC. Lo vinculado queda autorizado solo para este equipo.</p>
+                <p className="vc-nota">Genera un código y úsalo en el celular, en el Odesk de otro PC o en su navegador. Lo vinculado queda autorizado solo para este equipo.</p>
                 <button className="primario" disabled={ocupado} onClick={() => void operar(() => window.api.remoto.operar('nuevoQr', {}))} data-testid="remoto-nuevo-qr">
                   {ocupado ? <span className="spinner" /> : 'Mostrar código QR'}
                 </button>
@@ -143,11 +146,11 @@ export function ControlRemoto() {
 
         <section className="cfg-grupo gc-tarjeta">
           <div className="cfg-grupo-cab">
-            <h3>Celulares vinculados</h3>
+            <h3>Dispositivos vinculados</h3>
           </div>
           <div className="gc-cuerpo">
             {estado.vinculos.length === 0 ? (
-              <p className="vc-nota gc-vacio">Ningún celular vinculado todavía.</p>
+              <p className="vc-nota gc-vacio">Ningún dispositivo vinculado todavía.</p>
             ) : (
               <ul className="cr-lista" data-testid="remoto-vinculos">
                 {estado.vinculos.map((v) => (
@@ -156,7 +159,7 @@ export function ControlRemoto() {
                     <div className="cr-lista-datos">
                       <b>{v.nombre}</b>
                       <span className="vc-nota">
-                        {v.plataforma ?? 'celular'} · {v.enLinea ? 'conectado' : `usado ${relativa(v.ultimoUso)}`}
+                        {tipoControlador(v.plataforma)} · {v.enLinea ? 'conectado' : `usado ${relativa(v.ultimoUso)}`}
                       </span>
                     </div>
                     <button className="peligro" disabled={ocupado} onClick={() => void operar(() => window.api.remoto.operar('revocar', { vinculoId: v.id }))}>
@@ -175,7 +178,7 @@ export function ControlRemoto() {
           </div>
           <div className="gc-cuerpo">
             {estado.actividad.length === 0 ? (
-              <p className="vc-nota gc-vacio">Aquí verás lo que se haga desde un celular.</p>
+              <p className="vc-nota gc-vacio">Aquí verás lo que se haga desde un celular u otro PC.</p>
             ) : (
               <ul className="cr-actividad" data-testid="remoto-actividad">
                 {estado.actividad.map((a, i) => (
@@ -185,7 +188,7 @@ export function ControlRemoto() {
                 ))}
               </ul>
             )}
-            <p className="vc-nota">Cada aprobación desde el celular pide la contraseña de este equipo. Tras 5 intentos fallidos se bloquea 5 minutos.</p>
+            <p className="vc-nota">Cada aprobación desde fuera pide la contraseña de este equipo. Tras 5 intentos fallidos se bloquea 5 minutos.</p>
           </div>
         </section>
       </div>

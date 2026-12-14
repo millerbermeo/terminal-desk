@@ -83,6 +83,8 @@ import { credencialesDe, ejecutarOperacionCredenciales } from './credenciales'
 import { fijarAjustes, leerAjustes } from './ajustes'
 import { toDataURL as qrADataUrl } from 'qrcode'
 import { ServicioRemoto } from './remoto/servicio'
+import { carpetaControlPc, ServicioControlPc } from './remoto/control-pc'
+import { VistaControlPc } from './remoto/control-pc-vista'
 import { ServicioAcceso, ejecutarOperacionAcceso } from './acceso-equipo'
 import { busAsistente } from './remoto/bus'
 import { EspejoCelular } from './remoto/espejo'
@@ -481,9 +483,11 @@ function crearVentana(opciones: { token?: string; x?: number; y?: number; titulo
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
+      sandbox: true,
+      webviewTag: esPrincipal // solo para «Controlar otro PC»: `VistaControlPc` rechaza cualquier otro `<webview>`
     }
   })
+  if (esPrincipal) controlPc.permitirEn(win)
   const wcId = win.webContents.id
 
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -817,6 +821,22 @@ const servicioRemoto = new ServicioRemoto({
   // Los mismos servicios que atienden a la interfaz: el celular hace lo mismo que esta ventana (política en `@shared/remoto-modulos`).
   modulos: (modulo, op, entrada) => modulosRemotos(modulo, op, entrada)
 })
+/** Lo contrario: controlar otro Odesk de la cuenta desde esta ventana («Controlar otro PC»). Ver `remoto/control-pc.ts`. */
+const controlPc = new VistaControlPc(
+  new ServicioControlPc({
+    archivo: join(DIR, 'control-pc.json'),
+    cifrador: cifradorDelSistema(),
+    carpeta: carpetaControlPc({ empaquetada: app.isPackaged, recursos: process.resourcesPath, rutaApp: app.getAppPath() }),
+    servidor: { url: () => servidor.url, token: () => servidor.tokenActual(), estado: () => servidor.estado() },
+    equipo: async () => {
+      const yo = await equipos.equipo()
+      return { id: yo.id, nombre: yo.nombre }
+    },
+    plataforma: process.platform,
+    version: app.getVersion()
+  }),
+  join(__dirname, '../preload/control-pc.js')
+)
 ganchoRemoto.emitir = (canal, datos) => servicioRemoto.emitirModulo(canal, datos)
 // Dictado: el del escritorio llega ya en PCM; el del celular llega comprimido y lo decodifica la ventana principal (Web Audio).
 const decodificadorVoz = new DecodificadorPorVentana((id, audio) => {
@@ -1033,6 +1053,7 @@ async function dejarPerfilDe(id: string, antesDeMover?: () => Promise<unknown>):
     })
     if (r !== 'cambiado') return r
     await session.fromPartition('persist:navegador').clearStorageData().catch(() => undefined)
+    await controlPc.borrarDatos().catch(() => undefined)
     await session.defaultSession.clearStorageData({ storages: ['localstorage', 'indexdb'] }).catch(() => undefined)
     return r
   } catch (err) {
@@ -1269,6 +1290,7 @@ function registrarIpc(): void {
       return { ok: false, mensaje: (err as Error).message || 'No se pudo completar.' }
     }
   })
+  controlPc.registrarIpc()
   ipcMain.handle(Canales.accesoOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionAcceso(servicioAcceso, { elegirCarpeta: elegirCarpetaAcceso }, op, entrada))
   ipcMain.handle(Canales.equiposOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionEquipos(equipos, depsEquipos, op, entrada))
   ipcMain.handle(Canales.chromeOperar, (_e, op: NombreOperacionChrome, entrada: unknown) =>
