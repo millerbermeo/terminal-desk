@@ -218,6 +218,8 @@ La app móvil compilada para web la sirve el API en `https://<tu-servidor>/contr
   controlado puede ser cualquiera que ya tenga «Control desde el celular». No hay que publicar nada en el servidor.
 - **Usarla**: en el PC a manejar, «Control desde el celular» → activar → «Mostrar código QR» → «Copiar código». En el otro,
   «Controlar otro PC» → «Vincular otro equipo» → pegar el código. Misma cuenta en los dos.
+- **Una ventana por PC**: el icono ↗ junto a cada PC vinculado lo abre en su propia ventana, para manejar varios a la vez. Para esto sí
+  hace falta el API actualizado en el servidor (sin él, Odesk lo avisa y no abre la segunda). Al cerrar la ventana principal se cierran todas.
 - **Antes de compilar instaladores**, si cambió la app móvil: `pnpm control:web` (compila el móvil y lo copia a `control-web/`) y
   sube `control-web/` con este repositorio.
 

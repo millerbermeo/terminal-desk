@@ -132,6 +132,10 @@ export const Canales = {
   controlPcEstado: 'control-pc:estado',
   controlPcInicial: 'control-pc:inicial',
   controlPcGuardarVinculos: 'control-pc:guardar-vinculos',
+  /** Cada PC remoto puede tener su propia ventana (una por PC): abrirla o traerla al frente, cerrar la suya, y main → app de control: qué cambió. */
+  controlPcAbrirVentana: 'control-pc:abrir-ventana',
+  controlPcCerrarVentana: 'control-pc:cerrar-ventana',
+  controlPcCambio: 'control-pc:cambio',
   /** «Acceso al equipo» del Asistente: carpetas permitidas, aislamiento de comandos y respaldos. */
   accesoOperar: 'acceso:operar',
   /** main → interfaz: cambió el estado del control remoto. */

@@ -1,37 +1,88 @@
 import { ipcMain, session, shell, type BrowserWindow, type IpcMainInvokeEvent, type Session, type WebContents } from 'electron'
 import { Canales } from '@shared/ipc'
-import { PARTICION_CONTROL_PC } from '@shared/control-pc'
+import { PARTICION_CONTROL_PC, type CambioControlPc } from '@shared/control-pc'
 import { teclasDeZoom } from '../zoom'
 import { esPaginaDeControl, esRutaControl, origenDe, servirArchivoControl, webviewPermitido, type ServicioControlPc } from './control-pc'
 
 /**
- * Parte de Electron de «Controlar otro PC»: el `<webview>` de la ventana principal con la app de control. Va en la misma ventana (no en
- * otra) y como `<webview>` (no como `WebContentsView`) para que los avisos y modales de Odesk se vean encima.
+ * Parte de Electron de «Controlar otro PC»: el `<webview>` con la app de control, en la ventana principal y en las ventanas dedicadas a un
+ * PC (una por PC: pedir la de uno que ya la tiene la trae al frente). Como `<webview>` (no como `WebContentsView`) para que los avisos y
+ * modales de Odesk se vean encima. Todas son del mismo controlador ante el servidor, que las distingue por la `instancia` de cada página.
  */
 export class VistaControlPc {
   private preparada = false
   /** Páginas de control montadas: las únicas que pueden pedir la sesión. */
   private readonly invitados = new Set<WebContents>()
+  /** PC → su ventana dedicada. */
+  private readonly ventanas = new Map<string, BrowserWindow>()
 
   constructor(
     private readonly servicio: ServicioControlPc,
-    private readonly preload: string
+    private readonly preload: string,
+    /** Crea la ventana de un PC (la interfaz de Odesk con solo la vista de control). */
+    private readonly crearVentana: (titulo: string) => BrowserWindow
   ) {}
 
-  /** Canal de la interfaz y los dos de la app de control. */
+  /** Canal de la interfaz y los de la app de control. */
   registrarIpc(): void {
-    ipcMain.handle(Canales.controlPcEstado, () => {
+    ipcMain.handle(Canales.controlPcEstado, (e) => {
       this.prepararSesion()
-      return this.servicio.estado()
+      return this.servicio.estado(this.equipoDe(e.sender))
     })
     ipcMain.handle(Canales.controlPcInicial, (e) => {
       this.exigirInvitado(e)
-      return this.servicio.inicial()
+      const propia = this.equipoDe(e.sender.hostWebContents)
+      return this.servicio.inicial({ ...(propia ? { propia } : {}), abiertas: () => [...this.ventanas.keys()] })
     })
-    ipcMain.handle(Canales.controlPcGuardarVinculos, (e, valor: unknown) => {
+    ipcMain.handle(Canales.controlPcGuardarVinculos, async (e, valor: unknown) => {
       this.exigirInvitado(e)
-      return this.servicio.guardarVinculos(valor)
+      if (await this.servicio.guardarVinculos(valor)) this.avisar({ vinculos: valor as string | null }, e.sender)
     })
+    ipcMain.handle(Canales.controlPcAbrirVentana, (e, equipoId: unknown) => {
+      this.exigirInvitado(e)
+      this.abrirVentana(equipoId)
+    })
+    ipcMain.handle(Canales.controlPcCerrarVentana, (e) => {
+      this.exigirInvitado(e)
+      const propia = this.equipoDe(e.sender.hostWebContents)
+      if (propia) this.ventanas.get(propia)?.close()
+    })
+  }
+
+  /** PC al que está dedicada la ventana con esa interfaz (`undefined`: la principal). */
+  private equipoDe(interfaz: WebContents | null): string | undefined {
+    for (const [id, win] of this.ventanas) if (!win.isDestroyed() && win.webContents === interfaz) return id
+    return undefined
+  }
+
+  private abrirVentana(equipoId: unknown): void {
+    const equipo = this.servicio.vinculado(equipoId)
+    if (!equipo) throw new Error('Ese PC no está vinculado')
+    const id = equipoId as string
+    const abierta = this.ventanas.get(id)
+    if (abierta && !abierta.isDestroyed()) {
+      if (abierta.isMinimized()) abierta.restore()
+      abierta.show()
+      return abierta.focus()
+    }
+    const win = this.crearVentana(`${equipo.nombre} · Odesk Code`)
+    this.ventanas.set(id, win)
+    this.permitirEn(win)
+    win.on('closed', () => {
+      if (this.ventanas.get(id) !== win) return
+      this.ventanas.delete(id)
+      this.avisar({ ventanas: [...this.ventanas.keys()] })
+    })
+    this.avisar({ ventanas: [...this.ventanas.keys()] })
+  }
+
+  /** Sin sesión o con otra cuenta, las ventanas de los PCs no pueden seguir abiertas. */
+  cerrarVentanas(): void {
+    for (const win of [...this.ventanas.values()]) if (!win.isDestroyed()) win.destroy()
+  }
+
+  private avisar(cambio: CambioControlPc, menos?: WebContents): void {
+    for (const wc of this.invitados) if (wc !== menos && !wc.isDestroyed() && esPaginaDeControl(wc.getURL(), this.servicio.servidor)) wc.send(Canales.controlPcCambio, cambio)
   }
 
   /** Solo la página de control, en su marco principal y en el origen del servidor. */
@@ -61,7 +112,7 @@ export class VistaControlPc {
     return new Response(req.method === 'HEAD' ? null : (r.cuerpo ?? null), { status: r.estado, headers: r.cabeceras })
   }
 
-  /** La ventana principal puede montar ese `<webview>` y ningún otro, con los permisos que se fijan aquí (no los que pida la interfaz). */
+  /** Esa ventana (la principal o la de un PC) puede montar ese `<webview>` y ningún otro, con los permisos que se fijan aquí (no los que pida la interfaz). */
   permitirEn(win: BrowserWindow): void {
     const wc = win.webContents
     wc.on('will-attach-webview', (evento, preferencias, params) => {

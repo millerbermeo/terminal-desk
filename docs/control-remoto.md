@@ -27,14 +27,25 @@ La misma app móvil, compilada para web (`terminal-desk-mobile`: `pnpm build:web
 
 ## Desde el Odesk de otro PC («Controlar otro PC»)
 
-Un Odesk Code de escritorio maneja otro de la misma cuenta sin navegador: barra lateral → Herramientas → **Controlar otro PC**. Es la misma app de control, dentro de la ventana principal. Para el PC controlado es un controlador más: mismo protocolo, cifrado, permisos y contraseña.
+Un Odesk Code de escritorio maneja otro de la misma cuenta sin navegador: barra lateral → Herramientas → **Controlar otro PC**. Es la misma app de control, dentro de la ventana principal o en una ventana propia por PC (abajo). Para el PC controlado es un controlador más: mismo protocolo, cifrado, permisos y contraseña.
 
 - **Vincular**: en el PC a controlar, panel «Control desde el celular» → «Mostrar código QR» → «Copiar código»; en el otro, «Controlar otro PC» → «Vincular otro equipo» → pegar. El código del propio PC se rechaza y el propio PC no sale en la lista.
 - **Código de la pantalla**: `control-web/` (la compilación web del móvil, `pnpm control:web`) va dentro del instalador. `main/remoto/control-pc-vista.ts` la sirve en `<servidor>/control` **desde el disco** (`protocol.handle` en la partición `persist:control-pc`): mismo origen que el API (sin CORS), no depende de que el servidor tenga publicada esa versión, y el servidor no puede cambiar el código que maneja la clave privada. Las peticiones al API pasan a la red; a otros orígenes, 403.
-- **Sesión**: la de Odesk. Se la da main por un preload mínimo (`preload/control-pc.ts` → `window.odeskEscritorio`, solo `inicial` y `guardarVinculos`), que en la app web lee `lib/puente-escritorio.ts`. No hay login ni «Cerrar sesión» ahí dentro, y se presenta con el id y el nombre de este equipo: en «Dispositivos conectados» no aparece otra entrada.
+- **Sesión**: la de Odesk. Se la da main por un preload mínimo (`preload/control-pc.ts` → `window.odeskEscritorio`, `inicial`, `guardarVinculos` y lo de las ventanas: `abrirVentana`, `cerrarVentana`, `alCambiar`), que en la app web lee `lib/puente-escritorio.ts`. No hay login ni «Cerrar sesión» ahí dentro, y se presenta con el id y el nombre de este equipo: en «Dispositivos conectados» no aparece otra entrada.
 - **Claves**: identidad X25519 y PCs vinculados en `~/.odesk-agent/control-pc.json`, cifrados con `safeStorage` (personal de la cuenta). Sin llavero del sistema solo duran mientras Odesk esté abierto, y la barra lo avisa.
 - **Aislamiento**: es un `<webview>` (no una `WebContentsView`: los modales de Odesk tienen que verse encima). `will-attach-webview` rechaza cualquier otro y fija preload, sandbox y aislamiento. Solo navega dentro de `/control`, los enlaces externos van al navegador del sistema, y main comprueba página, marco y origen antes de dar la sesión. Permisos: micrófono (dictado) y copiar.
-- Sigue montada al cambiar de pantalla. Pruebas: `tests/control-pc.test.ts` y `pnpm build && pnpm e2e:control-pc` (API real y dos Odesk reales). `pnpm e2e:control-pc-herramientas` recorre además todas las herramientas, las pantallas, los cortes de red, el bloqueo por contraseña y el control en los dos sentidos (`SOLO=git,tareas` limita los bloques). Las dos usan una base Postgres temporal con todas las migraciones, que se borra al acabar.
+- Sigue montada al cambiar de pantalla. Pruebas: `tests/control-pc.test.ts` y `pnpm build && pnpm e2e:control-pc` (API real y dos Odesk reales). `pnpm e2e:control-pc-herramientas` recorre además todas las herramientas, las pantallas, los cortes de red, el bloqueo por contraseña y el control en los dos sentidos (`SOLO=git,tareas` limita los bloques). `pnpm e2e:control-pc-ventanas` abre tres Odesk y maneja dos PCs a la vez. Todas usan una base Postgres temporal con todas las migraciones, que se borra al acabar.
+
+### Una ventana por PC
+
+Cada PC vinculado se puede abrir en su propia ventana (icono ↗ en la lista, o en la cabecera de Inicio del PC): la principal sigue normal y se manejan varios a la vez, sin un número fijo (tope del servidor: 32 conexiones por equipo).
+
+- **Una por PC**: `VistaControlPc.ventanas` (PC → ventana). Pedir la de uno que ya la tiene la trae al frente, y en la lista sale «abierto en su ventana». Solo se abre la de un PC vinculado (`ServicioControlPc.vinculado`).
+- **Qué es**: la interfaz de Odesk con `?control-pc=1` (`renderer/main.tsx`: solo `ControlarPc`). Qué PC le toca lo sabe main por la ventana que pregunta, no por la dirección. Dentro, la app de control recibe `ventana.equipoId` y no ofrece cambiar de PC (`features/remoto/ventanas.ts` del móvil).
+- **Servidor**: todas usan el id de este equipo, así que cada página manda además una `instancia` en el `auth`. El relevo guarda una conexión por instancia y entrega cada sobre solo a las que han hablado con ese PC. Sin `instancia` (celulares, navegador y Odesk anteriores), una por dispositivo, como siempre. `listo` trae `multiventana: true`; con un servidor que no lo mande, la app avisa en vez de abrir la segunda (se quitarían la conexión una a otra).
+- **Dejar de mirar un PC**: la ventana manda `{t:'soltar', equipo}` al relevo, no `suscribir: false` al PC: para el PC todas son el mismo controlador y esa baja dejaría a otra ventana sin eventos. Cuando ya ninguna lo mira, el relevo le dice al PC que el controlador salió y volvió a entrar, y deja de mandarle eventos (vale para PCs con cualquier versión).
+- **Vínculos**: lo que guarda una ventana llega a las demás (`control-pc:cambio`), para que ninguna escriba después una lista vieja.
+- **Cierre**: al desvincular el PC desde su ventana, al cerrar la sesión o cambiar de cuenta, y al cerrar la ventana principal (que cierra Odesk entero).
 
 ## Conexión estable y reconexión automática
 

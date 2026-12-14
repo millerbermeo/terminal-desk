@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { EstadoSesion } from '@shared/sesion'
 import { Acceso } from './components/Acceso'
@@ -44,6 +44,16 @@ const parametros = new URLSearchParams(location.search)
 const token = parametros.get('ventana')
 // ?navegador=<id> => barra de direcciones de una ventana del navegador integrado
 const navegador = Number(parametros.get('navegador') ?? 0)
+// ?control-pc=1 => ventana dedicada a un PC remoto (main sabe a cuál): solo «Controlar otro PC», sin barra lateral
+const esControlPc = parametros.has('control-pc')
+const ControlarPc = lazy(() => import('./components/ControlarPc').then((m) => ({ default: m.ControlarPc })))
+const VentanaControlPc = () => (
+  <div className="app ventana-sola">
+    <Suspense fallback={<Cargando variante="pantalla" />}>
+      <ControlarPc visible />
+    </Suspense>
+  </div>
+)
 
 /** Ventana principal: sin sesión en el servidor solo se ve el acceso; con sesión, la app. */
 function Raiz() {
@@ -130,7 +140,7 @@ marcarSinGpu()
 void fuentesListas().then(() => {
   createRoot(document.getElementById('root')!).render(
     <>
-      <LimiteErrores zona="ventana">{navegador > 0 ? <VentanaNavegador id={navegador} /> : token ? <VentanaSeparada token={token} /> : <Raiz />}</LimiteErrores>
+      <LimiteErrores zona="ventana">{navegador > 0 ? <VentanaNavegador id={navegador} /> : token ? <VentanaSeparada token={token} /> : esControlPc ? <VentanaControlPc /> : <Raiz />}</LimiteErrores>
       <AnfitrionConfirmar />
       <IndicadorZoom />
     </>

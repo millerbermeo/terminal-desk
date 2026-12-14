@@ -105,8 +105,11 @@ describe('lo que recibe y guarda la app de control', () => {
       servidor: SERVIDOR,
       sesion: { token: 'tok', user: { id: 'u1', email: 'a@b.c' } },
       equipo: { id: 'equipo-propio-1', nombre: 'Portátil', plataforma: 'linux', version: '1.2.3' },
-      vinculos: null
+      vinculos: null,
+      ventana: null,
+      ventanas: []
     })
+    expect(await servicio().inicial({ propia: 'pc-de-casa', abiertas: () => ['pc-de-casa', 'pc-taller'] })).toMatchObject({ ventana: { equipoId: 'pc-de-casa' }, ventanas: ['pc-de-casa', 'pc-taller'] })
     await expect(servicio({ token: null }).inicial()).rejects.toThrow()
   })
 
@@ -119,6 +122,23 @@ describe('lo que recibe y guarda la app de control', () => {
     expect((await servicio().inicial()).vinculos).toBe(datos)
     await servicio().guardarVinculos(null)
     expect(existsSync(archivo)).toBe(false)
+  })
+
+  it('solo un PC vinculado puede tener ventana propia, y abre directamente su página', async () => {
+    const s = servicio()
+    expect(s.vinculado('pc-de-casa')).toBeUndefined() // aún no hay nada guardado
+    expect(await s.guardarVinculos(JSON.stringify({ state: { identidad: null, equipos: { 'pc-de-casa': { nombre: ' Casa ' }, 'pc-taller': {} } }, version: 0 }))).toBe(true)
+    expect(s.vinculado('pc-de-casa')).toEqual({ nombre: 'Casa' })
+    expect(s.vinculado('pc-taller')).toEqual({ nombre: 'Otro PC' })
+    for (const malo of ['otro-equipo', 'constructor', '__proto__', '../../auth/me', '', undefined, 5]) expect(s.vinculado(malo), String(malo)).toBeUndefined()
+    expect(await s.estado('pc-de-casa')).toEqual({ ok: true, url: `${SERVIDOR}/control/equipo/pc-de-casa`, persistente: true, equipo: { id: 'pc-de-casa', nombre: 'Casa' } })
+  })
+
+  it('dice si los vínculos cambiaron, para avisar a las demás ventanas solo entonces', async () => {
+    const s = servicio()
+    expect(await s.guardarVinculos('{"a":1}')).toBe(true)
+    expect(await s.guardarVinculos('{"a":1}')).toBe(false)
+    expect(await s.guardarVinculos(null)).toBe(true)
   })
 
   it('varias escrituras seguidas dejan la última', async () => {
@@ -146,7 +166,7 @@ describe('preload de la app de control', () => {
   const codigo = readFileSync(resolve(__dirname, '../src/preload/control-pc.ts'), 'utf8')
   it('usa los canales de main y no importa código compartido (un preload con sandbox no puede cargarlo)', () => {
     expect(codigo).toContain(`'${Canales.controlPcInicial}'`)
-    expect(codigo).toContain(`'${Canales.controlPcGuardarVinculos}'`)
+    for (const canal of [Canales.controlPcGuardarVinculos, Canales.controlPcAbrirVentana, Canales.controlPcCerrarVentana, Canales.controlPcCambio]) expect(codigo).toContain(`'${canal}'`)
     expect(codigo.match(/^import (?!type ).*$/gm)).toEqual(["import { contextBridge, ipcRenderer } from 'electron'"])
   })
 })

@@ -467,8 +467,9 @@ function cerrarDe(webContentsId: number): void {
   }
 }
 
-function crearVentana(opciones: { token?: string; x?: number; y?: number; titulo?: string; ancho?: number; alto?: number } = {}): BrowserWindow {
-  const esPrincipal = !opciones.token
+/** Sin `token` ni `controlPc`, la principal. `token`: terminales separadas. `controlPc`: un PC remoto (la abre `VistaControlPc`). */
+function crearVentana(opciones: { token?: string; controlPc?: boolean; x?: number; y?: number; titulo?: string; ancho?: number; alto?: number } = {}): BrowserWindow {
+  const esPrincipal = !opciones.token && !opciones.controlPc
   const win = new BrowserWindow({
     width: esPrincipal ? 1280 : (opciones.ancho ?? 1000),
     height: esPrincipal ? 800 : (opciones.alto ?? 700),
@@ -484,7 +485,7 @@ function crearVentana(opciones: { token?: string; x?: number; y?: number; titulo
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      webviewTag: esPrincipal // solo para «Controlar otro PC»: `VistaControlPc` rechaza cualquier otro `<webview>`
+      webviewTag: esPrincipal || !!opciones.controlPc // solo para «Controlar otro PC»: `VistaControlPc` rechaza cualquier otro `<webview>`
     }
   })
   if (esPrincipal) controlPc.permitirEn(win)
@@ -522,9 +523,9 @@ function crearVentana(opciones: { token?: string; x?: number; y?: number; titulo
     }
   })
 
-  const query = opciones.token ? { ventana: opciones.token } : undefined
+  const query: Record<string, string> | undefined = opciones.token ? { ventana: opciones.token } : opciones.controlPc ? { 'control-pc': '1' } : undefined
   if (process.env.ELECTRON_RENDERER_URL) {
-    void win.loadURL(process.env.ELECTRON_RENDERER_URL + (query ? `?ventana=${query.ventana}` : ''))
+    void win.loadURL(process.env.ELECTRON_RENDERER_URL + (query ? `?${new URLSearchParams(query)}` : ''))
   } else {
     void win.loadFile(join(__dirname, '../renderer/index.html'), query ? { query } : undefined)
   }
@@ -821,7 +822,7 @@ const servicioRemoto = new ServicioRemoto({
   // Los mismos servicios que atienden a la interfaz: el celular hace lo mismo que esta ventana (política en `@shared/remoto-modulos`).
   modulos: (modulo, op, entrada) => modulosRemotos(modulo, op, entrada)
 })
-/** Lo contrario: controlar otro Odesk de la cuenta desde esta ventana («Controlar otro PC»). Ver `remoto/control-pc.ts`. */
+/** Lo contrario: controlar otro Odesk de la cuenta desde esta ventana, o desde una propia por PC («Controlar otro PC»). Ver `remoto/control-pc.ts`. */
 const controlPc = new VistaControlPc(
   new ServicioControlPc({
     archivo: join(DIR, 'control-pc.json'),
@@ -835,7 +836,8 @@ const controlPc = new VistaControlPc(
     plataforma: process.platform,
     version: app.getVersion()
   }),
-  join(__dirname, '../preload/control-pc.js')
+  join(__dirname, '../preload/control-pc.js'),
+  (titulo) => crearVentana({ controlPc: true, titulo, ancho: 1200, alto: 800 })
 )
 ganchoRemoto.emitir = (canal, datos) => servicioRemoto.emitirModulo(canal, datos)
 // Dictado: el del escritorio llega ya en PCM; el del celular llega comprimido y lo decodifica la ventana principal (Web Audio).
@@ -1101,6 +1103,7 @@ async function conSesion(entrar: () => Promise<EstadoSesion>): Promise<Resultado
     return { ok: true, estado }
   }
   cambiandoCuenta = false
+  controlPc.cerrarVentanas() // las páginas abiertas llevan la sesión anterior
   await importarProyectosLocales().catch((err) => console.error('No se pudieron importar los proyectos locales:', err))
   await migrarLocalesAntiguos().catch((err) => console.error('No se pudieron subir los proyectos locales antiguos:', err))
   void nucleo.hidratarTodos()
@@ -1136,7 +1139,9 @@ async function operarCuenta(op: NombreOperacionCuenta, e: Record<string, unknown
     case 'cerrarTodas':
       detenerBucleCuenta()
       try {
-        return { ok: true as const, estado: await servidor.cerrarTodas() }
+        const estado = await servidor.cerrarTodas()
+        controlPc.cerrarVentanas()
+        return { ok: true as const, estado }
       } catch (err) {
         iniciarBucleCuenta() // no se cerró en ningún sitio: todo sigue como estaba
         return falloSesion(err)
@@ -1147,7 +1152,10 @@ async function operarCuenta(op: NombreOperacionCuenta, e: Record<string, unknown
       return conSesion(() => servidor.cambiarA(t('email')))
     case 'quitarCuenta': {
       const activa = (await servidor.cuentasGuardadas()).find((c) => c.email.toLowerCase() === t('email').toLowerCase())?.activa
-      if (activa) detenerBucleCuenta()
+      if (activa) {
+        detenerBucleCuenta()
+        controlPc.cerrarVentanas()
+      }
       await servidor.quitarGuardada(t('email'))
       return { ok: true as const }
     }
@@ -1322,6 +1330,7 @@ function registrarIpc(): void {
   })
   ipcMain.handle(Canales.sesionCerrar, () => {
     detenerBucleCuenta()
+    controlPc.cerrarVentanas()
     return servidor.cerrar()
   })
   ipcMain.handle(Canales.proyectosListar, () => leerProyectos())
@@ -1474,6 +1483,7 @@ app.whenReady().then(async () => {
     registro.registrar({ level: 'info', source: 'main', kind: 'app-inicio', message: `Odesk Code ${app.getVersion()} iniciado` })
   })
   servidor.alPerderSesion = () => {
+    controlPc.cerrarVentanas()
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(Canales.sesionPerdida)
   }
   // Con sesión ya iniciada, se baja el contexto (tablero, conversaciones) de los proyectos de este equipo.

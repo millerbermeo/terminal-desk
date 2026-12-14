@@ -11,6 +11,7 @@ const ERR_ABORTED = -3
  * «Controlar otro PC»: maneja otro Odesk de la misma cuenta desde esta ventana. Muestra la app de control (la del celular y el navegador,
  * incluida en la instalación) en un `<webview>` aislado; la sesión y las claves se las da main, esta interfaz no las ve
  * (`main/remoto/control-pc{,-vista}.ts`). Una vez abierta sigue montada al cambiar de pantalla: no se pierde lo que se estaba haciendo.
+ * También es todo el contenido de la ventana dedicada a un PC (`main.tsx`): entonces `estado.equipo` dice cuál.
  */
 export function ControlarPc({ visible }: { visible: boolean }) {
   const [estado, setEstado] = useState<EstadoControlPc | null>(null)
@@ -40,6 +41,10 @@ export function ControlarPc({ visible }: { visible: boolean }) {
   }, [intento])
 
   const url = estado?.ok ? estado.url : undefined
+  const equipo = estado?.ok ? estado.equipo : undefined
+  useEffect(() => {
+    if (equipo) document.title = `${equipo.nombre} · Odesk Code`
+  }, [equipo])
   useEffect(() => {
     const donde = hueco.current
     if (!url || !donde) return
@@ -77,7 +82,7 @@ export function ControlarPc({ visible }: { visible: boolean }) {
     <main className="control-pc" style={{ display: visible ? 'flex' : 'none' }} data-testid="control-pc">
       <header className="barra control-pc-barra">
         <IconoMonitor />
-        <h2>Controlar otro PC</h2>
+        <h2>{equipo ? equipo.nombre : 'Controlar otro PC'}</h2>
         <span className="ag-espacio" />
         {estado?.ok && !estado.persistente && (
           <span className="vc-nota" title="Este sistema no tiene un llavero seguro (gnome-keyring, kwallet…): la clave no se guarda en el disco.">

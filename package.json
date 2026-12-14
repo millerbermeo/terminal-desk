@@ -26,6 +26,7 @@
     "e2e:control-web": "node scripts/e2e/control-web.mjs",
     "e2e:control-pc": "node scripts/e2e/control-pc.mjs",
     "e2e:control-pc-herramientas": "node scripts/e2e/control-pc-herramientas.mjs",
+    "e2e:control-pc-ventanas": "node scripts/e2e/control-pc-ventanas.mjs",
     "e2e:compilaciones": "node scripts/e2e/compilaciones.mjs",
     "e2e:videos": "node scripts/e2e/videos.mjs",
     "e2e:terminal": "node scripts/e2e/terminal.mjs",

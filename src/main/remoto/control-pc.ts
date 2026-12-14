@@ -50,6 +50,9 @@ const TIPOS: Record<string, string> = {
   '.wav': 'audio/wav'
 }
 
+/** Id de equipo (el mismo formato que exige el API): va en la ruta de la página de control. */
+const ID_EQUIPO = /^[A-Za-z0-9._-]{8,64}$/
+
 /** Tope de lo que guarda la app de control (identidad + PCs vinculados). */
 const MAX_VINCULOS = 256 * 1024
 
@@ -129,26 +132,41 @@ export class ServicioControlPc {
     return this.d.carpeta
   }
 
-  async estado(): Promise<EstadoControlPc> {
+  /** `equipoId`: la ventana que pregunta está dedicada a ese PC y abre directamente su página. */
+  async estado(equipoId?: string): Promise<EstadoControlPc> {
     const servidor = this.servidor
     const origen = origenDe(servidor)
     if (!origen) return { ok: false, mensaje: 'La dirección del servidor no es válida.' }
     if (!servidorSeguro(servidor) && process.env.ODESK_PERMITIR_HTTP !== '1') return { ok: false, mensaje: `El servidor ${servidor} no usa https: no se envía tu sesión sin cifrar.` }
     if (!existsSync(join(this.d.carpeta, 'index.html'))) return { ok: false, mensaje: 'A esta instalación le falta la pantalla de control (carpeta «control-web»). Reinstala Odesk Code.' }
     if (!(await this.d.servidor.token())) return { ok: false, mensaje: 'Inicia sesión en Odesk para controlar otro PC.' }
-    return { ok: true, url: `${origen}${RUTA_CONTROL_WEB}/`, persistente: this.d.cifrador.disponible() }
+    const persistente = this.d.cifrador.disponible()
+    if (!equipoId) return { ok: true, url: `${origen}${RUTA_CONTROL_WEB}/`, persistente }
+    return { ok: true, url: `${origen}${RUTA_CONTROL_WEB}/equipo/${equipoId}`, persistente, equipo: { id: equipoId, nombre: this.vinculado(equipoId)?.nombre ?? 'Otro PC' } }
   }
 
   /** Lo que recibe la app de control. El token solo sale hacia ese `<webview>` (código de la instalación, CSP cerrada), nunca a la interfaz. */
-  async inicial(): Promise<DatosControlPc> {
+  async inicial(ventanas: { propia?: string; abiertas: () => string[] } = { abiertas: () => [] }): Promise<DatosControlPc> {
     if (!(await this.estado()).ok) throw new Error('No disponible')
     const [token, sesion, equipo] = await Promise.all([this.d.servidor.token(), this.d.servidor.estado(), this.d.equipo()])
     return {
       servidor: this.servidor,
       sesion: token && sesion.activa ? { token, user: { id: sesion.usuarioId ?? '', email: sesion.email ?? '' } } : null,
       equipo: { id: equipo.id, nombre: equipo.nombre, plataforma: this.d.plataforma, version: this.d.version },
-      vinculos: this.leerVinculos()
+      vinculos: this.leerVinculos(),
+      ventana: ventanas.propia ? { equipoId: ventanas.propia } : null,
+      ventanas: ventanas.abiertas()
     }
+  }
+
+  /** Ese PC, si este equipo lo tiene vinculado (los únicos que pueden tener ventana propia). */
+  vinculado(equipoId: unknown): { nombre: string } | undefined {
+    if (typeof equipoId !== 'string' || !ID_EQUIPO.test(equipoId)) return undefined
+    const guardado = JSON.parse(this.leerVinculos() ?? 'null') as { state?: { equipos?: Record<string, { nombre?: unknown }> } } | null
+    const equipos = guardado?.state?.equipos
+    if (!equipos || !Object.hasOwn(equipos, equipoId)) return undefined
+    const nombre = equipos[equipoId]?.nombre
+    return { nombre: typeof nombre === 'string' && nombre.trim() ? nombre.trim().slice(0, 120) : 'Otro PC' }
   }
 
   private leerVinculos(): string | null {
@@ -166,12 +184,13 @@ export class ServicioControlPc {
     return this.vinculos
   }
 
-  async guardarVinculos(valor: unknown): Promise<void> {
+  /** Devuelve si cambió algo (las demás ventanas tienen que enterarse). */
+  async guardarVinculos(valor: unknown): Promise<boolean> {
     if (valor !== null && (typeof valor !== 'string' || valor.length > MAX_VINCULOS)) throw new Error('Datos no válidos')
     if (typeof valor === 'string') JSON.parse(valor)
-    if (valor === this.leerVinculos()) return
+    if (valor === this.leerVinculos()) return false
     this.vinculos = valor
-    if (!this.d.cifrador.disponible()) return // sin llavero seguro, solo en memoria: la clave privada no se deja en claro en el disco
+    if (!this.d.cifrador.disponible()) return true // sin llavero seguro, solo en memoria: la clave privada no se deja en claro en el disco
     // En cola y con renombrado: un corte a mitad de la escritura dejaría el archivo a medias y se perderían los PCs vinculados.
     const turno = this.escrituras.then(async () => {
       if (valor === null) return void (await rm(this.d.archivo, { force: true }))
@@ -182,5 +201,6 @@ export class ServicioControlPc {
     })
     this.escrituras = turno.catch(() => undefined)
     await turno
+    return true
   }
 }
