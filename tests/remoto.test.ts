@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EventoAgente, SolicitudAgente } from '../src/shared/core/agente'
-import type { MensajeRemoto } from '../src/shared/remoto'
+import { VIGENCIAS_QR, type MensajeRemoto } from '../src/shared/remoto'
 import {
   FiltroRepeticion,
   abrirSobre,
@@ -318,13 +318,34 @@ describe('ServicioRemoto', () => {
     expect(m.servicio.estado().actividad[0]).toMatchObject({ controlador: 'Pixel', accion: 'Se vinculó' })
   })
 
-  it('caducado: rechaza el QR pasados 5 minutos', async () => {
+  it('el código dura lo que elige la persona; un valor que no está en la lista usa 30 minutos', async () => {
+    const ahora = Date.now()
+    m = montar({ ahora: () => ahora })
+    m.servicio.iniciar()
+    await m.servicio.activar(true)
+    for (const { minutos } of VIGENCIAS_QR) expect((await m.servicio.nuevoQr(minutos)).qr?.expira).toBe(ahora + minutos * 60_000)
+    for (const malo of [undefined, 0, -5, 7, 1e9, Infinity, NaN, '60', null, {}]) expect((await m.servicio.nuevoQr(malo)).qr?.expira).toBe(ahora + 30 * 60_000)
+  })
+
+  it('sigue valiendo justo antes de caducar', async () => {
     let ahora = Date.now()
     m = montar({ ahora: () => ahora })
     m.servicio.iniciar()
     await m.servicio.activar(true)
-    const e = await m.servicio.nuevoQr()
-    ahora += 5 * 60_000 + 1
+    const e = await m.servicio.nuevoQr(60)
+    ahora += 60 * 60_000 - 1
+    new CelularFalso(m).vincular(e.qr!.texto)
+    await esperar(20)
+    expect(m.conexion().enviados.at(-1)).toMatchObject({ t: 'vincular.res', ok: true })
+  })
+
+  it.each([5, 30, 240])('caducado: rechaza el QR pasados sus %i minutos', async (minutos) => {
+    let ahora = Date.now()
+    m = montar({ ahora: () => ahora })
+    m.servicio.iniciar()
+    await m.servicio.activar(true)
+    const e = await m.servicio.nuevoQr(minutos)
+    ahora += minutos * 60_000 + 1
     new CelularFalso(m).vincular(e.qr!.texto)
     await esperar(20)
     expect(m.conexion().enviados.at(-1)).toMatchObject({ ok: false, motivo: expect.stringContaining('caducó') })

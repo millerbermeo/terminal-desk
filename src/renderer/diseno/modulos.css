@@ -125,6 +125,8 @@
 .cr .cr-punto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--texto-tenue, #777); flex: none; }
 .cr .cr-punto.ok { background: #34c759; }
 .cr .cr-punto.aviso { background: #ff9f0a; }
+.cr .cr-vigencia { display: flex; align-items: center; gap: 10px; }
+.cr .cr-vigencia select { width: auto; }
 .cr .cr-qr { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .cr .cr-qr img { background: #fff; border-radius: 12px; padding: 8px; image-rendering: pixelated; }
 .cr .cr-codigo { width: 100%; font-size: 11px; resize: none; margin: 6px 0; }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { direccionControlWeb, enlaceControlWeb, type EstadoRemoto } from '@shared/remoto'
+import { direccionControlWeb, enlaceControlWeb, vigenciaQr, VIGENCIAS_QR, type EstadoRemoto } from '@shared/remoto'
 import { tipoControlador } from '@shared/control-pc'
 import { IconoCelular } from './Iconos'
 
@@ -13,6 +13,24 @@ const relativa = (iso: string | number): string => {
   return new Date(typeof iso === 'number' ? iso : Date.parse(iso)).toLocaleDateString()
 }
 
+const CLAVE_VIGENCIA = 'odesk.remoto.vigenciaQr'
+/** Lo último que eligió la persona en este equipo. */
+const vigenciaGuardada = (): number => {
+  try {
+    return vigenciaQr(Number(localStorage.getItem(CLAVE_VIGENCIA)))
+  } catch {
+    return vigenciaQr(undefined)
+  }
+}
+
+/** `4:05` o, desde una hora, `1:04:05`. */
+const cuentaAtras = (s: number): string => {
+  const dos = (n: number): string => String(n).padStart(2, '0')
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  return h ? `${h}:${dos(m)}:${dos(s % 60)}` : `${m}:${dos(s % 60)}`
+}
+
 /**
  * «Control desde el celular»: activar el control remoto, vincular con un código de un solo uso (el celular escanea el QR; otro PC usa el
  * enlace en su navegador o pega el código en «Controlar otro PC» de su Odesk) y revocar lo vinculado.
@@ -23,7 +41,17 @@ export function ControlRemoto() {
   const [error, setError] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const [copiado, setCopiado] = useState<'codigo' | 'enlace' | null>(null)
+  const [minutos, setMinutos] = useState(vigenciaGuardada)
   const [, setReloj] = useState(0)
+
+  const elegirVigencia = (valor: number) => {
+    setMinutos(valor)
+    try {
+      localStorage.setItem(CLAVE_VIGENCIA, String(valor))
+    } catch {
+      // sin almacenamiento: vale para esta vez
+    }
+  }
 
   useEffect(() => {
     void window.api.remoto.operar('estado', {}).then(setEstado, (e) => setError(mensajeDe(e)))
@@ -101,7 +129,7 @@ export function ControlRemoto() {
               <div className="cr-qr">
                 <img src={estado.qr.imagen} alt="Código QR de vinculación" width={240} height={240} data-testid="remoto-qr" />
                 <p className="vc-nota">
-                  Elige desde dónde. Con esta misma cuenta; caduca en {Math.floor(restante / 60)}:{String(restante % 60).padStart(2, '0')} y sirve una sola vez.
+                  Elige desde dónde. Con esta misma cuenta; caduca en <span data-testid="remoto-caduca">{cuentaAtras(restante)}</span> y sirve una sola vez.
                 </p>
                 <ul className="cr-opciones">
                   <li>
@@ -136,7 +164,16 @@ export function ControlRemoto() {
             ) : (
               <>
                 <p className="vc-nota">Genera un código y úsalo en el celular, en el Odesk de otro PC o en su navegador. Lo vinculado queda autorizado solo para este equipo.</p>
-                <button className="primario" disabled={ocupado} onClick={() => void operar(() => window.api.remoto.operar('nuevoQr', {}))} data-testid="remoto-nuevo-qr">
+                <label className="cr-vigencia">
+                  <span>El código vale durante</span>
+                  <select value={minutos} onChange={(e) => elegirVigencia(Number(e.target.value))} data-testid="remoto-vigencia">
+                    {VIGENCIAS_QR.map((v) => (
+                      <option key={v.minutos} value={v.minutos}>{v.etiqueta}</option>
+                    ))}
+                  </select>
+                </label>
+                <p className="vc-nota">Sirve una sola vez y solo con tu cuenta. Si cierras Odesk, deja de valer.</p>
+                <button className="primario" disabled={ocupado} onClick={() => void operar(() => window.api.remoto.operar('nuevoQr', { minutos }))} data-testid="remoto-nuevo-qr">
                   {ocupado ? <span className="spinner" /> : 'Mostrar código QR'}
                 </button>
               </>

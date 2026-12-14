@@ -22,7 +22,15 @@ await probar(async () => {
   const eCasa = await activarControl(casa)
   paso('activa el control y se conecta', Boolean(eCasa && idTienda))
   await irA(casa, 'Control desde el celular')
+  // Cuánto vale el código: 30 min si no se elige nada; lo elegido se aplica y se recuerda.
+  await hasta(() => casa.ventana.hay('remoto-vigencia'), 10000)
+  const porDefecto = await casa.ventana.valor('remoto-vigencia')
+  await casa.ventana.captura('panel-vigencia')
+  await casa.ventana.ev(`(() => { const s = document.querySelector('[data-testid="remoto-vigencia"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '60'); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
   await hasta(() => casa.ventana.pulsar('[data-testid="remoto-nuevo-qr"]'), 10000)
+  const queda = await hasta(() => casa.ventana.ev(`document.querySelector('[data-testid="remoto-caduca"]')?.textContent`), 10000)
+  const vence = ((await casa.remoto('estado')).qr.expira - Date.now()) / 60_000
+  paso('el código vale 30 min por defecto y se puede elegir 1 h', porDefecto === '30' && /^(1:00:00|59:\d\d)$/.test(queda) && vence > 58 && vence <= 60 && (await casa.ventana.ev(`localStorage.getItem('odesk.remoto.vigenciaQr')`)) === '60', `${porDefecto} «${queda}» ${vence}`)
   await hasta(() => casa.ventana.hay('[data-testid="remoto-codigo"]'), 10000)
   paso('el panel ofrece las tres formas: celular (QR), Odesk de otro PC y navegador', (await casa.ventana.hay('[data-testid="remoto-qr"]')) && (await casa.ventana.hay('[data-testid="remoto-otro-odesk"]')) && (await casa.ventana.hay('[data-testid="remoto-copiar-enlace"]')))
   await casa.ventana.captura('panel-casa')

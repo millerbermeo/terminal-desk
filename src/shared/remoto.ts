@@ -103,14 +103,24 @@ export interface EstadoRemoto {
 export interface OperacionesRemoto {
   estado: { entrada: Record<string, never>; salida: EstadoRemoto }
   activar: { entrada: { activo: boolean }; salida: EstadoRemoto }
-  nuevoQr: { entrada: Record<string, never>; salida: EstadoRemoto }
+  /** `minutos`: uno de `VIGENCIAS_QR` (cualquier otra cosa, el valor por defecto). */
+  nuevoQr: { entrada: { minutos?: number }; salida: EstadoRemoto }
   cancelarQr: { entrada: Record<string, never>; salida: EstadoRemoto }
   revocar: { entrada: { vinculoId: string }; salida: EstadoRemoto }
 }
 export type NombreOperacionRemoto = keyof OperacionesRemoto
 
-/** Vigencia del QR de vinculación. */
-export const VIGENCIA_QR_MS = 5 * 60_000
+/** Cuánto puede valer un código de vinculación (minutos). Siempre es de un solo uso, pide la misma cuenta y deja de valer al cerrar Odesk. */
+export const VIGENCIAS_QR: readonly { minutos: number; etiqueta: string }[] = [
+  { minutos: 5, etiqueta: '5 min' },
+  { minutos: 15, etiqueta: '15 min' },
+  { minutos: 30, etiqueta: '30 min' },
+  { minutos: 60, etiqueta: '1 h' },
+  { minutos: 240, etiqueta: '4 h' }
+]
+export const VIGENCIA_QR_MIN = 30
+/** Vigencia pedida, si es una de las permitidas; si no, la de por defecto. */
+export const vigenciaQr = (minutos: unknown): number => (VIGENCIAS_QR.some((v) => v.minutos === minutos) ? (minutos as number) : VIGENCIA_QR_MIN)
 /** Intentos de contraseña fallidos por celular antes de bloquear las aprobaciones un rato. */
 export const MAX_FALLOS_CONTRASENA = 5
 export const BLOQUEO_CONTRASENA_MS = 5 * 60_000

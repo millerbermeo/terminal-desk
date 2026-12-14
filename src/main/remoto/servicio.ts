@@ -21,7 +21,7 @@ import {
   DESBLOQUEO_TERMINALES_MS,
   HERRAMIENTAS_CON_DESBLOQUEO,
   METODOS_REMOTOS,
-  VIGENCIA_QR_MS,
+  vigenciaQr,
   type ActividadRemota,
   type CanalRemoto,
   type CodigoErrorRemoto,
@@ -174,7 +174,7 @@ function recortar(v: unknown, prof = 0): unknown {
 
 /**
  * Control remoto de este escritorio desde celulares vinculados. Apagado por defecto: la persona lo activa en el panel «Control
- * desde el celular» y vincula cada celular escaneando un QR (de un solo uso, caduca en 5 min).
+ * desde el celular» y vincula cada celular escaneando un QR (de un solo uso; caduca a los minutos elegidos, 30 por defecto).
  *
  * Seguridad:
  * - Solo se obedece a celulares autorizados AQUÍ (su clave pública, guardada cifrada con el llavero). Lo que diga el servidor no
@@ -336,14 +336,15 @@ export class ServicioRemoto {
     return this.cambio()
   }
 
-  async nuevoQr(): Promise<EstadoRemoto> {
+  /** Código de vinculación nuevo (el anterior deja de valer). `minutos`: lo que dura, de `VIGENCIAS_QR`. */
+  async nuevoQr(minutos?: unknown): Promise<EstadoRemoto> {
     if (!this.cargar().activo) await this.activar(true)
     if (this.estadoConexion !== 'conectado') throw new Error('Sin conexión con el servidor. Revisa tu conexión e inténtalo en unos segundos.')
     const e = await this.miEquipo()
     const vinculacionId = azar(12)
     const secreto = azar(32)
     const textoQr = codificarQr({ servidor: this.d.servidor.url(), equipoId: e.id, nombre: e.nombre, clavePublica: this.publica(), vinculacionId, secreto })
-    this.qr = { vinculacionId, secreto, expira: this.ahora() + VIGENCIA_QR_MS, texto: textoQr, imagen: await this.d.generarQr(textoQr) }
+    this.qr = { vinculacionId, secreto, expira: this.ahora() + vigenciaQr(minutos) * 60_000, texto: textoQr, imagen: await this.d.generarQr(textoQr) }
     return this.cambio()
   }
 

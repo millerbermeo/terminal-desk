@@ -206,8 +206,8 @@ La app móvil compilada para web la sirve el API en `https://<tu-servidor>/contr
   con el repo del API y reinicia la API en el servidor (`pm2 restart backend_odesk`). nginx no cambia: `/control` va por el
   `location /` que ya apunta a la API. Repite `pnpm web:control` cada vez que cambie la app móvil.
 - **Usarla**: en el PC que quieres manejar, Odesk Code → «Control desde el celular» → activar → «Mostrar código QR» →
-  «Copiar enlace». Ábrelo en el navegador del otro PC (te lo puedes mandar por el chat o por correo; caduca a los 5 min y
-  sirve una vez), entra con tu cuenta y queda vinculado. También vale abrir `https://<tu-servidor>/control` y pegar el código.
+  «Copiar enlace». Ábrelo en el navegador del otro PC (te lo puedes mandar por el chat o por correo; caduca a los minutos que
+  elijas antes de generarlo, 30 por defecto, y sirve una vez), entra con tu cuenta y queda vinculado. También vale abrir `https://<tu-servidor>/control` y pegar el código.
 - **PC compartido**: «Cerrar sesión» en la web borra la sesión, la clave y los PCs vinculados de ese navegador. Si lo dejaste
   abierto en un equipo ajeno, desvincúlalo desde el panel del PC.
 - Las acciones peligrosas piden la contraseña del PC igual que desde el celular. Sin avisos push en el navegador.

@@ -881,7 +881,7 @@ const modulosRemotos = crearModulosRemotos({
   },
   archivos: () => gestorArchivosRemoto,
   programadas: () => programadasRemoto,
-  remoto: { estado: () => servicioRemoto.estado(), revocar: (id) => servicioRemoto.revocar(id), nuevoQr: () => servicioRemoto.nuevoQr() },
+  remoto: { estado: () => servicioRemoto.estado(), revocar: (id) => servicioRemoto.revocar(id), nuevoQr: (minutos) => servicioRemoto.nuevoQr(minutos) },
   proyectos: {
     listar: () => leerProyectos(),
     validarRuta: (ruta) => validarRuta(ruta),
@@ -1268,7 +1268,7 @@ function registrarIpc(): void {
   ipcMain.handle(Canales.credencialesOperar, (_e, op: 'listar' | 'guardar' | 'eliminar', entrada: unknown) => ejecutarOperacionCredenciales(op, entrada as never))
   ipcMain.handle(Canales.chatOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionChat(servicioChat, op, entrada))
   ipcMain.handle(Canales.notasOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionNotas(servicioNotas, op, entrada))
-  ipcMain.handle(Canales.remotoOperar, async (_e, op: NombreOperacionRemoto, entrada: { activo?: unknown; vinculoId?: unknown }) => {
+  ipcMain.handle(Canales.remotoOperar, async (_e, op: NombreOperacionRemoto, entrada: { activo?: unknown; vinculoId?: unknown; minutos?: unknown }) => {
     try {
       const e = entrada ?? {}
       switch (op) {
@@ -1277,7 +1277,7 @@ function registrarIpc(): void {
         case 'activar':
           return { ok: true, valor: await servicioRemoto.activar(e.activo === true) }
         case 'nuevoQr':
-          return { ok: true, valor: await servicioRemoto.nuevoQr() }
+          return { ok: true, valor: await servicioRemoto.nuevoQr(e.minutos) }
         case 'cancelarQr':
           return { ok: true, valor: servicioRemoto.cancelarQr() }
         case 'revocar':

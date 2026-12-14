@@ -367,6 +367,18 @@ await probar(async () => {
     paso('las notas llegan a casa', Boolean(n), await ver())
   })
 
+  await bloque('codigo', async () => {
+    await irEquipo('remoto')
+    await web.pulsarTexto('4 h', true, 15000)
+    await dormir(500)
+    await web.captura('h-vigencia')
+    await web.pulsarTexto('Mostrar código', true)
+    await clave(CLAVE_PC, 4000)
+    const min = await hasta(async () => { const q = (await casa.remoto('estado')).qr; return q && (q.expira - Date.now()) / 60_000 }, 10000)
+    paso('generar desde aquí un código para otro dispositivo, con la duración elegida', min > 238 && min <= 240, `${min} ${await ver()}`)
+    await casa.remoto('cancelarQr')
+  })
+
   await bloque('descargas', async () => {
     const clip = join(RAIZ, 'clip.mp4')
     execFileSync(join(APP, 'node_modules', 'ffmpeg-static', 'ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=540x960:rate=30:duration=2', '-pix_fmt', 'yuv420p', clip])

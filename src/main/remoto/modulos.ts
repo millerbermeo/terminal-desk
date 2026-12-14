@@ -38,7 +38,7 @@ export interface DepsModulosRemotos {
   acceso: Operador
   archivos(): GestorArchivos | undefined
   programadas(): { operar(o: OperacionProgramadas): Promise<unknown> } | undefined
-  remoto: { estado(): EstadoRemoto; revocar(vinculoId: string): Promise<EstadoRemoto>; nuevoQr(): Promise<EstadoRemoto> }
+  remoto: { estado(): EstadoRemoto; revocar(vinculoId: string): Promise<EstadoRemoto>; nuevoQr(minutos?: unknown): Promise<EstadoRemoto> }
   proyectos: {
     listar(): Promise<unknown>
     validarRuta(ruta: string): Promise<unknown>
@@ -305,7 +305,7 @@ export function crearModulosRemotos(d: DepsModulosRemotos): (modulo: string, op:
     const sinQr = (x: EstadoRemoto) => ({ ...x, qr: undefined })
     if (op === 'estado') return sinQr(d.remoto.estado())
     if (op === 'revocar') return sinQr(await d.remoto.revocar(id(e.vinculoId)))
-    if (op === 'nuevoQr') return d.remoto.nuevoQr()
+    if (op === 'nuevoQr') return d.remoto.nuevoQr(e.minutos)
     throw new Error(`Operación desconocida: ${op}`)
   }
 
