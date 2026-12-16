@@ -3,12 +3,15 @@ import {
   disponibilidadMotor,
   enmascarar,
   estimarDuracion,
+  estimarTareas,
   gradleSugerido,
   matrizMotores,
   motivoConfigInvalida,
   motorPreferido,
   perfilEnmascarado,
+  porcentaje,
   progreso,
+  restanteMs,
   rutaArtefacto,
   taparValores,
   type Compilacion,
@@ -115,12 +118,45 @@ describe('tiempo estimado y progreso', () => {
     expect(estimarDuracion(h, h[0]!.config)).toBe(200)
     expect(estimarDuracion(h, { ...h[0]!.config, motor: 'gradle' })).toBeUndefined()
   })
-  it('progreso por fases y por tiempo', () => {
+  // EAS local: preparar 4 · dependencias 14 · prebuild 8 · firma 3 · compilar 64 · empaquetar 7 (antes de compilar = 29 %).
+  it('progreso por fases con peso y por tiempo estimado (sin pasar del final de la fase)', () => {
     const c = comp('1', {}, { estado: 'compilando', fase: 'compilar', inicio: 0, estimadoMs: 1000 })
-    expect(progreso(c, 100)).toBeCloseTo(4 / 6)
-    expect(progreso(c, 950)).toBeCloseTo(5 / 6)
+    expect(progreso(c, 100)).toBeCloseTo(0.29 + 0.64 * 0.5) // registro sin inicio de fase: la mitad de la fase
+    expect(progreso(c, 950)).toBeCloseTo(0.29 + 0.64 * 0.95)
     expect(progreso({ ...c, estado: 'en-cola' }, 0)).toBe(0)
     expect(progreso({ ...c, estado: 'exito' }, 0)).toBe(1)
+  })
+  it('dentro de «Compilar» manda el número de pasos de Gradle contra la compilación anterior', () => {
+    const c = comp('1', {}, { estado: 'compilando', fase: 'compilar', inicio: 0, inicioFase: 0, tareas: 200, tareasEstimadas: 400 })
+    expect(progreso(c, 1)).toBeCloseTo(0.29 + 0.64 * 0.5)
+    expect(progreso({ ...c, tareas: 900 }, 1)).toBeCloseTo(0.29 + 0.64 * 0.97) // más pasos que la anterior: no llega al final
+    const sinHistorial = progreso({ ...c, tareasEstimadas: undefined, tareas: 450 }, 1)
+    expect(sinHistorial).toBeGreaterThan(0.29 + 0.64 * 0.5)
+    expect(sinHistorial).toBeLessThan(0.29 + 0.64 * 0.92)
+  })
+  it('sin otra señal avanza con el tiempo dentro de la fase y nunca la pasa; lo fallido se mide a su hora de fin', () => {
+    const c = comp('1', {}, { estado: 'compilando', fase: 'dependencias', inicio: 0, inicioFase: 0 })
+    const a = progreso(c, 30_000)
+    const b = progreso(c, 90_000)
+    expect(a).toBeGreaterThan(0.04)
+    expect(b).toBeGreaterThan(a)
+    expect(progreso(c, 1e9)).toBeLessThanOrEqual(0.04 + 0.14 * 0.9 + 1e-9)
+    expect(progreso({ ...c, estado: 'error', fin: 90_000 }, 1e9)).toBeCloseTo(b)
+  })
+  it('EAS nube: la descarga real cuenta en su fase y nada llega al 100 % antes de terminar', () => {
+    const c = comp('1', { motor: 'eas-nube' }, { estado: 'compilando', fase: 'descargar', inicio: 0, inicioFase: 0, descarga: 0.5 })
+    expect(progreso(c, 1)).toBeCloseTo(0.9 + 0.1 * 0.5)
+    expect(progreso({ ...c, descarga: 1 }, 1)).toBe(0.99)
+    expect(porcentaje(0.994)).toBe(99)
+  })
+  it('pasos estimados: mediana de las parecidas con éxito (misma variante) y tiempo restante', () => {
+    const h = [comp('1', {}, { tareas: 400 }), comp('2', {}, { tareas: 420 }), comp('3', {}, { tareas: 500 }), comp('4', { variante: 'debug' }, { tareas: 10 }), comp('5', {}, { estado: 'error', tareas: 1 })]
+    expect(estimarTareas(h, h[0]!.config)).toBe(420)
+    expect(estimarTareas(h, { ...h[0]!.config, variante: 'debug' })).toBe(10)
+    expect(estimarTareas(h, { ...h[0]!.config, motor: 'gradle' })).toBeUndefined()
+    expect(restanteMs({ estado: 'compilando', inicio: 0, estimadoMs: 60_000 }, 20_000)).toBe(40_000)
+    expect(restanteMs({ estado: 'compilando', inicio: 0, estimadoMs: 60_000 }, 59_000)).toBeUndefined()
+    expect(restanteMs({ estado: 'exito', inicio: 0, estimadoMs: 60_000 }, 1)).toBeUndefined()
   })
 })
 

@@ -98,7 +98,8 @@ function recibir(m) {
     return l({ type: 'control_request', request_id: 'perm1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'sudo ls /root', description: 'listar /root' } } })
   }
   for (const t of ['Respuesta ', 'en vivo ', 'para el navegador. ']) delta(t)
-  const respuesta = texto.includes('CONTENIDO-ADJUNTO-WEB') || texto.includes('nota-web.txt') ? 'ADJUNTO-RECIBIDO-WEB' : texto.includes('hola desde el navegador') ? 'Recibido desde el navegador de otro PC.' : 'hecho'
+  const imagenYSoltado = (texto.includes('"type":"image"') || texto.includes('captura-')) && (texto.includes('SOLTADO-WEB') || texto.includes('soltado.txt'))
+  const respuesta = imagenYSoltado ? 'IMAGEN-Y-SOLTADO-WEB' : texto.includes('CONTENIDO-ADJUNTO-WEB') || texto.includes('nota-web.txt') ? 'ADJUNTO-RECIBIDO-WEB' : texto.includes('hola desde el navegador') ? 'Recibido desde el navegador de otro PC.' : 'hecho'
   setTimeout(() => { paso(respuesta); resultado() }, 300)
 }
 process.stdin.on('data', (d) => { entrada += d; let n; while ((n = entrada.indexOf('\\n')) >= 0) { const x = entrada.slice(0, n); entrada = entrada.slice(n + 1); if (x.trim()) recibir(JSON.parse(x)) } })
@@ -332,6 +333,55 @@ try {
   await escribir('[data-testid="chat-entrada"]', 'mira el adjunto')
   await pulsar('[data-testid="chat-enviar"]')
   paso('el Asistente del PC recibe el archivo adjunto', Boolean(await esperarTexto('ADJUNTO-RECIBIDO-WEB', 30000)), (await textoPagina()).slice(-500))
+  paso(
+    'la burbuja del mensaje enseña el archivo adjunto',
+    Boolean(await hasta(() => web.ev(`[...document.querySelectorAll('[data-testid="turno-adjuntos"]')].some((e) => e.innerText.includes('nota-web.txt'))`), 10000)),
+    await web.ev(`(() => { const t = [...document.querySelectorAll('*')].find((e) => e.childElementCount === 0 && e.textContent === 'mira el adjunto'); return (t?.parentElement?.parentElement?.outerHTML ?? 'sin burbuja').slice(0, 1500) })()`)
+  )
+
+  // ───────── Pegar una captura (Ctrl+V), soltar un archivo sobre el chat y enviar con Enter (Shift+Enter = salto de línea)
+  const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+  await web.ev(`(() => {
+    const b = Uint8Array.from(atob(${JSON.stringify(PNG_1X1)}), (c) => c.charCodeAt(0))
+    const dt = new DataTransfer()
+    dt.items.add(new File([b], 'image.png', { type: 'image/png' }))
+    const campo = document.querySelector('[data-testid="chat-entrada"]')
+    campo.focus()
+    campo.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+    return true
+  })()`)
+  const pegada = await hasta(async () => (await web.ev(`[...document.querySelectorAll('[data-testid="chat-pendiente"]')].map((e) => e.innerText).join('|')`)).match(/captura-\d{6}\.png/)?.[0], 20000)
+  await captura('pegar-captura')
+  paso('pegar una captura con Ctrl+V la adjunta con su nombre', Boolean(pegada), web.consola.slice(-5).join(' | '))
+  const soltarEn = (tipo) => web.ev(`(() => {
+    window.__dtE2e ??= (() => { const dt = new DataTransfer(); dt.items.add(new File(['SOLTADO-WEB: hola\\n'], 'soltado.txt', { type: 'text/plain' })); return dt })()
+    const ev = new DragEvent(${JSON.stringify(tipo)}, { dataTransfer: window.__dtE2e, bubbles: true, cancelable: true })
+    document.querySelector('[data-testid="chat-entrada"]').dispatchEvent(ev)
+    return JSON.stringify({ atendido: ev.defaultPrevented, tipos: [...(ev.dataTransfer?.types ?? [])] })
+  })()`)
+  const entrar = await soltarEn('dragenter')
+  await soltarEn('dragover')
+  paso('arrastrar archivos sobre el chat enseña «Suelta para adjuntar»', Boolean(await hasta(() => hay('[data-testid="chat-soltar"]'), 5000)), entrar)
+  await captura('arrastrar')
+  await soltarEn('drop')
+  paso('soltar un archivo sobre el chat lo adjunta', Boolean(await hasta(async () => (await web.ev(`[...document.querySelectorAll('[data-testid="chat-pendiente"]')].length`)) === 2 && !(await hay('[data-testid="chat-soltar"]')), 20000)))
+  await hasta(async () => !(await web.ev(`!!document.querySelector('[data-testid="chat-enviar"]')?.closest('[aria-disabled="true"]')`)) || undefined, 15000)
+  const tecla = async (modificadores) => {
+    for (const type of ['keyDown', 'keyUp']) await web.cdp('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, modifiers: modificadores, ...(type === 'keyDown' ? { text: '\r' } : {}) })
+  }
+  await escribir('[data-testid="chat-entrada"]', 'primera línea')
+  await tecla(8) // Shift+Enter
+  await web.cdp('Input.insertText', { text: 'segunda línea' })
+  paso('Shift+Enter hace un salto de línea sin enviar', (await valorDe('[data-testid="chat-entrada"]')) === 'primera línea\nsegunda línea', await valorDe('[data-testid="chat-entrada"]'))
+  await tecla(0) // Enter
+  paso('Enter envía el mensaje con sus adjuntos y vacía el campo', Boolean(await hasta(async () => (await valorDe('[data-testid="chat-entrada"]')) === '' && !(await hay('[data-testid="chat-pendiente"]')), 15000)), await valorDe('[data-testid="chat-entrada"]'))
+  const burbuja = await hasta(async () => {
+    const t = await web.ev(`[...document.querySelectorAll('[data-testid="turno-adjuntos"]')].map((e) => e.innerText).join('|')`)
+    return t.includes('soltado.txt') && pegada && t.includes(pegada) && t
+  }, 15000)
+  await captura('enviado-con-enter')
+  paso('la burbuja enseña la captura pegada y el archivo soltado', Boolean(burbuja))
+  paso('el Asistente del PC recibe la imagen y el archivo', Boolean(await esperarTexto('IMAGEN-Y-SOLTADO-WEB', 30000)), (await textoPagina()).slice(-500))
 
   // ───────── Dictado por voz (micrófono falso de Chromium → webm → PC decodifica → motor de voz)
   await pulsar('[data-testid="chat-dictar"]')

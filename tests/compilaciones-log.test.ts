@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { analizarErrores, avanzarFase, buildNubeDeLog, faseDeLinea, finalDeLog, resumenError, sinAnsi, urlArtefactoNube } from '@shared/compilaciones-log'
+import { analizarErrores, avanzarFase, buildNubeDeLog, esPasoCompilador, faseDeLinea, finalDeLog, resumenError, sinAnsi, urlArtefactoNube } from '@shared/compilaciones-log'
 import { comandoInstalar, esCarpetaApp, gestorPaquetes, nombreApp, sdkExpo, tipoProyecto, versionExpo, versionGradle } from '@shared/compilaciones-proyecto'
 
 // Fragmentos de logs reales de `eas build --local` (eas-cli 16–22) y de Gradle.
@@ -45,6 +45,18 @@ describe('fases del log', () => {
     expect(faseDeLinea('See logs: https://expo.dev/accounts/a/projects/b/builds/0b1e8d6c-1111-4a3b-9c1e-1234567890ab', 'eas-nube')).toBe('nube')
     expect(faseDeLinea('CompileSwift normal arm64 /x.swift', 'xcode')).toBe('compilar')
     expect(faseDeLinea('** ARCHIVE SUCCEEDED **', 'xcode')).toBe('empaquetar')
+  })
+  it('pasos del compilador para el %: tareas de Gradle (también con el prefijo de EAS) y pasos de xcodebuild', () => {
+    expect(esPasoCompilador('> Task :app:compileReleaseKotlin', 'gradle')).toBe(true)
+    expect(esPasoCompilador('> Task :react-native-screens:preBuild UP-TO-DATE', 'gradle')).toBe(true)
+    expect(esPasoCompilador('\x1b[36m[RUN_GRADLEW]\x1b[39m > Task :app:mergeReleaseResources', 'eas-local')).toBe(true)
+    expect(esPasoCompilador('[RUN_GRADLEW] Running \'gradlew :app:assembleRelease\' in /x', 'eas-local')).toBe(false)
+    expect(esPasoCompilador('> Configure project :app', 'gradle')).toBe(false)
+    expect(esPasoCompilador('BUILD SUCCESSFUL in 4m 12s', 'gradle')).toBe(false)
+    expect(esPasoCompilador('CompileC /x/a.o /x/a.m normal arm64', 'xcode')).toBe(true)
+    expect(esPasoCompilador('[RUN_FASTLANE] SwiftCompile normal arm64 /x.swift', 'eas-local')).toBe(true)
+    expect(esPasoCompilador('CompileC /x/a.o', 'gradle')).toBe(false)
+    expect(esPasoCompilador('> Task :app:x', 'eas-nube')).toBe(false)
   })
   it('quita códigos ANSI', () => {
     expect(sinAnsi('\x1b[32m[RUN_GRADLEW]\x1b[0m hola\r')).toBe('[RUN_GRADLEW] hola')

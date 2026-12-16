@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
-import { duracionTexto, esActiva, progreso, tamanoTexto, type Compilacion, type Plataforma } from '@shared/compilaciones'
+import { duracionTexto, esActiva, porcentaje, progreso, tamanoTexto, type Compilacion, type Plataforma } from '@shared/compilaciones'
 import { confirmar } from '../confirmar'
 import { EstadoVacio } from '../components/EstadoVacio'
 import { Esqueletos } from '../components/Cargando'
 import { IconoBasura, IconoBuscar } from '../components/Iconos'
-import { Detalle, type DestinoArreglo } from './Detalle'
+import { Detalle, useAhora, type DestinoArreglo } from './Detalle'
 import { IconoAndroid, IconoApple, IconoMartillo, IconoPin } from './Iconos'
 import { claseEstado, descripcion, fechaCorta, NOMBRE_ESTADO, versionTexto } from './util'
 
@@ -19,7 +19,8 @@ interface Comunes {
 }
 
 function Fila({ c, activa, onClick }: { c: Compilacion; activa: boolean; onClick: () => void }) {
-  const p = esActiva(c.estado) ? progreso(c, Date.now()) : undefined
+  const ahora = useAhora(esActiva(c.estado))
+  const p = esActiva(c.estado) ? porcentaje(progreso(c, ahora)) : undefined
   return (
     <li>
       <button className={`cmp-fila${activa ? ' on' : ''}`} onClick={onClick} aria-current={activa || undefined}>
@@ -38,8 +39,11 @@ function Fila({ c, activa, onClick }: { c: Compilacion; activa: boolean; onClick
             {c.artefacto && !c.artefacto.borrado ? ` · ${tamanoTexto(c.artefacto.tamano)}` : ''}
           </span>
           {p !== undefined && (
-            <span className="cmp-medidor mini" aria-hidden="true">
-              <span className="vivo" style={{ width: `${Math.round(p * 100)}%` }} />
+            <span className="cmp-medidor-fila mini" aria-hidden="true">
+              <span className="cmp-medidor mini">
+                <span className="vivo" style={{ width: `${p}%` }} />
+              </span>
+              <span className="cmp-porcentaje">{p} %</span>
             </span>
           )}
         </span>

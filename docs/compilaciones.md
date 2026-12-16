@@ -34,7 +34,25 @@ el celular (módulo remoto `compilaciones`).
 - **Ajustes**: carpetas de artefactos y trabajo, retención, umbrales de disco y RAM, compilaciones a la vez, memoria de Gradle
   (sugerida según la RAM), bloque opcional en `~/.gradle/gradle.properties`, rutas manuales (node, eas, java, Android SDK), keystores,
   limpieza programada y tope de descarga al celular.
-- La barra lateral enseña un anillo de progreso mientras hay algo compilando; al terminar, aviso del sistema y push al celular.
+- La barra lateral enseña un anillo de progreso con el porcentaje mientras hay algo compilando (`compilaciones/Indicador.tsx`, con su
+  propio reloj de 1 s); al terminar, aviso del sistema y push al celular.
+
+### Barra de progreso con porcentaje
+
+`progreso()` (`shared/compilaciones.ts`, la misma en el celular) mide 0–1 así:
+
+- **Fases con peso** (`PESO_FASE`, suman 100 por motor): «Compilar» pesa 64 en los motores locales, así la barra no se queda a medias
+  durante los minutos de Gradle. EAS nube: preparar 4 · subir 10 · nube 76 · descargar 10.
+- **Avance dentro de la fase** (`avanceEnFase`): en «Compilar», los pasos del compilador vistos en el log (`esPasoCompilador`: cada
+  `> Task :` de Gradle —con `--console=plain` sale una por tarea, también las `UP-TO-DATE`— y los pasos de xcodebuild) contra la mediana
+  de las compilaciones parecidas con éxito (`tareasEstimadas`, `estimarTareas`); sin historial, una curva sobre ~450 pasos. En
+  «Descargar», la descarga real. En las demás, el tiempo desde `inicioFase` con una curva que se acerca al final sin llegar.
+- **Tiempo estimado**: si hay historial (`estimadoMs`), empuja la barra sin pasar del final de la fase actual y da «quedan ~X»
+  (`restanteMs`).
+- Nunca pasa del 99 % hasta terminar con éxito; lo fallido o cancelado se mide a su hora de fin.
+
+`servicio.ts#alDatos` cuenta los pasos (`Compilacion.tareas`) y avisa como mucho una vez por segundo (`emitirPronto(c, 1000)`: el aviso
+también viaja al celular por el relevo). El detalle muestra el % junto a la barra, el tiempo que queda y «N de ~M pasos del compilador».
 
 ## Cómo está hecho
 
@@ -75,14 +93,28 @@ permitidas (pero no el último tramo: si una permitida es un enlace, se borra el
 
 ## Herramientas MCP (`odesk`)
 
+El Asistente maneja el módulo entero: lo configura, compila, sigue el progreso, instala y limpia. Con «configura la app para compilar»
+empieza por `compilaciones_revisar_app`, que devuelve `listo` y los pendientes con su arreglo (la herramienta que lo hace, el archivo
+a editar —p. ej. `eas.json`, con una plantilla— o el comando que debe ejecutar la persona).
+
 | Herramienta | Riesgo | Confirmación en Odesk |
 | --- | --- | --- |
 | `compilaciones_opciones`, `compilaciones_estado`, `compilaciones_esperar`, `compilaciones_historial`, `compilaciones_log`, `compilaciones_diagnostico` | lectura | — |
-| `compilaciones_cancelar` | escritura | — |
-| `compilaciones_iniciar` (motores locales) | ejecución | — |
-| `compilaciones_iniciar` con `motor: eas-nube` | ejecución | Sí: gasta créditos de EAS |
+| `compilaciones_revisar_app` (lista de comprobación), `compilaciones_resumen` (vista previa sin compilar) | lectura | — |
+| `compilaciones_variables` (entornos y variables; los secretos salen tapados), `compilaciones_ajustes`, `compilaciones_dispositivos`, `compilaciones_almacenamiento` | lectura | — |
+| `compilaciones_abrir` (abre la pantalla en una pestaña o compilación: canal `ia:accion`, tipo `compilaciones`) | lectura | — |
+| `compilaciones_cancelar`, `compilaciones_fijar` | escritura | — |
+| `compilaciones_variables_guardar` (añade, cambia o quita; un valor tapado `••••••` conserva el que había), `compilaciones_entorno_guardar` | escritura | — |
+| `compilaciones_entorno_eliminar` | escritura | Sí |
+| `compilaciones_ajustes_guardar` (memoria de Gradle, paralelas, retención…) | escritura | Solo si cambia carpetas o rutas de programas |
+| `compilaciones_iniciar`, `compilaciones_recompilar` (motores locales) | ejecución | — |
+| `compilaciones_iniciar`, `compilaciones_recompilar` en EAS nube | ejecución | Sí: gasta créditos de EAS |
+| `compilaciones_instalar` | ejecución | Solo con `desinstalar_antes` (borra los datos de la app en el teléfono) |
 | `compilaciones_limpiar` | ejecución | Sí, con la lista y el tamaño real |
 | `compilaciones_borrar` | ejecución | Sí, con nombres y tamaños (avisa de los fijados) |
+
+Las contraseñas de los keystores nunca pasan por el modelo: si falta uno para un release con Gradle, el Asistente abre
+Compilaciones → Ajustes (`compilaciones_abrir`) para que la persona lo añada allí. Pruebas: `tests/compilaciones-integracion.test.ts`.
 
 ## Control desde el celular (módulo remoto `compilaciones`)
 

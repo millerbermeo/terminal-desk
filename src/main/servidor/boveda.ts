@@ -14,7 +14,7 @@ const scrypt = (frase: string, sal: Buffer, n: number, opciones: ScryptOptions):
 const KDF = { alg: 'scrypt' as const, N: 32768, r: 8, p: 1 }
 const LARGO_MINIMO_FRASE = 10
 /** Secciones que son «nombre → claves» y se mezclan nombre a nombre (un equipo que aún no tiene un proveedor no borra sus claves). */
-const POR_NOMBRE = new Set(['proveedores', 'mcp', 'github'])
+const POR_NOMBRE = new Set(['proveedores', 'mcp', 'github', 'ngrok'])
 const esObjeto = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
 interface Kdf {
@@ -96,7 +96,7 @@ function anotar(seccion: string, local: unknown, updatedAt: number, previo?: Est
   return { ...e, nombres: { ...Object.fromEntries(quitados), ...Object.fromEntries(Object.entries(porNombre(seccion, local)).map(([n, v]) => [n, hashDe(v)])) } }
 }
 
-/** De dónde salen y adónde van los secretos de cada sección (proveedores, MCP, cliente API, GitHub). */
+/** De dónde salen y adónde van los secretos de cada sección (proveedores, MCP, cliente API, GitHub, ngrok). */
 export interface SeccionesSecretas {
   leer(): Promise<Record<string, unknown>>
   /** Escribe lo que llega de otro equipo (en las secciones por nombre, solo los nombres que cambian). */

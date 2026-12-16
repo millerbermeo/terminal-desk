@@ -140,6 +140,12 @@ export interface Compilacion {
   duracionMs?: number
   /** Duración estimada por el historial de compilaciones parecidas (mediana). */
   estimadoMs?: number
+  /** Cuándo empezó la fase actual: la barra avanza dentro de ella con el tiempo. */
+  inicioFase?: number
+  /** Pasos del compilador vistos en el log (tareas de Gradle `> Task :`, pasos de xcodebuild): avance real dentro de «Compilar». */
+  tareas?: number
+  /** Pasos que tuvieron las compilaciones parecidas con éxito (mediana): el 100 % de «Compilar». */
+  tareasEstimadas?: number
   perfil?: string
   git?: InfoGit
   version?: InfoVersion
@@ -458,19 +464,68 @@ export function estimarDuracion(historial: readonly Compilacion[], c: ConfigComp
   return tiempos.length % 2 ? tiempos[m] : Math.round((tiempos[m - 1]! + tiempos[m]!) / 2)
 }
 
-/** Progreso 0–1 por fases (y, dentro de la fase actual, por el tiempo estimado si lo hay). */
-export function progreso(c: Pick<Compilacion, 'config' | 'fase' | 'estado' | 'inicio' | 'estimadoMs'>, ahora: number): number {
+/** Mediana de los pasos del compilador (tareas de Gradle…) de las compilaciones con éxito parecidas (mismos criterios que la duración). */
+export function estimarTareas(historial: readonly Compilacion[], c: ConfigCompilacion): number | undefined {
+  const n = historial
+    .filter((h) => h.estado === 'exito' && h.tareas && h.config.proyectoId === c.proyectoId && h.config.app === c.app && h.config.plataforma === c.plataforma && h.config.motor === c.motor && h.config.formato === c.formato && h.config.variante === c.variante)
+    .slice(0, 10)
+    .map((h) => h.tareas!)
+    .sort((a, b) => a - b)
+  if (!n.length) return undefined
+  const m = Math.floor(n.length / 2)
+  return n.length % 2 ? n[m] : Math.round((n[m - 1]! + n[m]!) / 2)
+}
+
+/**
+ * Peso de cada fase en la barra (lo que suele durar en una compilación típica): «Compilar» se lleva casi todo, así la barra no se
+ * queda en el 50 % durante los minutos de Gradle. Por motor suman 100.
+ */
+export const PESO_FASE: Record<IdFase, number> = { preparar: 4, dependencias: 14, prebuild: 8, firmar: 3, compilar: 64, empaquetar: 7, subir: 10, nube: 76, descargar: 10 }
+/** Duración típica de cada fase (s): sin otra señal, la barra avanza dentro de la fase con una curva que se acerca al final sin llegar. */
+const TIPICO_FASE_S: Record<IdFase, number> = { preparar: 20, dependencias: 90, prebuild: 45, firmar: 15, compilar: 300, empaquetar: 30, subir: 60, nube: 600, descargar: 30 }
+/** Pasos de Gradle típicos de una app de React Native: escala de la curva cuando aún no hay historial. */
+const TAREAS_TIPICAS = 450
+
+type DatosProgreso = Pick<Compilacion, 'config' | 'fase' | 'estado' | 'inicio' | 'fin' | 'estimadoMs' | 'inicioFase' | 'tareas' | 'tareasEstimadas' | 'descarga'>
+
+/** Avance 0–1 dentro de la fase actual: descarga real, pasos del compilador (contra la compilación anterior) o tiempo en la fase. */
+export function avanceEnFase(c: DatosProgreso, ahora: number): number {
+  if (!c.fase) return 0
+  if (c.fase === 'descargar' && c.descarga !== undefined) return Math.min(1, Math.max(0, c.descarga))
+  if (c.fase === 'compilar' && c.tareas) return c.tareasEstimadas ? Math.min(0.97, c.tareas / c.tareasEstimadas) : 0.92 * (1 - Math.exp(-c.tareas / TAREAS_TIPICAS))
+  if (c.inicioFase === undefined) return 0.5 // registro de antes de medir por fase: la mitad, como antes
+  const s = Math.max(0, ahora - c.inicioFase) / 1000
+  return 0.9 * (1 - Math.exp(-s / TIPICO_FASE_S[c.fase]))
+}
+
+/**
+ * Progreso 0–1: fases con su peso, avance real dentro de la actual (`avanceEnFase`) y, si hay historial, el tiempo estimado (sin
+ * pasar del final de la fase actual). Nunca llega al 100 % hasta terminar con éxito. Lo terminado sin éxito se mide a su hora de fin.
+ */
+export function progreso(c: DatosProgreso, ahora: number): number {
   if (c.estado === 'exito') return 1
   if (c.estado === 'en-cola' || !c.fase) return 0
+  const t = ESTADOS_ACTIVOS.has(c.estado) ? ahora : (c.fin ?? ahora)
   const fases = FASES_MOTOR[c.config.motor]
+  const pesos = fases.map((f) => PESO_FASE[f])
+  const total = pesos.reduce((a, b) => a + b, 0)
   const i = Math.max(0, fases.indexOf(c.fase))
-  const porFases = i / fases.length
-  if (c.estimadoMs && c.inicio !== undefined) {
-    const porTiempo = Math.min(0.97, (ahora - c.inicio) / c.estimadoMs)
-    return Math.max(porFases, Math.min(porTiempo, (i + 1) / fases.length))
-  }
-  return porFases + 0.5 / fases.length
+  const antes = pesos.slice(0, i).reduce((a, b) => a + b, 0) / total
+  const peso = pesos[i]! / total
+  let p = antes + peso * avanceEnFase(c, t)
+  if (c.estimadoMs && c.inicio !== undefined) p = Math.max(p, Math.min((t - c.inicio) / c.estimadoMs, antes + peso * 0.95))
+  return Math.min(0.99, p)
 }
+
+/** Tiempo que falta según el historial (`estimadoMs`), o `undefined` si no hay estimación o ya se pasó. */
+export function restanteMs(c: Pick<Compilacion, 'estado' | 'inicio' | 'estimadoMs'>, ahora: number): number | undefined {
+  if (!ESTADOS_ACTIVOS.has(c.estado) || !c.estimadoMs || c.inicio === undefined) return undefined
+  const r = c.estimadoMs - (ahora - c.inicio)
+  return r > 5000 ? r : undefined
+}
+
+/** Porcentaje entero para mostrar (0–100). */
+export const porcentaje = (p: number): number => Math.round(Math.min(1, Math.max(0, p)) * 100)
 
 export function duracionTexto(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))

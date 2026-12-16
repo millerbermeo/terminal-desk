@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { duracionTexto, esActiva, FASES_MOTOR, NOMBRE_FASE, progreso, tamanoTexto, type Compilacion, type DiagnosticoError } from '@shared/compilaciones'
+import { duracionTexto, esActiva, FASES_MOTOR, NOMBRE_FASE, porcentaje, progreso, restanteMs, tamanoTexto, type Compilacion, type DiagnosticoError } from '@shared/compilaciones'
 import { confirmar } from '../confirmar'
 import { EVENTO_EJECUTAR_EN_TERMINAL, type DetalleEjecutarEnTerminal } from '../components/Markdown'
 import { IconoAlerta, IconoCarpetaAbierta, IconoChispa, IconoCopiar, IconoDetener, IconoTerminal } from '../components/Iconos'
@@ -20,7 +20,8 @@ function ejecutarEnTerminal(proyectoId: string, comando: string): void {
   window.dispatchEvent(new CustomEvent<DetalleEjecutarEnTerminal>(EVENTO_EJECUTAR_EN_TERMINAL, { detail: { proyectoId, comando, soloEscribir: true } }))
 }
 
-function useAhora(activo: boolean): number {
+/** Reloj de 1 s mientras `activo`: la barra avanza con el tiempo dentro de cada fase. */
+export function useAhora(activo: boolean): number {
   const [ahora, setAhora] = useState(Date.now())
   useEffect(() => {
     if (!activo) return
@@ -40,6 +41,8 @@ export function Detalle({ c, onIrA, onRecompilada, onPedirAyuda }: Props) {
   const iActual = c.fase ? fases.indexOf(c.fase) : -1
   const transcurrido = c.inicio ? (c.fin ?? ahora) - c.inicio : 0
   const p = progreso(c, ahora)
+  const pct = porcentaje(p)
+  const restante = restanteMs(c, ahora)
 
   const avisar = (t: string): void => {
     setAviso(t)
@@ -148,12 +151,16 @@ export function Detalle({ c, onIrA, onRecompilada, onPedirAyuda }: Props) {
             )
           })}
         </ol>
-        <div className="cmp-medidor" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p * 100)}>
-          <span className={activa ? 'vivo' : claseEstado(c.estado)} style={{ width: `${Math.round(p * 100)}%` }} />
+        <div className="cmp-medidor-fila">
+          <div className="cmp-medidor grande" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-valuetext={`${pct} %${c.fase ? ` · ${NOMBRE_FASE[c.fase]}` : ''}`}>
+            <span className={activa ? 'vivo' : claseEstado(c.estado)} style={{ width: `${pct}%` }} />
+          </div>
+          <span className={`cmp-porcentaje ${activa ? 'vivo' : claseEstado(c.estado)}`}>{pct} %</span>
         </div>
         <p className="cmp-tiempos">
           {c.inicio ? `Transcurrido ${duracionTexto(transcurrido)}` : `En cola desde ${fechaCorta(c.creada)}`}
-          {activa && c.estimadoMs ? ` · estimado ${duracionTexto(c.estimadoMs)} (según compilaciones anteriores)` : ''}
+          {restante ? ` · quedan ~${duracionTexto(restante)}` : activa && c.estimadoMs ? ` · estimado ${duracionTexto(c.estimadoMs)} (según compilaciones anteriores)` : ''}
+          {activa && c.fase === 'compilar' && c.tareas ? ` · ${c.tareas}${c.tareasEstimadas ? ` de ~${c.tareasEstimadas}` : ''} pasos del compilador` : ''}
           {c.descarga !== undefined ? ` · descargando ${Math.round(c.descarga * 100)} %` : ''}
           {c.urlNube && (
             <>

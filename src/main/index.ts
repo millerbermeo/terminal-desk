@@ -63,7 +63,7 @@ import { carpetaExtension, ejecutarOperacionChrome, estadoChrome, fijarNavegador
 import { IDS_EXTENSION_CHROME, type NombreOperacionChrome } from '@shared/chrome'
 import { MovilIA } from './movil'
 import { esPaginaDeLaApp } from './navegacion'
-import { cerrarProceso, duenoDePuerto, puertoAbierto, servidoresLocales } from './puertos'
+import { cerrarProceso, destinoLocal, duenoDePuerto, puertoAbierto, servidoresLocales } from './puertos'
 import { ArranqueNube } from './arranque/nube'
 import { ejecutarOperacionArranque } from './arranque/operaciones'
 import { ControlApp, type MetaTerminal } from './control-app'
@@ -72,6 +72,11 @@ import type { NombreOperacionArranque, OperacionesArranque } from '@shared/arran
 import { estadoMcpExterno, instalarMcpExterno, refrescarMcpExterno } from './mcp-externo'
 import type { ClienteMcpExterno } from '@shared/control-app'
 import { ServicioArranque } from './arranque/servicio'
+import { AjustesNgrok } from './ngrok/ajustes'
+import { AlmacenCuentasNgrok } from './ngrok/cuentas'
+import { motorSdk } from './ngrok/motor'
+import { ejecutarOperacionNgrok } from './ngrok/operaciones'
+import { ServicioNgrok } from './ngrok/servicio'
 import { crearModuloCompilaciones } from './compilaciones/modulo'
 import { ControlCompilacionesIA } from './compilaciones/ia'
 import { ServicioVideos } from './videos/servicio'
@@ -270,6 +275,24 @@ const avisosVivos = new Set<Notification>()
 const avisarPrincipal = (canal: string, carga: unknown): void => {
   if (principal && !principal.isDestroyed()) principal.webContents.send(canal, carga)
 }
+/**
+ * Exponer servicios con ngrok: las cuentas (token cifrado, viajan por la bóveda) y lo que elige cada servicio (solo este equipo).
+ * El túnel se abre cuando el servicio queda listo y se cierra cuando se detiene (`alEstadoArranque`).
+ */
+const cuentasNgrok = new AlmacenCuentasNgrok(join(DIR, 'ngrok', 'cuentas.json'), cifradorDelSistema())
+const ngrok = new ServicioNgrok({
+  motor: motorSdk(app.getVersion()),
+  cuentas: cuentasNgrok,
+  ajustes: new AjustesNgrok(join(DIR, 'ngrok', 'servicios.json')),
+  servicio: async (proyectoId, comandoId) => {
+    const c = (await arranque.listar(proyectoId)).find((x) => x.id === comandoId)
+    if (!c) return undefined
+    const estado = arranque.estadosDe(proyectoId).find((x) => x.comandoId === comandoId)?.estado
+    return { nombre: c.nombre, ...(c.puerto !== undefined ? { puerto: c.puerto } : {}), ...(estado ? { estado } : {}) }
+  },
+  destinoDe: (p) => destinoLocal(p),
+  alEstado: (t) => avisarPrincipal(Canales.ngrokEstado, t)
+})
 const arranque = new ServicioArranque({
   almacen: new ArranqueNube(join(DIR, 'arranque')),
   proyectos: async () => (await leerProyectos()).proyectos.map((p) => ({ id: p.id, nombre: p.nombre, ruta: p.ruta })),
@@ -291,7 +314,10 @@ const arranque = new ServicioArranque({
   puertoAbierto: (p) => puertoAbierto(p),
   duenoDePuerto: (p) => duenoDePuerto(p),
   cerrarProceso: (pid) => cerrarProceso(pid),
-  alEstado: (e) => avisarPrincipal(Canales.arranqueEstado, e),
+  alEstado: (e) => {
+    avisarPrincipal(Canales.arranqueEstado, e)
+    ngrok.alEstadoArranque(e)
+  },
   alTerminal: (t) => avisarPrincipal(Canales.arranqueTerminal, t)
 })
 
@@ -555,7 +581,7 @@ const syncCuenta = new SincronizadorCuenta(servidor, join(DIR, 'sync-cuenta.json
   new FuenteTareas(nucleo.tareas)
 ])
 /** Claves (proveedores, MCP, cliente API, GitHub), cifradas en este equipo. */
-const boveda = new Boveda(servidor, join(DIR, 'boveda-clave.json'), join(DIR, 'boveda-estado.json'), cifradorDelSistema(), seccionesSecretas(DIR, nucleo.tokenGitHub, undefined, { proveedores: enColaProveedores, api: (d) => servicioApi.reemplazar(d) }))
+const boveda = new Boveda(servidor, join(DIR, 'boveda-clave.json'), join(DIR, 'boveda-estado.json'), cifradorDelSistema(), seccionesSecretas(DIR, nucleo.tokenGitHub, undefined, { proveedores: enColaProveedores, api: (d) => servicioApi.reemplazar(d) }, { ngrok: cuentasNgrok }))
 
 /** Estado de git de cada proyecto en cada PC de la cuenta, y proyectos de la cuenta que faltan clonar aquí. */
 const depsEquipos: DepsEquipos = {
@@ -770,7 +796,7 @@ const controlApp = new ControlApp({
 })
 nucleo.conectarApp(controlApp, confirmarEnOdesk)
 // Compilaciones de apps móviles desde cualquier asistente (EAS nube, limpiar y borrar se confirman aquí con los tamaños reales).
-nucleo.conectarCompilaciones(new ControlCompilacionesIA(compilaciones, (pregunta, cliente) => confirmarEnOdesk(pregunta, cliente)))
+nucleo.conectarCompilaciones(new ControlCompilacionesIA(compilaciones, (pregunta, cliente) => confirmarEnOdesk(pregunta, cliente), (a) => avisarPrincipal(Canales.iaAccion, a)))
 nucleo.conectarVideos(new ControlVideosIA(videos, (pregunta, cliente) => confirmarEnOdesk(pregunta, cliente)))
 
 /**
@@ -807,7 +833,7 @@ const servicioRemoto = new ServicioRemoto({
     ejecutarComando: (p, nombre, args, alEvento) => nucleo.ejecutarComando(p, nombre, args, alEvento),
     preguntarLateral: (id, prompt, alEvento, adjuntos) => nucleo.preguntarLateral(id, prompt, alEvento, adjuntos),
     rebobinar: (sesionId, mensajeId, soloVer) => nucleo.rebobinar(sesionId, mensajeId, soloVer),
-    adjuntos: { guardar: (nombre, datos) => nucleo.adjuntos.guardar(nombre, datos) },
+    adjuntos: { guardar: (nombre, datos) => nucleo.adjuntos.guardar(nombre, datos), obtener: (id) => nucleo.adjuntos.obtener(id) },
     ejecutarOdesk: (nombre, entrada, ctx) => nucleo.ejecutarHerramienta(nombre, entrada, ctx)
   },
   // El escritorio guarda el grupo en `grupo`; el control remoto lo usa como `grupoId` (chat de grupo, lista de proyectos).
@@ -862,6 +888,7 @@ const modulosRemotos = crearModulosRemotos({
   equipos: (op, e) => ejecutarOperacionEquipos(equipos, depsEquipos, op, e),
   historial: (op, e) => ejecutarOperacionHistorial(historial, op, e),
   arranque: (op, e) => ejecutarOperacionArranque(arranque, op as never, e as never),
+  ngrok: (op, e) => ejecutarOperacionNgrok(ngrok, op as never, e as never),
   compilaciones: async (op, e) => {
     if (op !== 'descargar') return compilaciones.operar(op as never, e as never)
     // El artefacto al celular (APK, IPA…), con el tope de Ajustes → «Descarga al celular».
@@ -1245,6 +1272,7 @@ function registrarIpc(): void {
     if (principal && !principal.isDestroyed() && e.sender.id === principal.webContents.id) decodificadorVoz.responder(id, pcm, error)
   })
   ipcMain.handle(Canales.arranqueOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionArranque(arranque, op as never, entrada as never))
+  ipcMain.handle(Canales.ngrokOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionNgrok(ngrok, op as never, entrada as never))
   ipcMain.handle(Canales.compilacionesOperar, (_e, op: string, entrada: unknown) => compilaciones.operar(op as never, entrada as never))
   ipcMain.handle(Canales.videosOperar, (_e, op: string, entrada: unknown) => videos.operar(op as never, entrada as never))
   // Notificación del sistema pedida por la interfaz (el Asistente terminó). Al pulsarla, la ventana que la pidió vuelve al frente y se le
@@ -1564,6 +1592,7 @@ app.on('will-quit', () => {
   if (puenteChrome.puerto !== null) retirarSecreto(carpetaNativa(), puenteChrome.puerto)
   void puenteChrome.detener()
   arranque.cerrar()
+  void ngrok.cerrarTodo()
   terminales.cerrarTodas()
   historial.detener()
 })

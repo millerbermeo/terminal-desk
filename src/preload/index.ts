@@ -3,6 +3,7 @@ import type { AvisoExterno, EstadoRemoto } from '@shared/remoto'
 import type { AvisoEnVivo } from '@shared/core/en-vivo'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { EstadoArranque, TerminalArranque } from '@shared/arranque'
+import type { TunelNgrok } from '@shared/ngrok'
 import type { DatosCompilacion, EventoCompilaciones } from '@shared/compilaciones'
 import type { EventoVideos } from '@shared/videos'
 import type { EstadoChrome } from '@shared/chrome'
@@ -143,6 +144,10 @@ const api: ApiCentro = {
     operar: (op, entrada) => ipcRenderer.invoke(Canales.arranqueOperar, op, entrada),
     onEstado: (cb) => suscribir<EstadoArranque>(Canales.arranqueEstado, cb),
     onTerminal: (cb) => suscribir<TerminalArranque>(Canales.arranqueTerminal, cb)
+  },
+  ngrok: {
+    operar: (op, entrada) => ipcRenderer.invoke(Canales.ngrokOperar, op, entrada),
+    onEstado: (cb) => suscribir<TunelNgrok>(Canales.ngrokEstado, cb)
   },
   credenciales: {
     operar: (op, entrada) => ipcRenderer.invoke(Canales.credencialesOperar, op, entrada)

@@ -98,6 +98,16 @@ export const MODULOS_REMOTOS: Readonly<Record<string, Readonly<Record<string, Re
     detener: C('Detener servicios de arranque.'),
     eliminar: C('Borrar ese comando de arranque de la cuenta.')
   },
+  /**
+   * Exponer servicios con ngrok. Publicar un puerto del PC en internet pide la contraseña cada vez; guardar una cuenta (un token)
+   * va desbloqueado; ver y cortar, libre.
+   */
+  ngrok: {
+    cuentas: L, ajustes: L, tuneles: L, probarCuenta: L, cerrar: L, guardarCuenta: D,
+    ajustar: (e) => (e.ajuste && typeof e.ajuste === 'object' && (e.ajuste as E).exponer === true ? C('Publicar en internet el puerto de ese servicio con ngrok cada vez que arranque.') : L),
+    abrir: C('Publicar en internet el puerto de ese servicio con ngrok.'),
+    eliminarCuenta: C('Quitar esa cuenta de ngrok de este equipo (se cierran sus túneles).')
+  },
   /** Compilaciones de apps móviles: ver y seguir es libre; lanzar, cancelar o instalar ejecuta en el PC (desbloqueo); borrar pide contraseña. */
   compilaciones: {
     estado: L, historial: L, opciones: L, resumen: L, log: L, entornos: L, dispositivos: L, diagnostico: L, almacenamiento: L,

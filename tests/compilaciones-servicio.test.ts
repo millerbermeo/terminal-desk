@@ -171,6 +171,9 @@ describe.skipIf(!LINUX)('servicio de compilaciones con eas falso', () => {
     const c = await esperarFin(r.compilacion.id)
     expect(c.estado).toBe('exito')
     expect(c.fases).toEqual(['preparar', 'dependencias', 'prebuild', 'firmar', 'compilar', 'empaquetar'])
+    // Pasos del compilador del log (una tarea de Gradle) y hora de la última fase: con ellos se mide el % de la siguiente.
+    expect(c.tareas).toBe(1)
+    expect(c.inicioFase).toBeGreaterThanOrEqual(c.inicio!)
     expect(c.artefacto?.ruta.startsWith(join(RAIZ, 'Compilaciones', 'appprueba', 'android', 'appprueba-local-2.1.0-'))).toBe(true)
     expect(existsSync(c.artefacto!.ruta)).toBe(true)
     expect(c.artefacto!.tamano).toBe(10_000)
@@ -196,6 +199,16 @@ describe.skipIf(!LINUX)('servicio de compilaciones con eas falso', () => {
     expect(log).toContain('[RUN_GRADLEW]')
     expect(log).not.toContain('token-secreto-123456')
     expect(log).toContain('eas.json restaurado: idéntico al original')
+  }, 40_000)
+
+  it('la siguiente compilación parecida toma de esta los pasos y la duración estimados', async () => {
+    const r = await servicio.iniciar(config, true)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.compilacion.tareasEstimadas).toBe(1)
+    expect(r.compilacion.estimadoMs).toBeGreaterThan(0)
+    await servicio.cancelar(r.compilacion.id)
+    expect((await esperarFin(r.compilacion.id)).estado).toBe('cancelada')
   }, 40_000)
 
   it('si falla: error con causa en lenguaje claro y eas.json restaurado', async () => {

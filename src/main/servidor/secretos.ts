@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { AlmacenToken } from '../github/token'
+import type { AlmacenCuentasNgrok } from '../ngrok/cuentas'
 import type { SeccionesSecretas } from './boveda'
 
 async function leerJson<T>(ruta: string): Promise<T | undefined> {
@@ -26,6 +27,7 @@ type ConEnv = { env?: Record<string, string> }
  * - `mcp`: `env` de cada servidor MCP, por nombre.
  * - `api`: datos del cliente API completos (colecciones, entornos con sus tokens, historial).
  * - `github`: token de GitHub.
+ * - `ngrok`: cuentas de ngrok (nombre + authtoken), por id.
  * Lo demás de proveedores y MCP viaja con los datos de la cuenta (sin claves).
  */
 export interface EscriturasSerializadas {
@@ -35,7 +37,12 @@ export interface EscriturasSerializadas {
   api?: (datos: unknown) => Promise<void>
 }
 
-export function seccionesSecretas(dir: string, github: AlmacenToken, alAplicar?: (seccion: string) => void, serializar: EscriturasSerializadas = {}): SeccionesSecretas {
+/** Otras secciones que tienen su propio almacén. */
+export interface FuentesSecretas {
+  ngrok?: Pick<AlmacenCuentasNgrok, 'paraBoveda' | 'aplicarDeBoveda'>
+}
+
+export function seccionesSecretas(dir: string, github: AlmacenToken, alAplicar?: (seccion: string) => void, serializar: EscriturasSerializadas = {}, fuentes: FuentesSecretas = {}): SeccionesSecretas {
   const proveedores = join(dir, 'proveedores.json')
   const mcp = join(dir, 'mcp.json')
   const api = join(dir, 'api', 'datos.json')
@@ -52,6 +59,9 @@ export function seccionesSecretas(dir: string, github: AlmacenToken, alAplicar?:
       // Solo si está guardado en disco: un token solo en memoria (sin llavero) no se sube (sin `github`). `{}` = no hay ninguna cuenta.
       if (!t) s.github = {}
       const todas = t?.persistente ? await github.listarCompleto() : []
+      // Sin llavero (o con el archivo dañado) no hay `ngrok`: no hay dónde poner las cuentas que lleguen.
+      const ngrok = await fuentes.ngrok?.paraBoveda()
+      if (ngrok) s.ngrok = ngrok
       if (t?.persistente) s.github = { token: t.token, ...(t.usuario ? { usuario: t.usuario } : {}), ...(t.refresh ? { refresh: t.refresh } : {}), ...(t.expira !== undefined ? { expira: t.expira } : {}), ...(t.refrescaHasta !== undefined ? { refrescaHasta: t.refrescaHasta } : {}), ...(todas.length > 1 ? { cuentas: todas } : {}) }
       return s
     },
@@ -90,6 +100,8 @@ export function seccionesSecretas(dir: string, github: AlmacenToken, alAplicar?:
         }
         if (Array.isArray(g.cuentas)) for (const c of g.cuentas) if (c && typeof c === 'object') await aplicarCuenta(c)
         await aplicarCuenta(g)
+      } else if (seccion === 'ngrok' && fuentes.ngrok && data && typeof data === 'object') {
+        await fuentes.ngrok.aplicarDeBoveda(data)
       } else return
       alAplicar?.(seccion)
     }

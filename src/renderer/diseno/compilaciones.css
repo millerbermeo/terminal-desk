@@ -146,6 +146,16 @@
 .cmp-medidor > span.vivo { background: var(--degradado-marca); background-size: 200% 100%; animation: cmp-flujo 2.4s linear infinite; }
 .cmp-medidor > span.ok { background: var(--ok); }
 .cmp-medidor > span.error { background: var(--error); }
+.cmp-medidor-fila { display: flex; align-items: center; gap: var(--e2); }
+.cmp-medidor-fila > .cmp-medidor { flex: 1; min-width: 0; }
+.cmp-medidor.grande { height: 8px; }
+.cmp-porcentaje { min-width: 3.6em; text-align: right; font-size: 12.5px; font-weight: 600; color: var(--texto-suave); font-variant-numeric: tabular-nums; }
+.cmp-porcentaje.vivo { color: var(--acento-claro); }
+.cmp-porcentaje.ok { color: var(--ok); }
+.cmp-porcentaje.error { color: var(--error); }
+.cmp-medidor-fila.mini { margin-top: 4px; gap: 6px; }
+.cmp-medidor-fila.mini .cmp-medidor.mini { margin-top: 0; }
+.cmp-medidor-fila.mini .cmp-porcentaje { min-width: 3em; font-size: 10.5px; font-weight: 500; }
 .cmp-tiempos { margin: 0; font-size: 12px; color: var(--texto-tenue); font-variant-numeric: tabular-nums; }
 .cmp-tiempos a { color: var(--acento-claro); }
 .cmp-artefacto { display: flex; align-items: center; gap: var(--e2); flex-wrap: wrap; padding: var(--e3) var(--e4); border-radius: var(--radio-lg); background: var(--ok-suave); border: 1px solid rgba(52, 211, 153, 0.25); }
@@ -177,6 +187,8 @@
 
 /* ---------- Barra lateral: indicador de progreso ---------- */
 .cmp-indicador { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 10.5px; color: var(--acento-claro); }
+.cmp-indicador-pct { font-weight: 600; font-variant-numeric: tabular-nums; }
+.sidebar.compacta .cmp-indicador-pct { display: none; }
 .cmp-indicador svg { width: 16px; height: 16px; transform: rotate(-90deg); }
 .cmp-indicador circle { fill: none; stroke-width: 2.6; }
 .cmp-indicador .pista { stroke: var(--bg-hover); }

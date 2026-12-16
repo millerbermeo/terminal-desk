@@ -26,6 +26,8 @@ export interface DepsModulosRemotos {
   equipos: Operador
   historial: Operador
   arranque: Operador
+  /** Exponer servicios con ngrok (cuentas, ajuste de cada servicio y túneles). */
+  ngrok: Operador
   /** Compilaciones de apps móviles (más `descargar`: el artefacto al celular, con el tope de Ajustes). */
   compilaciones: Operador
   /** Videos tutoriales (más `descargar`: el MP4 al celular, con el tope de Videos → Ajustes). */
@@ -324,6 +326,7 @@ export function crearModulosRemotos(d: DepsModulosRemotos): (modulo: string, op:
     equipos: d.equipos,
     historial: d.historial,
     arranque: d.arranque,
+    ngrok: d.ngrok,
     compilaciones: d.compilaciones,
     videos: d.videos,
     credenciales: d.credenciales,

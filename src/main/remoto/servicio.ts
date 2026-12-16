@@ -44,7 +44,7 @@ import {
   publicaDe,
   pruebaVinculacion
 } from '@shared/remoto-cripto'
-import { aligerarTurno, aplicarEvento, bytesUtf8, paginarTurnos, reducirEvento, resolverSolicitud, turnoDesdeGuardado, turnoNuevo, type EventoRemoto, type TurnoRemoto } from '@shared/remoto-turnos'
+import { adjuntosDeTurno, aligerarTurno, aplicarEvento, bytesUtf8, paginarTurnos, reducirEvento, resolverSolicitud, turnoDesdeGuardado, turnoNuevo, type EventoRemoto, type TurnoRemoto } from '@shared/remoto-turnos'
 import type { Cifrador } from '../github/token'
 import { esDestructiva } from '../core/guardrails/destructivo'
 import { interpretarComando, listaComandos } from './comandos'
@@ -79,7 +79,7 @@ export interface DepsRemoto {
     ejecutarComando?(proyectoId: string, nombre: string, argumentos: string, alEvento: (e: EventoAgente) => void): Promise<{ ejecucionId: string }>
     preguntarLateral?(ejecucionId: string, prompt: string, alEvento: (e: EventoAgente) => void, adjuntos?: string[]): Promise<EjecucionIniciada>
     rebobinar?(sesionId: string, mensajeId: string, soloVer: boolean): Promise<unknown>
-    adjuntos?: { guardar(nombre: string, datos: Uint8Array): Promise<Adjunto> }
+    adjuntos?: { guardar(nombre: string, datos: Uint8Array): Promise<Adjunto>; obtener?(id: string): Promise<Adjunto | undefined> }
     /** Herramientas del MCP `odesk` (tareas, git, GitHub, memoria y navegador integrado). */
     ejecutarOdesk?(nombre: string, entrada: unknown, ctx: { proyectoId?: string; cliente?: string }): Promise<ResultadoHerramienta>
   }
@@ -675,7 +675,7 @@ export class ServicioRemoto {
     }
     const visible = linea ?? prompt
     const destino = proyectoId ? proyectos.find((x) => x.id === proyectoId)?.nombre : grupoId ? `grupo ${grupoId}` : undefined
-    const seguir = this.seguidor({ prompt: visible, modo, destino, proyectoId, autonomia, grupo: !!grupoId })
+    const seguir = this.seguidor({ prompt: visible, modo, destino, proyectoId, autonomia, grupo: !!grupoId, adjuntos: await this.datosAdjuntos(adjuntos) })
     const r = await this.d.nucleo.ejecutar(sol, seguir.alEvento)
     seguir.iniciada(r.ejecucionId, r.sesionId)
     this.anotar(controladorId, `Envió un mensaje al Asistente: «${visible.slice(0, 60)}${visible.length > 60 ? '…' : ''}»`)
@@ -686,7 +686,7 @@ export class ServicioRemoto {
    * Lleva los eventos de una ejecución lanzada desde el celular al bus (para los celulares suscritos y el registro de archivos) y,
    * al terminar, guarda su turno en la transcripción antes de avisar del fin (así el celular lo encuentra al releer).
    */
-  private seguidor(o: { prompt: string; modo: 'chat' | 'flujo'; destino?: string | undefined; proyectoId?: string | undefined; autonomia?: string; lateral?: boolean; sesionId?: string; grupo?: boolean }) {
+  private seguidor(o: { prompt: string; modo: 'chat' | 'flujo'; destino?: string | undefined; proyectoId?: string | undefined; autonomia?: string; lateral?: boolean; sesionId?: string; grupo?: boolean; adjuntos?: Adjunto[] }) {
     const eventos: EventoAgente[] = []
     let sesionFinal = o.sesionId
     const guardar = async (fin: Extract<EventoAgente, { tipo: 'fin' }>): Promise<void> => {
@@ -703,7 +703,8 @@ export class ServicioRemoto {
         ...(o.proyectoId ? { proyectoId: o.proyectoId } : {}),
         ...(o.autonomia && o.autonomia !== 'preguntar' ? { autonomia: o.autonomia as never } : {}),
         ...(mensajeId && !o.lateral ? { mensajeId } : {}),
-        ...(o.lateral ? { lateral: true } : {})
+        ...(o.lateral ? { lateral: true } : {}),
+        ...(o.adjuntos?.length ? { adjuntos: o.adjuntos } : {})
       }
       const previa = await this.d.nucleo.sesiones.transcripcion(sesionFinal).catch(() => undefined)
       // Una pregunta lateral suele acabar antes que la tarea a la que pregunta: si la conversación aún no está guardada, espera y
@@ -729,7 +730,8 @@ export class ServicioRemoto {
         busAsistente.emitir({
           tipo: 'iniciada', ejecucionId, sesionId: sesionFinal ?? '', prompt: o.prompt, origen: 'celular', modo: o.grupo ? 'grupo' : o.modo,
           ...(o.proyectoId ? { proyectoId: o.proyectoId } : {}), ...(o.destino ? { destino: o.destino } : {}), ...(o.lateral ? { lateral: true } : {}),
-          ...(o.autonomia === 'ediciones' || o.autonomia === 'autonomo' ? { autonomia: o.autonomia } : {})
+          ...(o.autonomia === 'ediciones' || o.autonomia === 'autonomo' ? { autonomia: o.autonomia } : {}),
+          ...(o.adjuntos?.length ? { adjuntos: o.adjuntos } : {})
         })
       }
     }
@@ -745,6 +747,17 @@ export class ServicioRemoto {
     return { ejecucionId: r.ejecucionId, sesionId: '' }
   }
 
+  /**
+   * Nombre, tipo y tamaño de los adjuntos de un mensaje, para pintarlos en su burbuja (aquí y en el chat del escritorio) y guardarlos
+   * con el turno. Los que no se encuentren se omiten: el núcleo es quien decide si el mensaje puede salir sin ellos.
+   */
+  private async datosAdjuntos(ids: string[]): Promise<Adjunto[]> {
+    const obtener = this.d.nucleo.adjuntos?.obtener
+    if (!ids.length || !obtener) return []
+    const l = await Promise.all(ids.map((id) => obtener.call(this.d.nucleo.adjuntos, id).catch(() => undefined)))
+    return l.filter((a): a is Adjunto => !!a)
+  }
+
   /** «Preguntar ahora»: responde sobre la tarea en marcha sin pararla (o la ajusta). Se guarda como turno lateral. */
   private async lateral(controladorId: string, p: Record<string, unknown>): Promise<EjecucionIniciada> {
     const ejecucionId = texto(p.ejecucionId, 100)
@@ -753,10 +766,11 @@ export class ServicioRemoto {
     const viva = this.vivas.get(ejecucionId)
     if (!viva) throw new ErrorRemoto('Esa tarea ya terminó: envíalo como mensaje normal.', 'no-encontrado')
     if (!this.d.nucleo.preguntarLateral) throw new ErrorRemoto('Este Odesk Code no admite preguntas laterales.', 'metodo')
-    const seguir = this.seguidor({ prompt, modo: 'chat', proyectoId: viva.proyectoId, lateral: true, ...(viva.sesionId ? { sesionId: viva.sesionId } : {}) })
+    const adjuntos = idsAdjuntos(p.adjuntos)
+    const seguir = this.seguidor({ prompt, modo: 'chat', proyectoId: viva.proyectoId, lateral: true, ...(viva.sesionId ? { sesionId: viva.sesionId } : {}), adjuntos: await this.datosAdjuntos(adjuntos) })
     let r: EjecucionIniciada
     try {
-      r = await this.d.nucleo.preguntarLateral(ejecucionId, prompt, seguir.alEvento, idsAdjuntos(p.adjuntos))
+      r = await this.d.nucleo.preguntarLateral(ejecucionId, prompt, seguir.alEvento, adjuntos)
     } catch (e) {
       throw new ErrorRemoto((e as Error).message, 'entrada')
     }
@@ -1038,7 +1052,8 @@ export class ServicioRemoto {
     if (a.tipo === 'iniciada') {
       const v = this.viva(a.ejecucionId, a.prompt, a.proyectoId)
       Object.assign(v, { sesionId: a.sesionId, origen: a.origen, prompt: a.prompt })
-      v.turno = { ...v.turno, prompt: a.prompt }
+      const adjuntos = adjuntosDeTurno(a.adjuntos)
+      v.turno = { ...v.turno, prompt: a.prompt, ...(adjuntos ? { adjuntos } : {}) }
       for (const ev of this.huerfanos.get(a.ejecucionId) ?? []) this.aplicar(v, ev)
       this.huerfanos.delete(a.ejecucionId)
       this.difundir('ejecucion', { accion: 'iniciada', ejecucion: this.vista(v) })

@@ -76,6 +76,17 @@ export function faseDeLinea(lineaBruta: string, motor: IdMotor): IdFase | undefi
   return undefined
 }
 
+/**
+ * ¿La línea es un paso del compilador? Tareas de Gradle (`> Task :app:x`, también con el prefijo `[RUN_GRADLEW]` de EAS; con
+ * `--console=plain` Gradle escribe una por tarea, también las `UP-TO-DATE`) y pasos de xcodebuild. Se cuentan para el % de «Compilar».
+ */
+export function esPasoCompilador(lineaBruta: string, motor: IdMotor): boolean {
+  if (motor === 'eas-nube') return false
+  const linea = sinAnsi(lineaBruta).trim()
+  if (/^(\[[A-Z_]+\]\s*)?> Task :\S/.test(linea)) return true
+  return motor !== 'gradle' && /^(\[[A-Z_]+\]\s*)?(CompileC|CompileSwift|SwiftCompile|SwiftEmitModule|Ld|ProcessInfoPlistFile|CompileAssetCatalog|CompileStoryboard|PhaseScriptExecution|CodeSign) /.test(linea)
+}
+
 /** La fase solo avanza (EAS repite fases cortas al final): devuelve la nueva si va después de la actual. */
 export function avanzarFase(actual: IdFase | undefined, nueva: IdFase | undefined, motor: IdMotor): IdFase | undefined {
   if (!nueva) return actual

@@ -133,3 +133,142 @@ describe('control desde el celular', () => {
     expect(politicaRemota('compilaciones', 'guardarAjustes', {})).toBeUndefined()
   })
 })
+
+describe('configurar y gestionar el módulo desde el Asistente', () => {
+  /** Módulo falso con estado: variables, ajustes y lo que se pidió. */
+  function moduloConEstado() {
+    const llamadas: { op: string; e: unknown }[] = []
+    const estado = {
+      variables: [
+        { clave: 'EXPO_PUBLIC_API_URL', valor: 'http://{{LAN_IP}}:3000/api' },
+        { clave: 'SENTRY_TOKEN', valor: 'secreto-de-prueba' }
+      ],
+      enGitignore: false,
+      ajustes: { carpetaArtefactos: '/a', carpetaTrabajo: '/t', retencionPorGrupo: 5, retencionTotalGb: 20, retencionModo: 'papelera', discoMinimoGb: 10, ramMinimaGb: 3, avisoDiscoGb: 15, paralelas: 1, gradle: { xmx: '4g', metaspace: '1g', workers: null, daemon: false }, rutas: {}, limpiezaProgramada: 'nunca', descargaMovilMaxMb: 100 }
+    }
+    const base = moduloFalso([])
+    const operar = (async (op: string, e: Record<string, unknown>) => {
+      llamadas.push({ op, e })
+      switch (op) {
+        case 'variables':
+          return { variables: estado.variables.map((v) => ({ ...v })), archivo: '/p/movil/.env.appbuild.local', existe: true, enGitignore: estado.enGitignore }
+        case 'guardarVariables':
+          estado.variables = e.variables as typeof estado.variables
+          return { ok: true }
+        case 'ajustes':
+          return estado.ajustes
+        case 'guardarAjustes':
+          Object.assign(estado.ajustes, e.ajustes)
+          return estado.ajustes
+        case 'keystores':
+          return []
+        case 'gradleBloque':
+          return { aplicado: false, archivo: '/g', sugerido: { xmx: '6g', metaspace: '1g', workers: null, daemon: false } }
+        case 'resumen':
+          return { perfilBase: 'preview', perfil: {}, variables: [], avisos: [{ id: 'cleartext', texto: 'Release con http://' }], nombreArtefacto: 'movil.apk', autoIncrementoPerfil: false }
+        case 'diagnostico':
+          return [
+            { id: 'java', grupo: 'android', nombre: 'Java', estado: 'error', detalle: 'No está instalado', solucion: 'Instala JDK 17', comando: 'sudo apt install openjdk-17-jdk' },
+            { id: 'xcode', grupo: 'ios', nombre: 'Xcode', estado: 'error', detalle: 'Solo macOS' },
+            { id: 'node', grupo: 'herramientas', nombre: 'Node', estado: 'ok', detalle: '22' }
+          ]
+        case 'recompilar':
+          return { ok: true, compilacion: c({ id: 'c9', estado: 'en-cola' }) }
+        case 'instalar':
+          return { ok: true, mensaje: 'Instalada en Pixel.' }
+        default:
+          return base.operar(op as never, e as never)
+      }
+    }) as ModuloCompilaciones['operar']
+    return { llamadas, estado, modulo: { ...base, operar } }
+  }
+
+  it('las nuevas tienen su riesgo y las que preguntan o tardan esperan más', () => {
+    const r = Object.fromEntries(HERRAMIENTAS_COMPILACIONES.map((h) => [h.nombre, h.riesgo]))
+    expect(r).toMatchObject({ compilaciones_revisar_app: 'lectura', compilaciones_resumen: 'lectura', compilaciones_variables: 'lectura', compilaciones_ajustes: 'lectura', compilaciones_dispositivos: 'lectura', compilaciones_almacenamiento: 'lectura', compilaciones_abrir: 'lectura', compilaciones_variables_guardar: 'escritura', compilaciones_entorno_guardar: 'escritura', compilaciones_entorno_eliminar: 'escritura', compilaciones_ajustes_guardar: 'escritura', compilaciones_fijar: 'escritura', compilaciones_recompilar: 'ejecucion', compilaciones_instalar: 'ejecucion' })
+    for (const n of ['compilaciones_revisar_app', 'compilaciones_recompilar', 'compilaciones_instalar', 'compilaciones_ajustes_guardar', 'compilaciones_entorno_eliminar']) expect(PUEDEN_CONFIRMAR.has(n)).toBe(true)
+  })
+
+  it('las variables secretas salen tapadas y guardar con el valor tapado conserva el que había', async () => {
+    const { modulo, estado } = moduloConEstado()
+    const ia = new ControlCompilacionesIA(modulo, async () => true)
+    const leidas = (await ia.ejecutar('compilaciones_variables', {}, { proyectoId: 'p1' })).texto
+    expect(leidas).not.toContain('secreto-de-prueba')
+    expect(leidas).toContain('••••••')
+    expect(leidas).toContain('.gitignore')
+    const r = await ia.ejecutar('compilaciones_variables_guardar', { variables: [{ clave: 'SENTRY_TOKEN', valor: '••••••' }, { clave: 'EXPO_PUBLIC_ENV', valor: 'local' }], quitar: ['EXPO_PUBLIC_API_URL'] }, { proyectoId: 'p1' })
+    expect(r.error).toBeFalsy()
+    expect(estado.variables).toEqual([
+      { clave: 'SENTRY_TOKEN', valor: 'secreto-de-prueba' },
+      { clave: 'EXPO_PUBLIC_ENV', valor: 'local' }
+    ])
+    expect(r.texto).not.toContain('secreto-de-prueba')
+  })
+
+  it('ajustes: memoria de Gradle sin preguntar; rutas de programas y carpetas solo si la persona lo confirma', async () => {
+    const { modulo, estado } = moduloConEstado()
+    let preguntas = 0
+    let permitir = false
+    const ia = new ControlCompilacionesIA(modulo, async () => (preguntas++, permitir))
+    expect((await ia.ejecutar('compilaciones_ajustes_guardar', { gradle_xmx: 'mucha' }, {})).error).toBe(true)
+    expect((await ia.ejecutar('compilaciones_ajustes_guardar', { gradle_xmx: '6g', paralelas: 2 }, {})).error).toBeFalsy()
+    expect(estado.ajustes.gradle.xmx).toBe('6g')
+    expect(estado.ajustes.paralelas).toBe(2)
+    expect(preguntas).toBe(0)
+    expect((await ia.ejecutar('compilaciones_ajustes_guardar', { ruta_eas: '/tmp/eas-raro' }, {})).error).toBe(true)
+    expect(preguntas).toBe(1)
+    expect(estado.ajustes.rutas).toEqual({})
+    permitir = true
+    expect((await ia.ejecutar('compilaciones_ajustes_guardar', { ruta_eas: '/opt/eas' }, {})).error).toBeFalsy()
+    expect(estado.ajustes.rutas).toEqual({ eas: '/opt/eas' })
+    const leidos = (await ia.ejecutar('compilaciones_ajustes', {}, {})).texto
+    expect(leidos).toContain('gradle_sugerido_para_este_equipo')
+  })
+
+  it('revisar la app: pendientes con su arreglo, solo de esta plataforma, y si se puede compilar', async () => {
+    const { modulo } = moduloConEstado()
+    const ia = new ControlCompilacionesIA(modulo, async () => true)
+    const r = JSON.parse((await ia.ejecutar('compilaciones_revisar_app', { plataforma: 'android' }, { proyectoId: 'p1' })).texto)
+    expect(r.listo).toBe(false) // Java falta (error del diagnóstico)
+    expect(r.motor).toBe('eas-local')
+    const textos = r.pendientes.map((p: { que: string }) => p.que).join('\n')
+    expect(textos).toContain('Java')
+    expect(textos).not.toContain('Xcode')
+    expect(textos).toContain('.gitignore')
+    expect(textos).toContain('Release con http://')
+    expect(r.pendientes.find((p: { que: string }) => p.que.startsWith('Java')).comando_para_la_persona).toBe('sudo apt install openjdk-17-jdk')
+  })
+
+  it('recompilar en EAS nube y desinstalar antes de instalar se confirman; abrir lleva a la pantalla', async () => {
+    const { modulo, llamadas } = moduloConEstado()
+    const preguntas: string[] = []
+    const acciones: unknown[] = []
+    const historial = [c({ config: { ...c({}).config, motor: 'eas-nube' } })]
+    const conHistorial = { ...modulo, operar: (async (op: string, e: never) => (op === 'historial' ? historial : modulo.operar(op as never, e))) as ModuloCompilaciones['operar'] }
+    const ia = new ControlCompilacionesIA(conHistorial, async (p) => (preguntas.push(p), false), (a) => acciones.push(a))
+    expect((await ia.ejecutar('compilaciones_recompilar', { id: 'c1' }, {})).error).toBe(true)
+    expect(preguntas[0]).toMatch(/GASTA CRÉDITOS/)
+    expect(llamadas.some((l) => l.op === 'recompilar')).toBe(false)
+    expect((await ia.ejecutar('compilaciones_instalar', { id: 'c1', dispositivo: 'R5', desinstalar_antes: true }, {})).error).toBe(true)
+    expect(preguntas[1]).toMatch(/BORRA LOS DATOS/)
+    expect((await ia.ejecutar('compilaciones_instalar', { id: 'c1', dispositivo: 'R5' }, {})).texto).toBe('Instalada en Pixel.')
+    await ia.ejecutar('compilaciones_abrir', { id: 'c1' }, {})
+    expect(acciones).toEqual([{ tipo: 'compilaciones', pestana: 'curso', id: 'c1' }])
+  })
+
+  it('quitar un entorno propio lo confirma la persona; uno de serie sin cambios no se quita', async () => {
+    const { modulo, llamadas } = moduloConEstado()
+    const opciones = await modulo.operar('opciones', { proyectoId: 'p1' })
+    const conEntornos = {
+      ...modulo,
+      operar: (async (op: string, e: never) => (op === 'opciones' ? { ...opciones, entornos: [...opciones.entornos, { id: 'staging', nombre: 'Staging', perfilBase: 'preview' }] } : modulo.operar(op as never, e))) as ModuloCompilaciones['operar']
+    }
+    const preguntas: string[] = []
+    const ia = new ControlCompilacionesIA(conEntornos, async (p) => (preguntas.push(p), false))
+    expect((await ia.ejecutar('compilaciones_entorno_eliminar', { id: 'local' }, { proyectoId: 'p1' })).texto).toMatch(/de serie/)
+    expect((await ia.ejecutar('compilaciones_entorno_eliminar', { id: 'staging' }, { proyectoId: 'p1' })).error).toBe(true)
+    expect(preguntas).toHaveLength(1)
+    expect(preguntas[0]).toContain('Staging')
+    expect(llamadas.some((l) => l.op === 'eliminarEntorno')).toBe(false)
+  })
+})

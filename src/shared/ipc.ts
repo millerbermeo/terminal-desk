@@ -18,6 +18,7 @@ import type { NombreOperacionGit, OperacionesGit } from './versiones'
 import type { EstadoZoom } from './zoom'
 import type { NombreOperacionApi, OperacionesApi } from './api'
 import type { EstadoArranque, NombreOperacionArranque, OperacionesArranque, TerminalArranque } from './arranque'
+import type { NombreOperacionNgrok, OperacionesNgrok, TunelNgrok } from './ngrok'
 import type { DatosCompilacion, EventoCompilaciones, NombreOperacionCompilaciones, OperacionesCompilaciones } from './compilaciones'
 import type { EventoVideos, NombreOperacionVideos, OperacionesVideos } from './videos'
 import type { EstadoVoz, ResultadoVoz } from './voz'
@@ -144,6 +145,10 @@ export const Canales = {
   chatEvento: 'chat:evento',
   credencialesOperar: 'credenciales:operar',
   arranqueOperar: 'arranque:operar',
+  /** Cuentas de ngrok y túneles de los servicios (`OperacionesNgrok`). */
+  ngrokOperar: 'ngrok:operar',
+  /** main → vista: cambio de estado del túnel de un servicio (abriendo, abierto, reconectando, error, cerrado). */
+  ngrokEstado: 'ngrok:estado',
   vozEstado: 'voz:estado',
   vozTranscribir: 'voz:transcribir',
   /** main → ventana principal: decodificar a PCM 16 kHz el audio que dictó un celular; la respuesta vuelve por `vozDecodificarRespuesta`. */
@@ -558,6 +563,11 @@ export interface ApiCentro {
     onEstado(cb: (e: EstadoArranque) => void): () => void
     /** main abrió la terminal de un comando: hay que mostrarla en la pestaña del proyecto. */
     onTerminal(cb: (t: TerminalArranque) => void): () => void
+  }
+  /** Exponer servicios con ngrok: cuentas (el token nunca llega aquí), ajuste de cada servicio y sus túneles. */
+  ngrok: {
+    operar<K extends NombreOperacionNgrok>(op: K, entrada: OperacionesNgrok[K]['entrada']): Promise<OperacionesNgrok[K]['salida']>
+    onEstado(cb: (t: TunelNgrok) => void): () => void
   }
   /** Compilaciones de apps móviles (Expo / React Native): main abre la pty de cada una y la interfaz la adjunta (no muere al recargar). */
   compilaciones: {

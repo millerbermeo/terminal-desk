@@ -1,3 +1,5 @@
+import type { Adjunto } from './core/adjuntos'
+
 /**
  * Control remoto desde el celular (app «terminal-desk-mobile»). El escritorio abre un WebSocket saliente a `/remoto/ws` del API
  * (relevo) y solo obedece a celulares vinculados por QR; todo lo que va dentro de los sobres está cifrado de extremo a extremo
@@ -154,6 +156,8 @@ export type AvisoExterno =
       autonomia?: 'preguntar' | 'ediciones' | 'autonomo'
       /** «Preguntar ahora» sobre una tarea en marcha: solo la recoge el chat que muestra esa conversación. */
       lateral?: boolean
+      /** Archivos que se mandaron con el mensaje (se pintan en su burbuja). */
+      adjuntos?: Adjunto[]
     }
   | { tipo: 'resuelta'; solicitudId: string }
 

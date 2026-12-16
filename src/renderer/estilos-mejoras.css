@@ -639,6 +639,28 @@ body {
 .serv-chip.est-arrancando .serv-punto, .serv-chip.est-pendiente .serv-punto { background: var(--aviso); }
 .serv-chip.est-error .serv-punto { background: var(--error); }
 
+/* ngrok: túnel público de un servicio */
+.serv-ngrok { display: inline-grid; place-items: center; color: var(--texto-suave); }
+.serv-ngrok svg { width: 12px; height: 12px; }
+.serv-ngrok.est-abierto { color: var(--ok); }
+.serv-ngrok.est-abriendo, .serv-ngrok.est-reconectando { color: var(--aviso); }
+.serv-ngrok.est-error { color: var(--error); }
+.ngrok-barra { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 12px; border-bottom: 1px solid var(--borde); background: var(--bg-sutil); font-size: 12px; }
+.ngrok-barra > svg { flex: none; width: 14px; height: 14px; color: var(--texto-suave); }
+.ngrok-barra.est-abierto > svg { color: var(--ok); }
+.ngrok-barra.est-abriendo > svg, .ngrok-barra.est-reconectando > svg { color: var(--aviso); }
+.ngrok-barra.est-error > svg { color: var(--error); }
+.ngrok-url { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--acento); }
+.ngrok-texto { color: var(--texto-suave); white-space: nowrap; }
+.ngrok-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--aviso); }
+.ngrok-msg.error { color: var(--error); }
+.ngrok-acciones { margin-left: auto; flex: none; display: flex; gap: 6px; }
+.arr-ngrok { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px dashed var(--borde); border-radius: 8px; }
+.arr-ngrok-chip.est-abierto { color: var(--ok); border-color: rgba(52, 211, 153, 0.28); }
+.arr-ngrok-chip.est-error { color: var(--error); border-color: rgba(248, 113, 113, 0.3); }
+.arr-ngrok-chip.est-abriendo, .arr-ngrok-chip.est-reconectando { color: var(--aviso); }
+.ngrok-cuentas .ngrok-cuenta { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
 /* Nombres de proyecto repetidos: en rojo para que se noten y se editen. */
 .cfg-proyecto.repetido { border-color: var(--error); background: color-mix(in srgb, var(--error) 8%, transparent); }
 .cfg-proyecto.repetido strong { color: var(--error); }

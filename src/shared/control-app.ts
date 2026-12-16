@@ -7,6 +7,8 @@ export type AccionIa =
   | { tipo: 'asistente-enviar'; proyectoId: string; mensaje: string }
   /** Se quitó o clonó un proyecto: la interfaz vuelve a leer la lista. */
   | { tipo: 'proyectos-cambiados' }
+  /** Abrir la pantalla Compilaciones en una pestaña (y una compilación): `compilaciones_abrir`. */
+  | { tipo: 'compilaciones'; pestana: 'nueva' | 'curso' | 'historial' | 'dispositivos' | 'almacenamiento' | 'diagnostico' | 'ajustes'; id?: string }
 
 /** Cliente MCP externo al que se le puede instalar el servidor «odesk». */
 export type ClienteMcpExterno = 'claude-code' | 'claude-desktop' | 'cursor' | 'vscode'

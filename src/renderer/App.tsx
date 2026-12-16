@@ -15,7 +15,7 @@ import { controlLlamada } from './chat/llamadas'
 import { Inicio } from './components/Inicio'
 import { Versiones } from './components/Versiones'
 import { Api } from './components/Api'
-import { Compilaciones } from './compilaciones/Compilaciones'
+import { Compilaciones, EVENTO_IR_COMPILACIONES } from './compilaciones/Compilaciones'
 import { iniciarAlmacenCompilaciones } from './compilaciones/almacen'
 import { Videos } from './videos/Videos'
 import { iniciarAlmacenVideos } from './videos/almacen'
@@ -52,6 +52,7 @@ const Documentacion = lazy(() => import('./components/Documentacion').then((m) =
 const ConfigProyectos = lazy(() => import('./components/ConfigProyectos').then((m) => ({ default: m.ConfigProyectos })))
 const ConfigAgentes = lazy(() => import('./components/ConfigAgentes').then((m) => ({ default: m.ConfigAgentes })))
 const AccesoEquipo = lazy(() => import('./components/AccesoEquipo').then((m) => ({ default: m.AccesoEquipo })))
+const CuentasNgrok = lazy(() => import('./components/CuentasNgrok').then((m) => ({ default: m.CuentasNgrok })))
 const ControlarPc = lazy(() => import('./components/ControlarPc').then((m) => ({ default: m.ControlarPc })))
 const ControlRemoto = lazy(() => import('./components/ControlRemoto').then((m) => ({ default: m.ControlRemoto })))
 const GitHubCuenta = lazy(() => import('./components/GitHubCuenta').then((m) => ({ default: m.GitHubCuenta })))
@@ -527,6 +528,11 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
   const accionIa = useRef<(a: AccionIa) => Promise<void>>(async () => undefined)
   accionIa.current = async (a) => {
     if (a.tipo === 'proyectos-cambiados') return void (await window.api.proyectos.listar().then(setDatos).catch(() => undefined))
+    if (a.tipo === 'compilaciones') {
+      setVista('compilaciones')
+      window.dispatchEvent(new CustomEvent(EVENTO_IR_COMPILACIONES, { detail: { pestana: a.pestana, ...(a.id ? { id: a.id } : {}) } }))
+      return
+    }
     if (a.tipo === 'cerrar-terminal') {
       for (const v of ventanasRef.current) {
         const t = v.terminales.find((x) => x.ptyId === a.ptyId)
@@ -1068,6 +1074,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
         {vista === 'github' && <GitHubCuenta datos={datos} onDatos={setDatos} />}
         {vista === 'remoto' && <ControlRemoto />}
         {vista === 'acceso' && <AccesoEquipo />}
+        {vista === 'ngrok' && <CuentasNgrok />}
         {vista === 'proveedores' && <ConfigProveedores proveedores={proveedores} onProveedores={setProveedores} />}
       </Suspense>
       <Asistente datos={datos} visible={vista === 'asistente'} />

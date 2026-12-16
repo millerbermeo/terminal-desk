@@ -80,7 +80,10 @@ describe('ficha de una compilación', () => {
     expect(html).toContain('Cancelar')
     expect(html).toContain('aria-current="step"')
     expect(html).toMatch(/role="progressbar"[^>]*aria-valuenow="\d+"/)
-    expect(html).toContain('estimado 5 min 00 s')
+    // Prebuild (después de preparar y dependencias) con un minuto de los cinco estimados: 22 % y el tiempo que falta.
+    expect(html).toContain('aria-valuenow="22"')
+    expect(html).toContain('<span class="cmp-porcentaje vivo">22 %</span>')
+    expect(html).toMatch(/quedan ~(4 min 00|3 min 59) s/)
     expect(html).not.toContain('Recompilar')
   })
 })

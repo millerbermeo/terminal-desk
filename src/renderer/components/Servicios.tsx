@@ -2,9 +2,12 @@ import { useRef, useState } from 'react'
 import type { EstadoArranque } from '@shared/arranque'
 import type { TerminalInfo } from '../App'
 import { EstadoVacio } from './EstadoVacio'
-import { IconoDetener, IconoPestanas, IconoRayo, IconoReiniciar, IconoRejilla } from './Iconos'
+import { IconoDetener, IconoGlobo, IconoPestanas, IconoRayo, IconoReiniciar, IconoRejilla } from './Iconos'
 import { TerminalGrid, type Modo } from './TerminalGrid'
 import { transferidas } from './TerminalPanel'
+import { claveServicio } from '@shared/ngrok'
+import { BarraNgrok } from '../ngrok/BarraNgrok'
+import { ETIQUETA_TUNEL, useAjustesNgrok, useNgrok } from '../ngrok/almacen'
 
 interface Props {
   visible: boolean
@@ -43,6 +46,8 @@ export function Servicios({ visible, terminales, grupoDe, estados, onCerrar, onP
   const [porGrupo, setPorGrupo] = useState<Record<string, EstadoGrupo>>({})
   const [elegido, setElegido] = useState<string | null>(null)
   const grupoPrevio = useRef(new Map<string, string>())
+  const { tuneles } = useNgrok()
+  useAjustesNgrok(proyectosDe(terminales))
 
   // grupos en el orden en que aparecieron sus servicios
   const grupos: { id: string; nombre: string; terminales: TerminalInfo[] }[] = []
@@ -113,11 +118,13 @@ export function Servicios({ visible, terminales, grupoDe, estados, onCerrar, onP
               <div className="servicios-chips" role="tablist" aria-label={`Servicios de ${g.nombre}`}>
                 {g.terminales.map((t) => {
                   const est = t.arranque ? estados[`${t.arranque.proyectoId}|${t.arranque.comandoId}`] : undefined
+                  const tunel = t.arranque ? tuneles[claveServicio(t.arranque.proyectoId, t.arranque.comandoId)] : undefined
                   return (
                     <span key={t.id} className={`serv-chip est-${est?.estado ?? 'pendiente'}${t.id === activa ? ' activo' : ''}`}>
-                      <button role="tab" aria-selected={t.id === activa} className="serv-chip-nombre" onClick={() => cambiar(g.id, (x) => ({ ...x, activa: t.id }))} title={`${t.titulo} · ${est ? ETIQUETA[est.estado] : ''}${est?.mensaje ? ` · ${est.mensaje}` : ''}`}>
+                      <button role="tab" aria-selected={t.id === activa} className="serv-chip-nombre" onClick={() => cambiar(g.id, (x) => ({ ...x, activa: t.id }))} title={`${t.titulo} · ${est ? ETIQUETA[est.estado] : ''}${est?.mensaje ? ` · ${est.mensaje}` : ''}${tunel ? ` · ngrok: ${tunel.url ?? ETIQUETA_TUNEL[tunel.estado]}` : ''}`}>
                         <span className="serv-punto" aria-hidden="true" />
                         {t.titulo}
+                        {tunel && <span className={`serv-ngrok est-${tunel.estado}`} aria-label={`ngrok: ${ETIQUETA_TUNEL[tunel.estado]}`}><IconoGlobo /></span>}
                       </button>
                       {t.arranque && (
                         <button className="serv-chip-parar" title="Detener este servicio" aria-label={`Detener ${t.titulo}`} onClick={() => onDetener(t.arranque!.proyectoId, t.arranque!.comandoId)}>
@@ -152,6 +159,10 @@ export function Servicios({ visible, terminales, grupoDe, estados, onCerrar, onP
                 </div>
               </div>
             </div>
+            {(() => {
+              const a = g.terminales.find((t) => t.id === activa)?.arranque
+              return a ? <BarraNgrok key={`${a.proyectoId}|${a.comandoId}`} proyectoId={a.proyectoId} comandoId={a.comandoId} enMarcha={estados[`${a.proyectoId}|${a.comandoId}`]?.estado === 'listo'} /> : null
+            })()}
             <TerminalGrid
               terminales={g.terminales}
               activa={activa}

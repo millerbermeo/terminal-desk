@@ -4,7 +4,7 @@ import { proyectosConNombreRepetido, type DatosProyectos, type Proyecto, type Pr
 import { sinRaiz } from '../raizGrupo'
 import logo from '../assets/logo.png'
 import { useChat } from '../chat/almacen'
-import { resumenActivas, useCompilaciones } from '../compilaciones/almacen'
+import { IndicadorCompilaciones } from '../compilaciones/Indicador'
 import { resumenVideosActivos, useVideos } from '../videos/almacen'
 import { IconoMartillo } from '../compilaciones/Iconos'
 import { IconoCarpeta, IconoAbrirTodas, IconoChevron, IconoChispa, IconoEngranaje, IconoApi, IconoBuscar, IconoChat, IconoGitHub, IconoCelular, IconoEscudo, IconoGlobo, IconoInicio, IconoLibro, IconoMas, IconoMonitor, IconoNota, IconoNube, IconoPanelLateral, IconoRama, IconoRayo, IconoTareas, IconoTeclado, IconoUsuario } from './Iconos'
@@ -91,6 +91,7 @@ const NAV: { grupo: string; items: ItemNav[] }[] = [
       { vista: 'github', icono: <IconoGitHub />, texto: 'GitHub', titulo: 'Tu cuenta de GitHub: perfil, permisos, organizaciones, repositorios y lo pendiente' },
       { vista: 'remoto', icono: <IconoCelular />, texto: 'Control desde el celular', titulo: 'Manejar este equipo y su Asistente desde el celular, desde el navegador o desde el Odesk de otro PC' },
       { vista: 'acceso', icono: <IconoEscudo />, texto: 'Acceso del Asistente', titulo: 'Dónde puede escribir el Asistente fuera del proyecto, comandos aislados y copias de respaldo' },
+      { vista: 'ngrok', icono: <IconoGlobo />, texto: 'ngrok', titulo: 'Cuentas de ngrok para publicar tus servicios en internet' },
       { vista: 'agentes', icono: <IconoChispa />, texto: 'Skills', titulo: 'Skills de Claude Code por grupo o proyecto (los subagentes los crea Claude solo)' },
       { vista: 'proveedores', icono: <IconoChispa />, texto: 'Proveedores de IA' },
       { vista: 'config', icono: <IconoEngranaje />, texto: 'Configurar proyectos' },
@@ -133,7 +134,7 @@ function useBarraCompacta(): [boolean, boolean, () => void] {
   return [manual || estrecho, estrecho, alternar]
 }
 
-export type Vista = 'inicio' | 'chat' | 'terminales' | 'servicios' | 'config' | 'github' | 'remoto' | 'controlar-pc' | 'acceso' | 'proveedores' | 'agentes' | 'asistente' | 'tareas' | 'versiones' | 'compilaciones' | 'videos' | 'acerca' | 'api' | 'navegador' | 'guia' | 'atajos'
+export type Vista = 'inicio' | 'chat' | 'terminales' | 'servicios' | 'config' | 'github' | 'remoto' | 'controlar-pc' | 'acceso' | 'ngrok' | 'proveedores' | 'agentes' | 'asistente' | 'tareas' | 'versiones' | 'compilaciones' | 'videos' | 'acerca' | 'api' | 'navegador' | 'guia' | 'atajos'
 
 interface MenuIA {
   proyecto: Proyecto
@@ -143,7 +144,6 @@ interface MenuIA {
 
 export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorProyecto, caidos, onNueva, onMulti, onAbrirCarpeta, onAgregarRuta, proveedores, onAbrirConProveedor, vista, onVista, pendientesAsistente, onAbrirAsistente, onArranque, enMarcha, serviciosActivos, email, onCuenta, onNotas, pendientes, avisosPorProyecto, onClonarPendientes }: Props) {
   const chatNoLeidos = useChat().noLeidos
-  const compilando = resumenActivas(useCompilaciones().compilaciones)
   const videosActivos = resumenVideosActivos(useVideos())
   const [cerrados, setCerrados] = useState<Set<string>>(new Set())
   const [menu, setMenu] = useState<MenuIA | null>(null)
@@ -388,15 +388,7 @@ export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorP
                 <span className="item-icono">{i.icono}</span>
                 <span className="txt">{i.texto}</span>
                 {i.vista === 'servicios' && serviciosActivos > 0 && <span className="insignia" title="Servicios abiertos">{serviciosActivos}</span>}
-                {i.vista === 'compilaciones' && compilando.activas > 0 && (
-                  <span className="cmp-indicador" title={`${compilando.titulo ?? 'En cola'}${compilando.progreso !== undefined ? ` · ${Math.round(compilando.progreso * 100)} %` : ''} · ${compilando.activas} activa${compilando.activas > 1 ? 's' : ''}`} role="status" aria-label={`Compilando: ${Math.round((compilando.progreso ?? 0) * 100)} %`}>
-                    <svg viewBox="0 0 20 20" aria-hidden="true">
-                      <circle cx="10" cy="10" r="8" className="pista" />
-                      <circle cx="10" cy="10" r="8" className="avance" style={{ strokeDashoffset: 50.27 * (1 - (compilando.progreso ?? 0)) }} />
-                    </svg>
-                    {compilando.activas > 1 && <span>{compilando.activas}</span>}
-                  </span>
-                )}
+                {i.vista === 'compilaciones' && <IndicadorCompilaciones />}
                 {i.vista === 'videos' && videosActivos.grabando && <span className="vd-punto-rec" title="Grabando" role="status" aria-label="Grabando" />}
                 {i.vista === 'videos' && !videosActivos.grabando && videosActivos.activos > 0 && (
                   <span className="cmp-indicador" title={`${videosActivos.titulo ?? 'En cola'}${videosActivos.progreso !== undefined ? ` · ${Math.round(videosActivos.progreso * 100)} %` : ''}`} role="status" aria-label={`Montando: ${Math.round((videosActivos.progreso ?? 0) * 100)} %`}>

@@ -3,6 +3,7 @@ import {
   ESPERAS,
   describirConflicto,
   esperaPorDefecto,
+  normalizarEspacios,
   puertoSugerido,
   validarComando,
   type ComandoArranque,
@@ -13,6 +14,8 @@ import {
   type Resolucion
 } from '@shared/arranque'
 import type { Proyecto } from '@shared/modelos'
+import { claveServicio, validarAjuste, type AjusteNgrok, type CuentaNgrok } from '@shared/ngrok'
+import { ajustarNgrok, ETIQUETA_TUNEL, useAjustesNgrok, useNgrok } from '../ngrok/almacen'
 import { EstadoVacio } from './EstadoVacio'
 import { IconoAbrirTodas, IconoBasura, IconoDetener, IconoLapiz, IconoReiniciar, IconoRayo, IconoCerrar } from './Iconos'
 import { confirmar } from '../confirmar'
@@ -38,9 +41,13 @@ interface Formulario {
   textoListo: string
   segundos: string
   siempre: boolean
+  /** Cuenta de ngrok vinculada (vacío = sin ngrok). Solo en este equipo. */
+  ngrokCuenta: string
+  ngrokExponer: boolean
+  ngrokDominio: string
 }
 
-const vacio = (): Formulario => ({ id: '', nombre: '', comando: '', cwd: '', puerto: '', esperar: 'nada', textoListo: '', segundos: '', siempre: false })
+const vacio = (): Formulario => ({ id: '', nombre: '', comando: '', cwd: '', puerto: '', esperar: 'nada', textoListo: '', segundos: '', siempre: false, ngrokCuenta: '', ngrokExponer: true, ngrokDominio: '' })
 const limpiar = (m: string): string => m.replace(/^Error invoking remote method '[^']+': (Error: )?/, '').replace(/^Arranque: /, '')
 
 const ETIQUETA_ESPERA: Record<EsperaListo, string> = {
@@ -51,7 +58,7 @@ const ETIQUETA_ESPERA: Record<EsperaListo, string> = {
 }
 const ETIQUETA_ESTADO: Record<EstadoComando, string> = { pendiente: 'En espera', arrancando: 'Arrancando…', listo: 'Listo', error: 'Error', detenido: 'Detenido', omitido: 'Omitido' }
 
-const aFormulario = (c: ComandoArranque): Formulario => ({
+const aFormulario = (c: ComandoArranque, n?: AjusteNgrok): Formulario => ({
   id: c.id,
   nombre: c.nombre,
   comando: c.comando,
@@ -60,8 +67,15 @@ const aFormulario = (c: ComandoArranque): Formulario => ({
   esperar: c.esperar,
   textoListo: c.textoListo ?? '',
   segundos: c.esperar === 'puerto' || c.esperar === 'texto' || c.esperar === 'tiempo' ? String(c.esperaMs / 1000) : '',
-  siempre: c.siempre
+  siempre: c.siempre,
+  ngrokCuenta: n?.cuentaId ?? '',
+  ngrokExponer: n?.exponer ?? true,
+  ngrokDominio: n?.dominio ?? ''
 })
+
+/** Ajuste de ngrok que pide el formulario; `null` = sin ngrok (también si el comando no tiene puerto). */
+const ajusteDe = (f: Formulario): AjusteNgrok | null =>
+  f.puerto.trim() && f.ngrokCuenta ? { cuentaId: f.ngrokCuenta, exponer: f.ngrokExponer, ...(f.ngrokDominio.trim() ? { dominio: f.ngrokDominio.trim() } : {}) } : null
 
 const aEntrada = (f: Formulario) => ({
   ...(f.id ? { id: f.id } : {}),
@@ -85,6 +99,9 @@ export function ArranqueProyecto({ proyecto, onCerrar, onVer }: Props) {
   const [continuar, setContinuar] = useState(false)
   const [ocupado, setOcupado] = useState(false)
   const [revision, setRevision] = useState<{ ids?: string[]; conflictos: ConflictoPuerto[]; resoluciones: Record<string, Resolucion> } | null>(null)
+  const [cuentasNgrok, setCuentasNgrok] = useState<CuentaNgrok[]>([])
+  const ajustesNgrok = useAjustesNgrok([proyecto.id])[proyecto.id] ?? {}
+  const { tuneles } = useNgrok()
 
   const cargar = useCallback(async (): Promise<void> => {
     const [lista, est] = await Promise.all([
@@ -94,6 +111,13 @@ export function ArranqueProyecto({ proyecto, onCerrar, onVer }: Props) {
     setComandos(lista)
     setEstados(Object.fromEntries(est.map((e) => [e.comandoId, e])))
   }, [proyecto.id])
+
+  useEffect(() => {
+    const leerCuentas = (): void => void window.api.ngrok.operar('cuentas', {}).then(setCuentasNgrok).catch(() => undefined)
+    leerCuentas()
+    window.addEventListener('focus', leerCuentas)
+    return () => window.removeEventListener('focus', leerCuentas)
+  }, [])
 
   useEffect(() => {
     void cargar().catch((e: Error) => setError(limpiar(e.message)))
@@ -124,7 +148,9 @@ export function ArranqueProyecto({ proyecto, onCerrar, onVer }: Props) {
     if (!f.nombre.trim() && !f.comando.trim()) return null
     return validarComando(aEntrada(f), comandos.filter((c) => c.id !== f.id), f.id || 'nuevo')
   }, [f, comandos])
-  const mensajeForm = f.nombre.trim() && f.comando.trim() && previa && !previa.ok ? previa.mensaje : ''
+  const ngrokPedido = ajusteDe(f)
+  const previaNgrok = ngrokPedido ? validarAjuste(ngrokPedido, cuentasNgrok.map((c) => c.id)) : null
+  const mensajeForm = f.nombre.trim() && f.comando.trim() && previa && !previa.ok ? previa.mensaje : previaNgrok && !previaNgrok.ok ? previaNgrok.mensaje : ''
 
   const guardar = async (): Promise<void> => {
     setError('')
@@ -134,6 +160,16 @@ export function ArranqueProyecto({ proyecto, onCerrar, onVer }: Props) {
       if (!r.ok) return setError(r.mensaje)
       setComandos(r.comandos)
       setAvisos(r.avisos)
+      // El ajuste de ngrok es de este equipo y va aparte: necesita el id del comando (el de uno nuevo sale por su nombre, que es único).
+      const id = f.id || r.comandos.find((c) => c.nombre.toLowerCase() === normalizarEspacios(f.nombre).toLowerCase())?.id
+      const pedido = ajusteDe(f)
+      if (id && (pedido || ajustesNgrok[id])) {
+        const rn = await ajustarNgrok(proyecto.id, id, pedido)
+        if (!rn.ok) {
+          setF({ ...f, id })
+          return setError(`El comando se guardó, pero no su ajuste de ngrok: ${rn.mensaje}`)
+        }
+      }
       setF(vacio())
     } catch (e) {
       setError(limpiar((e as Error).message))
@@ -162,6 +198,7 @@ export function ArranqueProyecto({ proyecto, onCerrar, onVer }: Props) {
     await intentar(async () => {
       setComandos(await window.api.arranque.operar('eliminar', { proyectoId: proyecto.id, id }))
       setEstados((x) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== id)))
+      if (ajustesNgrok[id]) await ajustarNgrok(proyecto.id, id, null).catch(() => undefined)
       if (f.id === id) setF(vacio())
     })
   }
@@ -278,6 +315,9 @@ export function ArranqueProyecto({ proyecto, onCerrar, onVer }: Props) {
           {comandos.map((c, i) => {
             const e = estados[c.id]
             const activo = e?.estado === 'arrancando' || e?.estado === 'listo' || e?.estado === 'pendiente'
+            const n = ajustesNgrok[c.id]
+            const tunel = tuneles[claveServicio(proyecto.id, c.id)]
+            const cuentaN = n ? cuentasNgrok.find((x) => x.id === n.cuentaId) : undefined
             return (
               <div className="arr-fila" key={c.id}>
                 <span className="arr-num" aria-label={`Posición ${i + 1}`}>{i + 1}</span>
@@ -287,10 +327,21 @@ export function ArranqueProyecto({ proyecto, onCerrar, onVer }: Props) {
                     {c.puerto !== undefined && <span className="chip" title="Puerto que abre">:{c.puerto}</span>}
                     <span className="chip" title="Cuándo se pasa al siguiente">{c.esperar === 'puerto' ? 'espera el puerto' : c.esperar === 'texto' ? `espera «${c.textoListo}»` : c.esperar === 'tiempo' ? `pausa ${c.esperaMs / 1000} s` : 'no espera'}</span>
                     {c.siempre && <span className="chip chip-ok" title="Se lanza solo al abrir el proyecto">siempre</span>}
+                    {n && (
+                      <span className={`chip arr-ngrok-chip${tunel ? ` est-${tunel.estado}` : ''}`} title={`ngrok (solo en este equipo) con «${cuentaN?.nombre ?? 'una cuenta que ya no existe'}»${n.dominio ? ` en ${n.dominio}` : ''}: ${n.exponer ? 'se publica al quedar en marcha' : 'se publica a mano desde Servicios'}${tunel ? ` · ${ETIQUETA_TUNEL[tunel.estado]}` : ''}`}>
+                        ngrok{n.exponer ? '' : ' · a mano'}{tunel ? ` · ${ETIQUETA_TUNEL[tunel.estado].toLowerCase()}` : ''}
+                      </span>
+                    )}
                   </div>
                   <code title={c.comando}>{c.comando}</code>
                   {c.cwd && <small className="arr-cwd">en {c.cwd}</small>}
                   {e?.mensaje && <small className={`arr-msg${e.estado === 'error' ? ' error' : ''}`}>{e.mensaje}</small>}
+                  {tunel?.url && (tunel.estado === 'abierto' || tunel.estado === 'reconectando') && (
+                    <small className="arr-msg">
+                      Público en <a href={tunel.url} target="_blank" rel="noreferrer">{tunel.url}</a>
+                    </small>
+                  )}
+                  {tunel?.estado === 'error' && tunel.mensaje && <small className="arr-msg error">ngrok: {tunel.mensaje}</small>}
                 </div>
                 {e && <span className={`arr-estado est-${e.estado}`}>{ETIQUETA_ESTADO[e.estado]}</span>}
                 <div className="arr-acciones">
@@ -301,7 +352,7 @@ export function ArranqueProyecto({ proyecto, onCerrar, onVer }: Props) {
                   ) : (
                     <button className="icono" style={{ opacity: 1 }} disabled={ocupado} title={e ? 'Volver a lanzar solo este' : 'Lanzar solo este'} onClick={() => void arrancar([c.id])}>{e ? <IconoReiniciar /> : <IconoAbrirTodas />}</button>
                   )}
-                  <button className="icono" style={{ opacity: 1 }} title="Editar" onClick={() => { setF(aFormulario(c)); setError(''); setAvisos([]) }}><IconoLapiz /></button>
+                  <button className="icono" style={{ opacity: 1 }} title="Editar" onClick={() => { setF(aFormulario(c, n)); setError(''); setAvisos([]) }}><IconoLapiz /></button>
                   <button className="peligro" style={{ opacity: 1 }} title="Eliminar (si está en marcha, se detiene)" onClick={() => void eliminar(c.id)}><IconoBasura /></button>
                 </div>
               </div>
@@ -340,12 +391,38 @@ export function ArranqueProyecto({ proyecto, onCerrar, onVer }: Props) {
               )}
             </div>
             <label className="ag-check"><input type="checkbox" checked={f.siempre} onChange={(e) => setF({ ...f, siempre: e.target.checked })} /> Arrancar siempre: lanzarlo solo cada vez que abra este proyecto</label>
+            {f.puerto.trim() && (
+              <div className="arr-ngrok" data-testid="arranque-ngrok">
+                <div className="ag-opciones">
+                  <select value={f.ngrokCuenta} onChange={(e) => setF({ ...f, ngrokCuenta: e.target.value, ...(e.target.value && !f.ngrokCuenta ? { ngrokExponer: true } : {}) })} aria-label="Cuenta de ngrok" style={{ maxWidth: 280 }}>
+                    <option value="">Sin ngrok</option>
+                    {cuentasNgrok.map((c) => (
+                      <option key={c.id} value={c.id}>ngrok · {c.nombre} (…{c.pista})</option>
+                    ))}
+                    {f.ngrokCuenta && !cuentasNgrok.some((c) => c.id === f.ngrokCuenta) && <option value={f.ngrokCuenta}>Cuenta que ya no existe</option>}
+                  </select>
+                  {f.ngrokCuenta && (
+                    <input placeholder="Dominio (opcional): mi-app.ngrok-free.app" value={f.ngrokDominio} onChange={(e) => setF({ ...f, ngrokDominio: e.target.value })} aria-label="Dominio de ngrok" spellCheck={false} />
+                  )}
+                </div>
+                {f.ngrokCuenta && (
+                  <label className="ag-check">
+                    <input type="checkbox" checked={f.ngrokExponer} onChange={(e) => setF({ ...f, ngrokExponer: e.target.checked })} /> Exponer con ngrok: publicarlo en internet cada vez que quede en marcha (si no, a mano desde «Servicios»)
+                  </label>
+                )}
+                <small className="arr-cwd">
+                  {cuentasNgrok.length === 0
+                    ? 'Para publicarlo en internet con ngrok, añade antes una cuenta en Ajustes → ngrok.'
+                    : 'La cuenta de ngrok y si se expone son de este equipo: en tus otros equipos este servicio no se publica salvo que lo elijas allí.'}
+                </small>
+              </div>
+            )}
             {(mensajeForm || error) && <div className="cfg-error">{mensajeForm || error}</div>}
             {avisos.map((a) => (
               <div key={a} className="cfg-nota arr-aviso">⚠ {a}</div>
             ))}
             <div className="cfg-acciones">
-              <button className="primario" disabled={!f.nombre.trim() || !f.comando.trim() || (previa !== null && !previa.ok)} onClick={() => void guardar()}>{nuevo ? 'Añadir' : 'Guardar'}</button>
+              <button className="primario" disabled={!f.nombre.trim() || !f.comando.trim() || (previa !== null && !previa.ok) || (previaNgrok !== null && !previaNgrok.ok)} onClick={() => void guardar()}>{nuevo ? 'Añadir' : 'Guardar'}</button>
             </div>
           </div>
         </section>

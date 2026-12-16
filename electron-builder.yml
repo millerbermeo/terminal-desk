@@ -30,6 +30,8 @@ asarUnpack:
   - out/main/**
   # Módulo Videos: ffmpeg se lanza como proceso aparte y un ejecutable dentro de app.asar no se puede lanzar.
   - node_modules/ffmpeg-static/**
+  # ngrok (exponer servicios): el SDK es N-API y trae el binario de cada sistema en @ngrok/ngrok-<sistema>-<arquitectura>.
+  - node_modules/@ngrok/**
 # node-pty (N-API) trae binarios para Windows y macOS y en Linux lo compila el postinstall; onnxruntime y sharp también son N-API.
 # Recompilar aquí obligaría a tener Visual Studio Build Tools/Xcode y rompería el empaquetado para la otra arquitectura de macOS.
 npmRebuild: false

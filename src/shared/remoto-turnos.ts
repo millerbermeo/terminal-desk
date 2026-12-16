@@ -55,6 +55,20 @@ export interface TurnoRemoto {
   lateral?: boolean
   /** Plan más reciente del turno (`TodoWrite`). */
   plan?: PasoPlan[]
+  /** Archivos que se mandaron con el mensaje (solo nombre y tipo: el contenido se queda en el PC). */
+  adjuntos?: AdjuntoTurno[]
+}
+
+/** Adjunto de un mensaje tal como se enseña en su burbuja. */
+export interface AdjuntoTurno {
+  nombre: string
+  tipo: string
+}
+
+/** Solo lo que hace falta para pintarlo (nombre y tipo, acotados): el `Adjunto` del PC lleva id, tamaño, tokens… */
+export function adjuntosDeTurno(l: readonly { nombre?: unknown; tipo?: unknown }[] | undefined): AdjuntoTurno[] | undefined {
+  const r = (l ?? []).slice(0, 10).flatMap((a) => (typeof a?.nombre === 'string' ? [{ nombre: recortar(a.nombre, 200), tipo: typeof a.tipo === 'string' ? a.tipo.slice(0, 20) : 'archivo' }] : []))
+  return r.length ? r : undefined
 }
 
 const MAX_RESULTADO = 2000
@@ -264,8 +278,9 @@ export function resolverSolicitud(t: TurnoRemoto, solicitudId: string): TurnoRem
 }
 
 /** Turno guardado (transcripción) → turno compacto. */
-export function turnoDesdeGuardado(g: { prompt: string; estado: string; error?: string; eventos: unknown[]; lateral?: boolean; descartado?: boolean; mensajeId?: string }): TurnoRemoto {
-  let t: TurnoRemoto = { ...turnoNuevo(g.prompt), ...(g.mensajeId ? { mensajeId: g.mensajeId } : {}), ...(g.lateral ? { lateral: true } : {}) }
+export function turnoDesdeGuardado(g: { prompt: string; estado: string; error?: string; eventos: unknown[]; lateral?: boolean; descartado?: boolean; mensajeId?: string; adjuntos?: readonly { nombre: string; tipo: string }[] }): TurnoRemoto {
+  const adjuntos = adjuntosDeTurno(g.adjuntos)
+  let t: TurnoRemoto = { ...turnoNuevo(g.prompt), ...(g.mensajeId ? { mensajeId: g.mensajeId } : {}), ...(g.lateral ? { lateral: true } : {}), ...(adjuntos ? { adjuntos } : {}) }
   for (const e of g.eventos) {
     const r = reducirEvento(e as never)
     if (r && r.tipo !== 'fin') t = aplicarEvento(t, r)

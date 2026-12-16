@@ -21,6 +21,23 @@ export function puertoAbierto(puerto: number, esperaMs = 300): Promise<boolean> 
   return Promise.all([probar('127.0.0.1'), probar('::1')]).then(([a, b]) => a || b)
 }
 
+/** URL local donde responde el puerto (IPv4 primero; Vite y otros a veces solo escuchan en `::1`); `undefined` si nada responde. */
+export async function destinoLocal(puerto: number, esperaMs = 500): Promise<string | undefined> {
+  const probar = (host: string): Promise<boolean> =>
+    new Promise((resolver) => {
+      const s = connect({ host, port: puerto })
+      const fin = (ok: boolean): void => {
+        s.destroy()
+        resolver(ok)
+      }
+      s.setTimeout(esperaMs, () => fin(false))
+      s.once('connect', () => fin(true))
+      s.once('error', () => fin(false))
+    })
+  const [v4, v6] = await Promise.all([probar('127.0.0.1'), probar('::1')])
+  return v4 ? `http://127.0.0.1:${puerto}` : v6 ? `http://[::1]:${puerto}` : undefined
+}
+
 /** Título (`<title>`) de la página que sirve ese puerto, si responde con HTML. */
 export function tituloDe(puerto: number, esperaMs = 800): Promise<string | undefined> {
   return new Promise((resolver) => {

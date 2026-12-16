@@ -1,3 +1,4 @@
+import type { Adjunto } from '@shared/core/adjuntos'
 import type { EventoAgente } from '@shared/core/agente'
 
 export type OrigenEjecucion = 'escritorio' | 'celular'
@@ -16,6 +17,8 @@ export type AvisoBus =
       destino?: string
       autonomia?: 'preguntar' | 'ediciones' | 'autonomo'
       lateral?: boolean
+      /** Archivos que se mandaron con el mensaje (para pintarlos en su burbuja). */
+      adjuntos?: Adjunto[]
     }
   /** Una solicitud de aprobación se respondió (desde la interfaz o desde un celular). */
   | { tipo: 'resuelta'; solicitudId: string }

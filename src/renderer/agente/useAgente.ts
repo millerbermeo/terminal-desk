@@ -141,7 +141,8 @@ function turnoExterno(a: Extract<AvisoExterno, { tipo: 'iniciada' }>, clave: str
   return {
     clave, ejecucionId: a.ejecucionId, prompt: a.prompt, modo, destino: a.destino ?? 'general', raiz: modo === 'flujo' ? 'flujo' : modo === 'grupo' ? 'coordinador' : 'asistente',
     eventos: [], parcial: '', estado: 'en_curso', inicio: Date.now(), externo: true,
-    ...(a.proyectoId ? { proyectoId: a.proyectoId } : {}), ...(a.autonomia ? { autonomia: a.autonomia } : {}), ...(a.lateral ? { lateral: true } : {})
+    ...(a.proyectoId ? { proyectoId: a.proyectoId } : {}), ...(a.autonomia ? { autonomia: a.autonomia } : {}), ...(a.lateral ? { lateral: true } : {}),
+    ...(a.adjuntos?.length ? { adjuntos: a.adjuntos } : {})
   }
 }
 

@@ -38,7 +38,8 @@ export class EspejoCelular {
         datos: {
           tipo: 'iniciada', ejecucionId: a.ejecucionId, sesionId: a.sesionId, prompt: a.prompt, modo: a.modo ?? 'chat',
           ...(a.proyectoId ? { proyectoId: a.proyectoId } : {}), ...(a.destino ? { destino: a.destino } : {}),
-          ...(a.autonomia ? { autonomia: a.autonomia } : {}), ...(a.lateral ? { lateral: true } : {})
+          ...(a.autonomia ? { autonomia: a.autonomia } : {}), ...(a.lateral ? { lateral: true } : {}),
+          ...(a.adjuntos?.length ? { adjuntos: a.adjuntos } : {})
         }
       })
       const guardados = this.previos.get(a.ejecucionId)?.eventos ?? []

@@ -609,6 +609,30 @@ describe('ServicioRemoto', () => {
     expect(await cel.pedir('deshacer', { sesionId: 's1', mensajeId: 'm1', confirmar: true, password: 'clave-buena' })).toMatchObject({ ok: true, datos: { soloVer: false } })
   })
 
+  it('los adjuntos de un mensaje del celular se anuncian, se guardan con su turno y vuelven en la transcripción', async () => {
+    let transcripciones: Record<string, readonly unknown[]> = {}
+    m = montar()
+    const imagen = { id: 'img1', nombre: 'captura.png', tipo: 'imagen' as const, mime: 'image/png', bytes: 2048, tokens: 300 }
+    m.deps.nucleo.adjuntos!.obtener = async (id) => (id === 'img1' ? imagen : undefined)
+    m.deps.nucleo.sesiones.transcripcion = async (id) => (transcripciones[id] ? ({ id, titulo: '', creada: '', actualizada: '', transcripcion: transcripciones[id] } as never) : undefined)
+    m.deps.nucleo.sesiones.guardarTranscripcion = async (id, turnos) => void (transcripciones = { ...transcripciones, [id]: turnos })
+    const anuncios: unknown[] = []
+    const soltar = busAsistente.oir((a) => void (a.tipo === 'iniciada' && anuncios.push(a)))
+    try {
+      const cel = await vinculado()
+      expect(await cel.pedir('enviar', { prompt: '', adjuntos: ['img1', 'no-existe'] })).toMatchObject({ ok: true })
+      expect(m.ejecutadas.at(-1)).toMatchObject({ adjuntos: ['img1', 'no-existe'] }) // el núcleo decide qué hacer con el que falta
+      expect(anuncios.at(-1)).toMatchObject({ origen: 'celular', adjuntos: [imagen] })
+      m.emisores[0]!({ tipo: 'fin', ejecucionId: 'ej1', agente: 'a', profundidad: 0, resultado: { estado: 'completado' } } as unknown as EventoAgente)
+      await esperar(20)
+      expect(transcripciones['ses-nueva']).toMatchObject([{ prompt: 'Revisa los archivos adjuntos.', adjuntos: [imagen] }])
+      const t = (await cel.pedir('transcripcion', { sesionId: 'ses-nueva' })) as { datos: { turnos: TurnoRemoto[] } }
+      expect(t.datos.turnos[0]!.adjuntos).toEqual([{ nombre: 'captura.png', tipo: 'imagen' }])
+    } finally {
+      soltar()
+    }
+  })
+
   it('una pregunta lateral en una conversación nueva se guarda después del turno de su tarea', async () => {
     const guardados: { id: string; prompts: string[] }[] = []
     let transcripciones: Record<string, { prompt: string }[]> = {}

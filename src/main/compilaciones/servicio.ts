@@ -8,6 +8,7 @@ import {
   esActiva,
   esClaveSecreta,
   estimarDuracion,
+  estimarTareas,
   matrizMotores,
   motivoConfigInvalida,
   perfilEnmascarado,
@@ -49,7 +50,7 @@ import {
   serializarEnv,
   type EasJson
 } from '@shared/compilaciones-perfiles'
-import { analizarErrores, avanzarFase, faseDeLinea, resumenError, sinAnsi } from '@shared/compilaciones-log'
+import { analizarErrores, avanzarFase, esPasoCompilador, faseDeLinea, resumenError, sinAnsi } from '@shared/compilaciones-log'
 import { aBorrarPorRetencion } from '@shared/compilaciones-almacen'
 import type { AlmacenCompilaciones } from './almacen'
 import { carpetaDeApp, detectarApps, ignoradoPorGit, infoGit, infoVersion } from './detectar'
@@ -318,7 +319,8 @@ export class ServicioCompilaciones {
       creada: Date.now(),
       perfil: pr.perfilBase,
       log: join(a.carpetaArtefactos, '.registros', `${id}.log`),
-      ...(estimarDuracion(historial, config) ? { estimadoMs: estimarDuracion(historial, config)! } : {})
+      ...(estimarDuracion(historial, config) ? { estimadoMs: estimarDuracion(historial, config)! } : {}),
+      ...(estimarTareas(historial, config) ? { tareasEstimadas: estimarTareas(historial, config)! } : {})
     }
     const terminal = new TerminalCompilacion(c.log, { onDatos: (datos, fin) => this.alDatos(id, datos, fin) })
     this.activas.set(id, { c, terminal, abortar: new AbortController(), procesos: [], resto: '', oyentes: new Set() })
@@ -386,6 +388,7 @@ export class ServicioCompilaciones {
       e.c.estado = 'preparando'
       e.c.inicio = Date.now()
       e.c.fase = 'preparar'
+      e.c.inicioFase = e.c.inicio
       e.c.fases = ['preparar']
       this.emitir(e.c)
       e.trabajo = this.ejecutar(e)
@@ -570,6 +573,7 @@ export class ServicioCompilaciones {
     const f = avanzarFase(c.fase, nueva, c.config.motor)
     if (f && f !== c.fase) {
       c.fase = f
+      c.inicioFase = Date.now()
       if (!c.fases.includes(f)) c.fases = [...c.fases, f]
       this.emitirPronto(c)
     }
@@ -582,7 +586,13 @@ export class ServicioCompilaciones {
       const texto = e.resto + datos
       const lineas = texto.split('\n')
       e.resto = (lineas.pop() ?? '').slice(-2000)
-      for (const l of lineas) this.fase(e.c, faseDeLinea(l, e.c.config.motor))
+      const tareas = e.c.tareas ?? 0
+      for (const l of lineas) {
+        this.fase(e.c, faseDeLinea(l, e.c.config.motor))
+        if (esPasoCompilador(l, e.c.config.motor)) e.c.tareas = (e.c.tareas ?? 0) + 1
+      }
+      // Solo el % cambió: como mucho un aviso por segundo (también llega al celular por el relevo).
+      if ((e.c.tareas ?? 0) !== tareas) this.emitirPronto(e.c, 1000)
       if (e.oyentes.size) {
         const limpio = sinAnsi(datos)
         for (const o of e.oyentes) o(limpio)
@@ -623,13 +633,13 @@ export class ServicioCompilaciones {
     this.d.alEvento({ tipo: 'compilacion', compilacion: this.publica(c) })
   }
 
-  /** Igual que `emitir` pero agrupando cambios seguidos (fases, descarga): como mucho uno cada 300 ms. */
-  private emitirPronto(c: Compilacion): void {
+  /** Igual que `emitir` pero agrupando cambios seguidos (fases, descarga, pasos del compilador): como mucho uno cada `ms`. */
+  private emitirPronto(c: Compilacion, ms = 300): void {
     if (this.avisosEstado.has(c.id)) return
     const t = setTimeout(() => {
       this.avisosEstado.delete(c.id)
       this.d.alEvento({ tipo: 'compilacion', compilacion: this.publica(c) })
-    }, 300)
+    }, ms)
     this.avisosEstado.set(c.id, t)
   }
 

@@ -808,7 +808,7 @@ export const SECCIONES: Seccion[] = [
     pasos: [
       { titulo: '1. Nueva', texto: 'Proyecto → App (si es un monorepo) → Plataforma → Motor → Entorno → Formato. Los motores que no funcionan en tu sistema salen deshabilitados con el motivo y la alternativa. Atajos: «Local APK», «Producción AAB», «iOS simulador», «Repetir la última».' },
       { titulo: '2. Revisa el resumen', texto: 'Perfil final de eas.json con extends fusionado y tus variables (secretos ocultos), versión y versionCode, autoIncrement (apagado en Local) y avisos: http en una release sin usesCleartextTraffic, localhost en una build para el teléfono. «comprobar» mira si tu backend responde.' },
-      { titulo: '3. Compila', texto: 'Ctrl+Intro o «Compilar». En «En curso» ves la cola, las fases, el tiempo estimado y la terminal en vivo (si EAS pregunta algo, escribe ahí). Cancelar detiene todo lo que lanzó y deja eas.json como estaba.' },
+      { titulo: '3. Compila', texto: 'Ctrl+Intro o «Compilar». En «En curso» ves la cola, las fases, el porcentaje (también en la barra lateral), el tiempo que queda y la terminal en vivo (si EAS pregunta algo, escribe ahí). El % de «Compilar» cuenta las tareas de Gradle contra tu compilación anterior. Cancelar detiene todo lo que lanzó y deja eas.json como estaba.' },
       { titulo: '4. Instala', texto: 'En «Dispositivos», el teléfono por USB o Wi-Fi o un emulador: APK directo, AAB con bundletool, y la app se abre sola. Si hay otra firma instalada, te pregunta antes de desinstalarla.' }
     ],
     bloques: [
@@ -827,6 +827,15 @@ export const SECCIONES: Seccion[] = [
           'Antes de empezar comprueba disco y RAM; si no alcanza, propone limpiar y no arranca.',
           'Almacenamiento: tamaño por categoría (artefactos, Gradle, npm, Metro, Android, Xcode…) y «Limpiar…» con vista previa. Nunca toca emuladores, el SDK, keystores ni tu código.',
           'Retención: las últimas 5 por proyecto, plataforma y entorno y 20 GB en total; las fijadas nunca se borran.'
+        ]
+      },
+      {
+        titulo: 'Desde el Asistente',
+        items: [
+          'Pídele «configura la app para compilar»: revisa qué falta (eas.json, variables, .gitignore, keystore, Java, SDK…) y lo arregla o te dice el comando.',
+          'Crea entornos y variables (los secretos no los ve), ajusta la memoria de Gradle, compila, sigue el %, recompila e instala en tu teléfono.',
+          'Te pregunta antes de gastar créditos de EAS, borrar, quitar un entorno, cambiar carpetas o programas, o desinstalar la app del teléfono.',
+          'Las contraseñas de los keystores no pasan por el chat: te abre Ajustes para que las escribas tú.'
         ]
       },
       {
