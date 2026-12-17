@@ -13,7 +13,7 @@ import { Agente } from '../src/main/core/agents/agente'
 import { Harness, type ConfirmadorSecretos } from '../src/main/core/agents/harness'
 import { ejecutarOperacionGit } from '../src/main/core/git/operaciones'
 import { ERROR_SECRETOS, Repositorio } from '../src/main/core/git/repositorio'
-import { secretosEnDiff } from '../src/main/core/guardrails/secretos'
+import { detectarSecretos, secretosEnDiff, SECRETO_GENERICO } from '../src/main/core/guardrails/secretos'
 import { crearConfirmadorSecretos } from '../src/main/core/hitl/aprobador'
 import { crearPermisoCli } from '../src/main/core/hitl/permiso-cli'
 import { PuertaHumana } from '../src/main/core/orchestrator/puerta'
@@ -69,6 +69,15 @@ describe('secretosEnDiff', () => {
   it('ignora archivos borrados y valores de ejemplo', () => {
     const diff = ['--- a/x.env', '+++ /dev/null', '@@ -1 +0,0 @@', `-K=${TOKEN}`, '--- a/y.ts', '+++ b/y.ts', '@@ -0,0 +1 @@', "+const api_key = 'your-api-key-here'"].join('\n')
     expect(secretosEnDiff(diff)).toEqual([])
+  })
+  it('etiquetas y nombres de campo no son credenciales; una contraseña de verdad sí', () => {
+    for (const texto of ['password: "Contraseña",', 'const t = { password: "Contrasena" }', "password: 'Password'", 'name: "x", password: "password_confirmation"', 'client_secret: "clientSecret"', 'api_key: "Autenticación"']) {
+      expect(detectarSecretos(texto), texto).toEqual([])
+    }
+    for (const texto of ['password: "Sup3rS3creta!"', 'password: "Contraseña2024!"', "secret = 'k8Hq2zLm9wQx'"]) {
+      expect(detectarSecretos(texto), texto).toMatchObject([{ tipo: SECRETO_GENERICO }])
+    }
+    expect(secretosEnDiff(['+++ b/a.ts', '@@ -0,0 +1 @@', '+password = "k8Hq2zLm9wQx"'].join('\n'))).toMatchObject([{ archivo: 'a.ts', linea: 1, tipo: SECRETO_GENERICO }])
   })
 })
 

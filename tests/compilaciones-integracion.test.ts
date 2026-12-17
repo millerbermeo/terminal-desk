@@ -107,6 +107,23 @@ describe('herramientas compilaciones_* del MCP odesk', () => {
     expect(llamadas.find((l) => l.op === 'borrar')!.e).toEqual({ ids: ['c1', 'c2'], modo: 'papelera' })
   })
 
+  it('en «Autónomo» solo pregunta lo muy importante: créditos de EAS, borrar sin papelera o lo fijado', async () => {
+    const llamadas: { op: string; e: unknown }[] = []
+    const preguntas: string[] = []
+    const ia = new ControlCompilacionesIA(moduloFalso(llamadas), async (p) => (preguntas.push(p), true))
+    const auto = { proyectoId: 'p1', autonomo: true }
+    await ia.ejecutar('compilaciones_limpiar', { categorias: ['gradle-caches'], papelera: true }, auto)
+    expect(preguntas).toEqual([])
+    expect(llamadas.find((l) => l.op === 'limpiar')!.e).toEqual({ categorias: ['gradle-caches'], modo: 'papelera' })
+    await ia.ejecutar('compilaciones_limpiar', { categorias: ['gradle-caches'] }, auto)
+    expect(preguntas).toHaveLength(1) // borrar sin papelera
+    await ia.ejecutar('compilaciones_borrar', { ids: ['c1', 'c2'] }, auto)
+    expect(preguntas.at(-1)).toContain('FIJADO')
+    await ia.ejecutar('compilaciones_iniciar', { plataforma: 'android', motor: 'eas-nube', formato: 'aab', entorno: 'local' }, auto)
+    expect(preguntas.at(-1)).toMatch(/GASTA CRÉDITOS/)
+    expect(preguntas).toHaveLength(3)
+  })
+
   it('el ejecutor común valida y delega (y sin Odesk abierto lo dice)', async () => {
     const llamadas: { op: string; e: unknown }[] = []
     const ia = new ControlCompilacionesIA(moduloFalso(llamadas), async () => true)

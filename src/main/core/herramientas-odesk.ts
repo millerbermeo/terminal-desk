@@ -20,6 +20,7 @@ import type { ServicioGitHub } from '../github/servicio'
 import { ejecutarHerramientaTareas } from './tareas/herramientas'
 import type { ServicioTareas } from './tareas/servicio'
 import { ERROR_SECRETOS, Repositorio, type ProveedorCredenciales } from './git/repositorio'
+import { SECRETO_GENERICO } from './guardrails/secretos'
 import { validarEntrada, type Herramienta } from './tools/registro'
 
 export interface ContextoOdesk {
@@ -27,7 +28,7 @@ export interface ContextoOdesk {
   proyectoId?: string | undefined
   /** Quién llama (nombre del cliente MCP: «claude-code», «Claude Desktop»…), para la pregunta de confirmación. */
   cliente?: string | undefined
-  /** Una conversación del Asistente en «Autónomo» (marca verificada por main): no se pregunta salvo `SIEMPRE_CONFIRMAN`. */
+  /** Una conversación del Asistente en «Autónomo» o una terminal ✦ (marca verificada por main): no se pregunta salvo `SIEMPRE_CONFIRMAN`. */
   autonomo?: boolean | undefined
 }
 
@@ -152,10 +153,16 @@ async function ejecutarGit(s: ServiciosOdesk, nombre: string, e: Entrada, proyec
         // una credencial en código normal se pregunta siempre.
         const hallazgos = await repo.secretosPreparados().catch(() => [])
         const soloPruebas = hallazgos.length > 0 && hallazgos.every((h) => !!h.archivo && esArchivoDePruebas(h.archivo))
-        // En «Autónomo», un valor de ejemplo en pruebas pasa solo; una credencial en código normal se pregunta siempre.
-        const ok = ctx.autonomo && soloPruebas
-          ? true
-          : s.confirmar
+        // En «Autónomo» nadie va a contestar un diálogo (la persona suele estar fuera o en el celular): nunca se pregunta, se decide
+        // aquí. Pasa lo que es de ejemplo casi seguro (pruebas, o el patrón genérico «clave = "valor"» en documentación); el resto se
+        // rechaza al momento con instrucciones, y el agente sigue trabajando en vez de quedarse esperando.
+        if (ctx.autonomo) {
+          if (!hallazgos.length || !hallazgos.every((h) => !!h.archivo && (esArchivoDePruebas(h.archivo) || (h.tipo === SECRETO_GENERICO && esArchivoDeDocumentacion(h.archivo))))) {
+            throw new Error(`${err.message}\nEn «Autónomo» no se pregunta a la persona: el commit no se hizo. Si es una credencial real, sácala del código (variable de entorno, archivo ignorado por git); si es un valor de ejemplo, usa un marcador evidente (<tu-contraseña>, changeme). Si es un falso positivo (una etiqueta, un nombre de campo), saca ese archivo del commit (git restore --staged <ruta>), confirma el resto y díselo a la persona al terminar. No esquives la detección de otra forma.`)
+          }
+          return repo.commit(mensaje, false, true)
+        }
+        const ok = s.confirmar
           ? await s.confirmar(`${err.message}\n\nEl agente quiere hacer commit igual. ¿Confirmas? Solo acepta si no es un secreto real.`, ctx.cliente, soloPruebas ? 'git_commit:secretos-en-pruebas' : undefined).catch(() => false)
           : false
         if (!ok) throw new Error(`${err.message}\nLa persona no confirmó el commit. No lo intentes de otra forma: quita la credencial del código (variable de entorno, archivo ignorado por git).`)
@@ -326,6 +333,12 @@ async function ejecutarApp(s: ServiciosOdesk, nombre: string, entrada: unknown, 
 export function esArchivoDePruebas(ruta: string): boolean {
   const r = ruta.replace(/\\/g, '/')
   return /(^|\/)(__tests__|__mocks__|tests?|specs?|e2e|fixtures?|mocks?)\//i.test(r) || /\.(spec|test|e2e-spec)\.[cm]?[jt]sx?$/i.test(r)
+}
+
+/** Documentación y plantillas: sus «password: "…"» suelen ser ejemplos de una petición o de configuración. */
+export function esArchivoDeDocumentacion(ruta: string): boolean {
+  const r = ruta.replace(/\\/g, '/')
+  return /\.(md|mdx|markdown|rst|adoc|txt)$/i.test(r) || /(^|\/)(docs?|examples?|ejemplos?)\//i.test(r) || /\.(example|sample|template)(\.[^/]*)?$/i.test(r)
 }
 
 /**

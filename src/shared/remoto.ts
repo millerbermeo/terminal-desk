@@ -23,7 +23,9 @@ export const METODOS_REMOTOS = [
   'lateral',
   'deshacer',
   'operar',
-  'descarga'
+  'descarga',
+  'preguntas',
+  'contestar'
 ] as const
 export type MetodoRemoto = (typeof METODOS_REMOTOS)[number]
 
@@ -36,8 +38,11 @@ export type MensajeRemoto = { id: string; ts: number } & (
   | { k: 'evt'; canal: CanalRemoto; datos: unknown }
 )
 
-/** `chat`: eventos del chat entre cuentas (sin señalización de llamadas) · `modulo`: algo cambió en un módulo (`{ modulo }`), para releer. */
-export type CanalRemoto = 'asistente' | 'ejecucion' | 'resuelta' | 'chat' | 'modulo'
+/**
+ * `chat`: eventos del chat entre cuentas (sin señalización de llamadas) · `modulo`: algo cambió en un módulo (`{ modulo }`), para releer ·
+ * `pregunta`: una confirmación de Odesk empezó o terminó de esperar (`CambioPregunta`).
+ */
+export type CanalRemoto = 'asistente' | 'ejecucion' | 'resuelta' | 'chat' | 'modulo' | 'pregunta'
 
 export type CodigoErrorRemoto = 'metodo' | 'entrada' | 'contrasena' | 'bloqueado' | 'confirmar' | 'interno' | 'no-encontrado'
 
@@ -70,6 +75,22 @@ export interface SolicitudPendiente {
   credenciales?: boolean
   preguntas?: { pregunta: string; encabezado?: string; opciones: { etiqueta: string; descripcion?: string }[]; multiple?: boolean }[]
 }
+
+/**
+ * Confirmación de Odesk (el diálogo nativo del escritorio: un asistente quiere cerrar una terminal, hacer un commit con posibles
+ * credenciales, usar un sitio en Chrome…) que también se contesta desde el celular. La primera respuesta gana y cierra la otra.
+ * `botones[0]` siempre niega (no pide contraseña); cualquier otro, desde el celular, exige la contraseña del PC.
+ */
+export interface PreguntaOdesk {
+  id: string
+  mensaje: string
+  detalle: string
+  botones: string[]
+  creada: number
+}
+
+/** Evento del canal `pregunta`. */
+export type CambioPregunta = { accion: 'nueva'; pregunta: PreguntaOdesk } | { accion: 'resuelta'; id: string }
 
 // --- Panel de la interfaz ---
 

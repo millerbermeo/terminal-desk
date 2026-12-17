@@ -88,6 +88,7 @@ import { credencialesDe, ejecutarOperacionCredenciales } from './credenciales'
 import { fijarAjustes, leerAjustes } from './ajustes'
 import { toDataURL as qrADataUrl } from 'qrcode'
 import { ServicioRemoto } from './remoto/servicio'
+import { PreguntasOdesk } from './preguntas-odesk'
 import { carpetaControlPc, ServicioControlPc } from './remoto/control-pc'
 import { VistaControlPc } from './remoto/control-pc-vista'
 import { ServicioAcceso, ejecutarOperacionAcceso } from './acceso-equipo'
@@ -681,13 +682,16 @@ depsEquipos.historial = (proyectoId) => historial.resumen(proyectoId)
  * servidor MCP «odesk». Lo que cierra, para, quita o restaura se pregunta aquí, en un diálogo de Odesk, venga de donde venga.
  */
 const metaTerminales = new Map<string, MetaTerminal>()
-let colaConfirmar: Promise<unknown> = Promise.resolve()
+/** Lo que decide si un celular puede contestar las confirmaciones (se fija al crear `servicioRemoto`, más abajo). */
+let remotoContesta = (): boolean => false
 /**
- * Pregunta en un diálogo nativo de Odesk (una pregunta a la vez). Devuelve el índice del botón; 0 (el primero, el que niega) si no hay
- * ventana o se cierra el diálogo.
+ * Confirmaciones de Odesk: un diálogo nativo (una pregunta a la vez) que también se contesta desde un celular vinculado (con la
+ * contraseña del equipo). La primera respuesta gana y cierra la otra. Devuelve el índice del botón; 0 (el primero, el que niega)
+ * si se cierra el diálogo, o sin ventana ni celulares.
  */
-function preguntarEnOdesk(o: { mensaje: string; detalle: string; botones: string[] }): Promise<number> {
-  const p = colaConfirmar.then(async () => {
+const preguntasOdesk = new PreguntasOdesk({
+  hayRemoto: () => remotoContesta(),
+  mostrar: async (o, signal) => {
     // Solo en desarrollo (pruebas e2e): la respuesta sale de un archivo y la pregunta se anota, porque un diálogo nativo no se pulsa por CDP.
     const e2e = !app.isPackaged ? process.env.ODESK_E2E_CONFIRMAR : undefined
     if (e2e) {
@@ -698,15 +702,19 @@ function preguntarEnOdesk(o: { mensaje: string; detalle: string; botones: string
       return resp === 'permitir' ? o.botones.length - 1 : resp === 'sesion' && sesion > 0 ? sesion : 0
     }
     const v = principal
-    if (!v || v.isDestroyed()) return 0
+    if (!v || v.isDestroyed()) return undefined
     if (v.isMinimized()) v.restore()
     v.flashFrame(true)
-    const r = await dialog.showMessageBox(v, { type: 'warning', title: 'Odesk Code · Confirmar', message: o.mensaje, detail: o.detalle, buttons: o.botones, defaultId: 0, cancelId: 0, noLink: true })
-    v.flashFrame(false)
-    return r.response
-  })
-  colaConfirmar = p.catch(() => undefined)
-  return p
+    try {
+      const r = await dialog.showMessageBox(v, { type: 'warning', title: 'Odesk Code · Confirmar', message: o.mensaje, detail: o.detalle, buttons: o.botones, defaultId: 0, cancelId: 0, noLink: true, signal })
+      return r.response
+    } finally {
+      if (!v.isDestroyed()) v.flashFrame(false)
+    }
+  }
+})
+function preguntarEnOdesk(o: { mensaje: string; detalle: string; botones: string[] }): Promise<number> {
+  return preguntasOdesk.preguntar(o)
 }
 /**
  * Aprobaciones «Permitir en esta sesión»: `cliente|clase` (p. ej. «claude-code|terminal_cerrar»). Solo en memoria: se olvidan al cerrar
@@ -848,8 +856,10 @@ const servicioRemoto = new ServicioRemoto({
   generarQr: (texto) => qrADataUrl(texto, { errorCorrectionLevel: 'M', margin: 1, width: 320 }),
   alCambio: (e) => avisarPrincipal(Canales.remotoEstado, e),
   // Los mismos servicios que atienden a la interfaz: el celular hace lo mismo que esta ventana (política en `@shared/remoto-modulos`).
-  modulos: (modulo, op, entrada) => modulosRemotos(modulo, op, entrada)
+  modulos: (modulo, op, entrada) => modulosRemotos(modulo, op, entrada),
+  preguntas: preguntasOdesk
 })
+remotoContesta = () => servicioRemoto.puedeContestar()
 /** Lo contrario: controlar otro Odesk de la cuenta desde esta ventana, o desde una propia por PC («Controlar otro PC»). Ver `remoto/control-pc.ts`. */
 const controlPc = new VistaControlPc(
   new ServicioControlPc({

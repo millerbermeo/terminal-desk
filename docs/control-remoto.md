@@ -145,6 +145,16 @@ suscripción, MCP, memoria, trazas, evals, permisos, comandos «/», programadas
 - Lanzadas desde la interfaz del PC: `busAsistente` copia sus eventos; el celular las ve en «En curso» y puede aprobarlas.
 - Avisos push (solo metadatos) cuando el Asistente pide aprobación o termina una tarea pedida desde el celular.
 
+## Confirmaciones de Odesk (los diálogos del PC)
+
+Lo que un asistente pide por el MCP `odesk` y se confirma en un diálogo nativo (cerrar una terminal, un commit con posibles credenciales, un sitio nuevo en Chrome, gastar créditos de EAS…) también se contesta desde el celular, estés en la pantalla que estés (`aprobaciones-globales.tsx`, tarjeta `pregunta-odesk.tsx`).
+
+- `main/preguntas-odesk.ts` (`PreguntasOdesk`): cada pregunta va al diálogo del PC (de una en una) y a la vez queda pendiente para los celulares. La primera respuesta gana: contestar en el celular cierra el diálogo del PC (`showMessageBox` con `signal`), y una pregunta que esperaba turno ya no se muestra.
+- Protocolo: método `preguntas` (pendientes), método `contestar {preguntaId, boton, password}` y canal `pregunta` (`{accion:'nueva', pregunta}` / `{accion:'resuelta', id}`), más el aviso push «Odesk pide tu confirmación».
+- `botones[0]` siempre niega y no pide nada; cualquier otro botón exige la contraseña del usuario del PC (mismo bloqueo tras 5 fallos).
+- Sin ventana en el PC: si hay celulares vinculados se espera su respuesta hasta 10 min; si no, se niega al momento.
+- Un celular antiguo no ve estas preguntas (se siguen contestando en el PC); un escritorio antiguo no tiene los métodos y el celular no muestra ninguna.
+
 ## Pruebas
 
 - `tests/remoto.test.ts`: cifrado, QR, repeticiones, turnos y el servicio con un relevo y un celular falsos.

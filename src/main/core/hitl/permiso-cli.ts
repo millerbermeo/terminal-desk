@@ -299,6 +299,14 @@ function crearDecision(d: DepsPermisoCli): (p: PeticionPermiso) => Promise<Respu
       if (p.herramienta === 'AskUserQuestion') {
         const preguntas = leerPreguntas(p.entrada)
         if (!preguntas.length) return { permitir: true }
+        // En «Autónomo» nadie va a contestar: esperar pararía la tarea. El modelo decide y sigue (y lo dice en su respuesta).
+        if (d.autonomia === 'autonomo') {
+          return {
+            permitir: false,
+            mensaje:
+              'Modo autónomo: no hay nadie para contestar y la tarea no debe pararse. Decide tú: elige la opción recomendada o, si no la hay, la más segura y fácil de deshacer; sigue trabajando y, al terminar, di qué decidiste y por qué para que la persona pueda cambiarlo.'
+          }
+        }
         const dec = await d.puerta.solicitar({ clase: 'pregunta', contenido: preguntas.map((q) => q.pregunta).join('\n'), preguntas }, alSolicitar, d.senal)
         if (!dec.aprobado) return { permitir: false, mensaje: dec.comentario ? `El usuario no quiso responder: ${dec.comentario}` : 'El usuario no quiso responder las preguntas.' }
         return { permitir: true, entrada: { ...p.entrada, answers: dec.respuestas ?? {} } }
