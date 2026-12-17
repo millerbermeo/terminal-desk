@@ -19,8 +19,17 @@ export const HERRAMIENTAS_VIDEOS: readonly DefHerramientaTareas[] = [
   },
   {
     nombre: 'video_crear',
-    descripcion: 'Crea un video tutorial vacío en un proyecto (guion por defecto: 2560×1440 a 30 fps, voz masculina en español, portada y cierre). Devuelve su id.',
-    esquema: { type: 'object', properties: { proyecto_id: t('Proyecto (por defecto, el de esta conversación)'), titulo: t('Título del tutorial'), tema: t('Tema visual: oscuro, claro, violeta o uno propio') }, required: ['titulo'] },
+    descripcion: 'Crea un video tutorial vacío en un proyecto (guion por defecto: 2560×1440 a 30 fps, voz del narrador Alex —hombre, Kokoro—, portada y cierre). Devuelve su id.',
+    esquema: {
+      type: 'object',
+      properties: {
+        proyecto_id: t('Proyecto (por defecto, el de esta conversación)'),
+        titulo: t('Título del tutorial'),
+        tema: t('Tema visual: oscuro, claro, violeta o uno propio'),
+        voz: t('Voz del narrador: em_alex (hombre, por defecto) o ef_dora (mujer); también las de Azure o piper. Otra se rechaza.')
+      },
+      required: ['titulo']
+    },
     riesgo: 'escritura'
   },
   {
@@ -33,7 +42,7 @@ export const HERRAMIENTAS_VIDEOS: readonly DefHerramientaTareas[] = [
   {
     nombre: 'video_guion_guardar',
     descripcion:
-      'Guarda el guion completo (JSON validado; es la única fuente de verdad del video). Forma: {version:1, titulo, resolucion:{ancho,alto,fps}, voz:{proveedor:"azure"|"piper", voz, velocidad}, tema, marco:"auto", portada?:{titulo,subtitulo?,narracion?,duracionMs}, cierre?:{…}, transicionMs, pasos:[{id, titulo, tramos:[{id, clip, inicioMs, finMs, velocidad, narracion, subtitulo?, toques:"auto"}]}]}. Ids: letras, números, - y _. NUNCA pongas contraseñas ni valores de credenciales en textos: se rechaza. Narración: frases cortas y naturales, en segunda persona; el tramo se alarga solo si la narración dura más que el recorte.',
+      'Guarda el guion completo (JSON validado; es la única fuente de verdad del video). Forma: {version:1, titulo, resolucion:{ancho,alto,fps}, voz:{proveedor:"kokoro"|"azure"|"piper", voz, velocidad} (Kokoro: em_alex o ef_dora), tema, marco:"auto", portada?:{titulo,subtitulo?,narracion?,duracionMs}, cierre?:{…}, transicionMs, pasos:[{id, titulo, tramos:[{id, clip, inicioMs, finMs, velocidad, narracion, subtitulo?, toques:"auto"}]}]}. Ids: letras, números, - y _. NUNCA pongas contraseñas ni valores de credenciales en textos: se rechaza. Narración: frases cortas y naturales, en segunda persona; el tramo se alarga solo si la narración dura más que el recorte.',
     esquema: { type: 'object', properties: { video_id: VIDEO, guion: { type: 'object', description: 'El guion completo' } }, required: ['video_id', 'guion'] },
     riesgo: 'escritura'
   },
@@ -72,10 +81,10 @@ export const HERRAMIENTAS_VIDEOS: readonly DefHerramientaTareas[] = [
   },
   {
     nombre: 'video_voz_probar',
-    descripcion: 'Sintetiza un texto con la voz indicada (o la de por defecto) y dice cuánto dura, para ajustar la narración a un recorte. Con la voz en línea (Azure) el texto se envía a ese servicio: la primera vez Odesk pide permiso a la persona.',
+    descripcion: 'Sintetiza un texto con la voz indicada (o la de por defecto, Alex de Kokoro) y dice cuánto dura, para ajustar la narración a un recorte. Con Azure, o con Kokoro en otra máquina, el texto sale de este equipo: la primera vez Odesk pide permiso a la persona.',
     esquema: {
       type: 'object',
-      properties: { texto: t('Texto a decir (máx. 600 caracteres)'), proveedor: { type: 'string', enum: ['azure', 'piper'], description: 'Proveedor' }, voz: t('Voz (p. ej. es-MX-JorgeNeural o es_MX-ald-medium)'), velocidad: n('0,5–2') },
+      properties: { texto: t('Texto a decir (máx. 600 caracteres)'), proveedor: { type: 'string', enum: ['kokoro', 'azure', 'piper'], description: 'Proveedor' }, voz: t('Voz (p. ej. em_alex, ef_dora, es-MX-JorgeNeural o es_MX-ald-medium)'), velocidad: n('0,5–2') },
       required: ['texto']
     },
     riesgo: 'escritura'

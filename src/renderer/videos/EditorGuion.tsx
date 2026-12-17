@@ -363,6 +363,13 @@ function Voz({ voz, onCambio }: { voz: ConfigVoz; onCambio(v: ConfigVoz): void }
             onCambio({ ...voz, proveedor, voz: id })
           }}
         >
+          <optgroup label="Kokoro (servicio de voz propio)">
+            {VOCES.filter((v) => v.proveedor === 'kokoro').map((v) => (
+              <option key={v.id} value={`kokoro:${v.id}`}>
+                {v.nombre}
+              </option>
+            ))}
+          </optgroup>
           <optgroup label="En línea (Azure Speech · envía el texto)">
             {VOCES.filter((v) => v.proveedor === 'azure').map((v) => (
               <option key={v.id} value={`azure:${v.id}`}>
@@ -665,7 +672,8 @@ function Miniatura({ videoId, clipId, ms, etiqueta }: { videoId: string; clipId:
 }
 
 /** Sintetiza el texto con la voz elegida y lo reproduce (usa la caché: escuchar dos veces no vuelve a pedirlo). */
-export function BotonEscuchar({ texto, voz, etiqueta = 'Escuchar' }: { texto: string; voz: ConfigVoz; etiqueta?: string }) {
+/** `nombre`: qué suena, también en «Parar» (con varias muestras juntas, para saber cuál está sonando). */
+export function BotonEscuchar({ texto, voz, etiqueta = 'Escuchar', nombre }: { texto: string; voz: ConfigVoz; etiqueta?: string; nombre?: string }) {
   const [estado, setEstado] = useState<'listo' | 'cargando' | 'sonando'>('listo')
   const [aviso, setAviso] = useState<string | null>(null)
   const parar = useRef<(() => void) | null>(null)
@@ -692,8 +700,8 @@ export function BotonEscuchar({ texto, voz, etiqueta = 'Escuchar' }: { texto: st
   }
   return (
     <span className="vd-escuchar">
-      <button onClick={() => void escuchar()} disabled={estado === 'cargando' || !texto.trim()}>
-        {estado === 'cargando' ? 'Generando…' : estado === 'sonando' ? '■ Parar' : `🔊 ${etiqueta}`}
+      <button type="button" onClick={() => void escuchar()} disabled={estado === 'cargando' || !texto.trim()}>
+        {estado === 'cargando' ? 'Generando…' : estado === 'sonando' ? `■ Parar${nombre ? ` · ${nombre}` : ''}` : `🔊 ${etiqueta}`}
       </button>
       {aviso && <span className="vd-aviso-chico">{aviso}</span>}
     </span>

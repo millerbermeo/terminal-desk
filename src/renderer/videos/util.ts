@@ -49,18 +49,20 @@ export function reproducir(datos: Uint8Array, tipo = 'audio/wav'): () => void {
   }
 }
 
-/** Aviso de privacidad de la voz en línea. Lo comparten el primer uso (escuchar, exportar) y Ajustes. */
+/** Aviso de privacidad de las voces que envían el texto fuera del equipo. Lo comparten el primer uso (escuchar, exportar) y Ajustes. */
 export const TEXTO_PRIVACIDAD_VOZ =
-  'La voz en línea (Azure Speech, de Microsoft) recibe el TEXTO de la narración para sintetizarlo. No se envían el video, los clips ni nada más.\n\n' +
+  'La voz en línea (Azure Speech, de Microsoft), o Kokoro si su servicio está en otra máquina, recibe el TEXTO de la narración para sintetizarlo. No se envían el video, los clips ni nada más.\n\n' +
   'Las credenciales de prueba nunca llegan ahí: el guion las rechaza antes de guardarse.\n\n' +
-  'Si prefieres no enviar nada, elige una voz «sin conexión» (piper): funciona en este equipo.'
+  'Si prefieres no enviar nada, usa Kokoro en este mismo equipo o una voz «sin conexión» (piper).'
 
 /**
- * Antes de usar la voz en línea por primera vez, pide permiso para enviar el texto. Devuelve `false` si la persona no acepta.
- * Las voces sin conexión no preguntan.
+ * Antes de usar por primera vez una voz que envía el texto fuera del equipo (Azure; Kokoro solo si `KOKORO_URL` es de otra máquina),
+ * pide permiso. Devuelve `false` si la persona no acepta. Las voces de este equipo no preguntan.
  */
 export async function asegurarConsentimientoVoz(proveedor: string): Promise<boolean> {
-  if (proveedor !== 'azure') return true
+  if (proveedor === 'kokoro') {
+    if (!(await window.api.videos.operar('voces', {})).estado.kokoro.externo) return true
+  } else if (proveedor !== 'azure') return true
   const a = _estadoVideos().ajustes ?? (await window.api.videos.operar('ajustes', {}))
   if (a.envioExternoAceptado) return true
   const ok = await confirmar({ titulo: 'Enviar el texto de la narración a un servicio externo', texto: TEXTO_PRIVACIDAD_VOZ, etiqueta: 'Aceptar y continuar', cancelar: 'No enviar', tono: 'aviso' })

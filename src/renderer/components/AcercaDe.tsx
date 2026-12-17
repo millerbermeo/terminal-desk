@@ -46,6 +46,10 @@ export function AcercaDe() {
         <section className="vd-bloque">
           <h4>Voces</h4>
           <p>
+            <strong>Kokoro-82M</strong> (licencia Apache-2.0, de hexgrad) a través de <strong>Kokoro-FastAPI</strong> (Apache-2.0): un servicio que
+            instala y ejecuta la propia persona (normalmente en Docker); Odesk solo le envía el texto de la narración y no lo incluye.
+          </p>
+          <p>
             <strong>piper</strong> (licencia MIT, de Rhasspy) y sus voces se descargan al primer uso desde sus publicaciones oficiales y se
             comprueban con su huella SHA-256. Cada voz tiene su propia licencia (ver la ficha del modelo en Hugging Face,{' '}
             <code>rhasspy/piper-voices</code>).

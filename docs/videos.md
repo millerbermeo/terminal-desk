@@ -1,6 +1,6 @@
 # Videos: tutoriales de cualquier app
 
-El módulo **Videos** hace videos tutoriales (paso a paso, con voz, subtítulos y toques resaltados) de una app Android, una web, el escritorio o un archivo de video ya grabado. Todo es gratis y local salvo la voz en línea (opcional). No usa Remotion: las capas se pintan con HTML/CSS en una ventana oculta de Electron y se montan con **ffmpeg** (`ffmpeg-static`, siempre como proceso aparte).
+El módulo **Videos** hace videos tutoriales (paso a paso, con voz, subtítulos y toques resaltados) de una app Android, una web, el escritorio o un archivo de video ya grabado. Todo es gratis y local salvo la voz en línea (opcional); la voz por defecto (Kokoro) corre en un servicio propio, normalmente en este mismo equipo. No usa Remotion: las capas se pintan con HTML/CSS en una ventana oculta de Electron y se montan con **ffmpeg** (`ffmpeg-static`, siempre como proceso aparte).
 
 La **fuente única de verdad es el guion** (JSON validado, `shared/videos-guion.ts`): pasos → tramos (recorte de un clip, velocidad, narración, subtítulo, toques). La interfaz, la IA y el celular solo editan el guion; el montaje sale entero de él.
 
@@ -18,7 +18,7 @@ La **fuente única de verdad es el guion** (JSON validado, `shared/videos-guion.
 | Montaje | `src/main/videos/montaje.ts` |
 | Caché por huella con LRU | `src/main/videos/cache.ts` |
 | Orígenes | `src/main/videos/origenes/{android,web,escritorio,archivo}.ts` |
-| Voz | `src/main/videos/voz/{azure,piper,prueba,servicio}.ts` |
+| Voz | `src/main/videos/voz/{kokoro,azure,piper,prueba,servicio}.ts`; cifras en palabras: `src/shared/videos-voz-texto.ts` (puro) |
 | Interfaz | `src/renderer/videos/*`, `diseno/videos.css`, «Acerca de» en `components/AcercaDe.tsx` |
 | Celular | `terminal-desk-mobile/src/features/remoto/pantallas/videos-screen.tsx` (sin editor: lista, estado, generar, descargar con «Abrir con…») |
 
@@ -79,9 +79,26 @@ Objetivo: mediana entre −150 y +20 ms. Si sale más negativa, baja `RETRASO_IN
 
 ## Voz
 
+- **Kokoro** (por defecto; Kokoro-82M, Apache-2.0, a través de [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI)): `voz/kokoro.ts`
+  llama a `POST {KOKORO_URL}/v1/audio/speech` con `{model:"kokoro", input, voice, response_format:"wav", speed, stream:false,
+  lang_code:"e"}` y recibe un WAV a 24 kHz (lo pasa a 48 kHz `ServicioVoz`, como a las demás). Voces: **Alex** (`em_alex`, la de los
+  videos nuevos y la de «Escuchar» sin voz) y **Dora** (`ef_dora`).
+  - **Una sola lista**: `VOCES` en `shared/videos.ts`. La interfaz, `validarGuion`/`validarVoz` (rechazan una voz que no esté, con la
+    lista), `crear` (`vozDelNarrador`: sin voz = Alex) y las herramientas `video_*` salen de ahí. Otra voz de Kokoro = una línea más
+    (ids de `VOICES.md` de Kokoro-82M; primera letra = idioma, `e` español).
+  - **Dirección**: `KOKORO_URL` (por defecto `http://127.0.0.1:8880`). Por http solo a este equipo; a otra máquina hace falta https
+    (si no, el texto y la clave irían sin cifrar; `ODESK_PERMITIR_HTTP=1` solo para pruebas). Si el servicio tiene `API_KEYS`,
+    `KOKORO_API_KEY` va como `Authorization: Bearer`. En otra máquina cuenta como envío externo: pide la misma aceptación que Azure.
+  - **Fallos**: red, tiempo agotado (30 s + 60 ms por carácter, tope 5 min), 5xx y 429 se reintentan 3 veces (pausas de 1 y 3 s); voz
+    desconocida, clave, 404 o algo que no es un WAV fallan a la primera. **Sin respaldo**: si falla, el montaje acaba en error con el
+    motivo y no se exporta nada (piper solo tiene voces de hombre: Dora saldría con otra voz).
+  - **Cifras**: Kokoro-FastAPI solo normaliza el inglés; el español llega tal cual al fonemizador. `prepararTextoVoz` pasa antes las
+    cifras a palabras («1.500» → «mil quinientos», «3,5» → «tres coma cinco», «15 %» → «quince por ciento», «1 paso» → «un paso»;
+    «v2» y «1.2.3» no se tocan).
+  - **Ajustes → Voz · Kokoro**: dirección, si responde (`GET /v1/audio/voices`, 2,5 s) y si le falta alguna voz de la lista.
 - **Azure Speech** (en línea, gratis hasta 500 000 caracteres al mes en el plan F0, con la clave de la persona): API REST documentada. La clave va cifrada con `safeStorage` (o `AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION`). **Antes del primer uso** se pide aceptar que el texto de la narración salga a Azure (`envioExternoAceptado`); sin eso, `SinConsentimiento`.
 - **piper** (sin conexión, MIT): binario y voces se descargan la primera vez a la caché, comprobando su SHA-256. Es el respaldo si Azure falla (`respaldoSinConexion`), con aviso.
-- **Voz de pruebas** (`ODESK_VOZ_PRUEBA=1`, `voz/prueba.ts`): ruido con forma de voz de duración proporcional al texto. **Solo** para comprobar tiempos y sonoridad en los e2e; no es una voz.
+- **Voz de pruebas** (`ODESK_VOZ_PRUEBA=1`, `voz/prueba.ts`): ruido con forma de voz de duración proporcional al texto, en lugar de piper y de Kokoro. **Solo** para comprobar tiempos y sonoridad en los e2e; no es una voz.
 
 **Por qué no Edge TTS** (lo previsto al principio): el servicio de lectura de Edge exige ahora una firma anti-clientes-no-oficiales en cada petición. Imitarla sería saltarse un control del proveedor, así que se usa la API oficial de Azure (misma familia de voces neuronales, p. ej. `es-MX-JorgeNeural`).
 
@@ -101,7 +118,7 @@ Si Odesk se cierra grabando, al volver a abrirlo `DiarioAjustes.restaurarPendien
 
 ## Pruebas
 
-- `pnpm exec vitest run tests/videos-*.test.ts`: guion, tiempos, subtítulos, ffmpeg, caché, eventos y almacén de la interfaz.
+- `pnpm exec vitest run tests/videos-*.test.ts`: guion, tiempos, subtítulos, ffmpeg, caché, eventos y almacén de la interfaz. Voz de Kokoro contra un servicio imitado (`tests/kokoro-falso.ts`): `videos-voz-kokoro` (petición, reintentos, errores, cifras, tildes, guion largo, servicio apagado) y `videos-kokoro-montaje` (montaje entero con ffmpeg real: sin voz = Alex, Dora guardada y usada al regenerar, escenas alargadas a la voz, audio = video, música que baja al hablar, servicio apagado = error sin MP4).
 - `pnpm build && pnpm e2e:control-remoto`: incluye el módulo remoto `videos` como lo usa el celular (lista, sin editor, resolución enorme rechazada, montar y seguir el estado, cancelar, exportaciones, bajar por trozos, quitar y borrar con la contraseña). Lleva `ODESK_VOZ_PRUEBA=1`: no descarga ni ejecuta piper.
 - `pnpm build && pnpm e2e:videos`: la app real con HOME temporal y la voz de pruebas: importa un `.mov`, valida guiones, vista previa, exporta desde la interfaz, mide resolución, duración de audio y video, LUFS, posición y momento del anillo, caché, cancelar, descargar, Ajustes y «Acerca de».
 - `pnpm build && ODESK_VIDEO_REAL=<serie> pnpm e2e:videos-referencia`: el tutorial de referencia de 6 pasos en un teléfono real, manejado solo con `movil_*` y `video_*` del MCP. Voz: Azure con `AZURE_SPEECH_KEY`, piper con `VOZ=piper`, si no, la de pruebas. Último resultado (2026-12-08, voz de pruebas): 14 toques y 6 marcadores, toque − reacción mediana −100 ms, 108,5 s, audio 108 480 ms y video 108 460 ms, −16 LUFS, 2560×1440 a 30 fps, montaje en 119 s.

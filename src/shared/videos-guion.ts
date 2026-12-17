@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { es } from 'zod/locales'
-import { FPS_VALIDOS, type Clip, type ConfigVoz, type Guion, type Tema } from './videos'
+import { FPS_VALIDOS, VOCES, VOZ_POR_DEFECTO, type Clip, type ConfigVoz, type Guion, type Tema } from './videos'
 
 /**
  * Validación del guion: el guion es la única fuente de verdad del video (el mismo guion produce siempre el mismo video), así que todo
@@ -36,7 +36,20 @@ const tarjeta = z
 const PARES = 'el ancho y el alto tienen que ser pares'
 const esPar = (r: { ancho: number; alto: number }): boolean => r.ancho % 2 === 0 && r.alto % 2 === 0
 
-export const esquemaVoz = z.object({ proveedor: z.enum(['azure', 'piper']), voz: z.string().min(1).max(80).regex(/^[A-Za-z0-9_-]+$/), velocidad: z.number().min(0.5).max(2) }).strict()
+/** Las voces permitidas, para los mensajes de error: «em_alex (Hombre (Alex)), ef_dora (Mujer (Dora)), …». */
+const listaVoces = (proveedor?: string): string =>
+  VOCES.filter((v) => !proveedor || v.proveedor === proveedor)
+    .map((v) => `${v.id} (${v.nombre})`)
+    .join(', ')
+
+/** Solo las voces de `VOCES` (de ese proveedor): una que no esté se rechaza aquí, con la lista, y no a mitad del montaje. */
+export const esquemaVoz = z
+  .object({ proveedor: z.enum(['kokoro', 'azure', 'piper']), voz: z.string().min(1).max(80).regex(/^[A-Za-z0-9_-]+$/), velocidad: z.number().min(0.5).max(2) })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (!VOCES.some((x) => x.proveedor === v.proveedor && x.id === v.voz))
+      ctx.addIssue({ code: 'custom', path: ['voz'], message: `la voz «${v.voz}» no está permitida para ${v.proveedor}. Voces de ${v.proveedor}: ${listaVoces(v.proveedor)}` })
+  })
 
 export const esquemaGuion = z
   .object({
@@ -96,6 +109,20 @@ export function validarVoz(entrada: unknown): ConfigVoz {
   const r = esquemaVoz.safeParse(entrada, errorEs)
   if (!r.success) throw new Error(`La voz no es válida: ${problemas(r.error, 'voz').join('; ')}`)
   return r.data
+}
+
+/**
+ * Voz del narrador al crear un video (`crear`, desde el formulario, la IA o el celular): sin voz (o vacía), `VOZ_POR_DEFECTO` (Alex);
+ * un id de `VOCES`, esa voz a velocidad normal; cualquier otra cosa, un error claro con las voces permitidas.
+ */
+export function vozDelNarrador(entrada: unknown): ConfigVoz {
+  if (entrada === undefined || entrada === null || entrada === '') return { ...VOZ_POR_DEFECTO }
+  const v = typeof entrada === 'string' ? VOCES.find((x) => x.id === entrada) : undefined
+  if (!v) {
+    const pedida = typeof entrada === 'string' ? `«${entrada.slice(0, 80)}»` : `de tipo ${typeof entrada}`
+    throw new Error(`La voz del narrador ${pedida} no está permitida. Elige una de estas: ${listaVoces()}.`)
+  }
+  return { proveedor: v.proveedor, voz: v.id, velocidad: 1 }
 }
 
 const color = z.string().min(1).max(64)

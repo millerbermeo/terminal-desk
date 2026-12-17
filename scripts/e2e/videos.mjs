@@ -160,7 +160,7 @@ try {
   // ───────── crear, importar
   const t0 = Date.now()
   const video = await op('crear', { proyectoId, titulo: 'Crear una factura' })
-  paso('crea el video con el guion por defecto (2560×1440 a 30 fps)', video.guion.resolucion.ancho === 2560 && video.guion.resolucion.alto === 1440 && video.guion.resolucion.fps === 30)
+  paso('crea el video con el guion por defecto (2560×1440 a 30 fps, voz Alex de Kokoro)', video.guion.resolucion.ancho === 2560 && video.guion.resolucion.alto === 1440 && video.guion.resolucion.fps === 30 && video.guion.voz.voz === 'em_alex')
   const imp = await op('importar', { id: video.id, ruta: CLIP })
   const clip = imp.clip
   paso('importa el .mov y lo pasa a 30 fps constantes', clip && clip.fps === 30 && Math.abs(clip.duracionMs - 12000) <= 50 && clip.fotogramas === 360, clip && `${clip.fps} fps · ${clip.duracionMs} ms · ${clip.fotogramas} fotogramas · ${Date.now() - t0} ms`)
@@ -209,6 +209,31 @@ try {
   paso('la barra lateral tiene «Videos»', await clic('aside button', 'Videos'))
   await hasta(async () => /Crear una factura/.test(await texto()), 10000)
   paso('la lista muestra el video', /Crear una factura/.test(await texto()))
+
+  // ───────── formulario «Nuevo video»: voz del narrador (Alex por defecto, Dora) con muestra de cada voz
+  await clic('.vd-lista-cab button', 'Nuevo')
+  await hasta(async () => (await ev(`!!document.querySelector('.vd-modal')`)) === true, 5000)
+  const selVoz = `[...document.querySelectorAll('.vd-modal label')].find((l) => l.textContent.startsWith('Voz del narrador')).querySelector('select')`
+  const vozForm = await ev(`(() => { const s = ${selVoz}; return { valor: s.value, opciones: [...s.options].map((o) => o.textContent) } })()`)
+  paso('el formulario trae «Voz del narrador» con Hombre (Alex) ya elegido', vozForm.valor === 'em_alex' && vozForm.opciones.join('|') === 'Hombre (Alex)|Mujer (Dora)', `${vozForm.valor} · ${vozForm.opciones.join(', ')}`)
+  const muestras = await ev(`[...document.querySelectorAll('.vd-modal .vd-muestras button')].map((b) => b.textContent)`)
+  paso('un botón de muestra por voz', muestras.join('|') === '🔊 Escuchar Hombre (Alex)|🔊 Escuchar Mujer (Dora)', muestras.join(', '))
+  await clic('.vd-modal .vd-muestras button', 'Mujer (Dora)')
+  const sono = await hasta(async () => /Parar/.test(await ev(`document.querySelector('.vd-modal .vd-muestras').textContent`)), 10000, 100)
+  const avisoMuestra = await ev(`document.querySelector('.vd-modal .vd-aviso-chico')?.textContent ?? ''`)
+  paso('la muestra de Dora suena y no envía el formulario', sono && !avisoMuestra && (await ev(`!!document.querySelector('.vd-modal')`)) === true, avisoMuestra)
+  await captura('0-nuevo-video')
+  await ev(`(() => {
+    const fijar = (el, v, evento) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, v); el.dispatchEvent(new Event(evento, { bubbles: true })) }
+    fijar(${selVoz}, 'ef_dora', 'change')
+    fijar(document.querySelector('.vd-modal input'), 'Tutorial con Dora', 'input')
+  })()`)
+  await dormir(200)
+  await clic('.vd-modal button[type=submit]', 'Crear')
+  const conDora = await hasta(async () => (await op('listar', {})).some((x) => x.titulo === 'Tutorial con Dora'), 8000)
+  const dora = conDora ? await op('obtener', { id: (await op('listar', {})).find((x) => x.titulo === 'Tutorial con Dora').id }) : null
+  paso('crear desde el formulario guarda la voz elegida con el video', dora?.guion.voz.proveedor === 'kokoro' && dora?.guion.voz.voz === 'ef_dora', JSON.stringify(dora?.guion.voz))
+  paso('una voz no permitida se rechaza con un error claro', /La voz del narrador «em_santa» no está permitida/.test(await opError('crear', { proyectoId, titulo: 'Mala', voz: 'em_santa' })))
   await clic('.vd-item', 'Crear una factura')
   await hasta(async () => /Guardar guion/.test(await texto()), 10000)
   const titulos = await ev(`[...document.querySelectorAll('.vd-paso-titulo')].map((i) => i.value)`)
@@ -294,7 +319,7 @@ try {
   const vacia = await op('vaciarCache', {})
   paso('«Vaciar caché»', vacia.bytes < cache.bytes, `${Math.round(vacia.bytes / 1024)} KB`)
   await ev(`window.dispatchEvent(new CustomEvent('odesk:videos-ir', { detail: { pestana: 'ajustes' } }))`)
-  paso('Ajustes muestra exportación, caché, voz y licencias', await hasta(async () => { const t = await texto(); return /Carpeta/.test(t) && /Vaciar caché/.test(t) && /Azure Speech/.test(t) && /GPL/.test(t) }, 8000))
+  paso('Ajustes muestra exportación, caché, voz y licencias', await hasta(async () => { const t = await texto(); return /Carpeta/.test(t) && /Vaciar caché/.test(t) && /Voz · Kokoro/.test(t) && /Responde/.test(t) && /Azure Speech/.test(t) && /GPL/.test(t) }, 8000))
   await captura('4-ajustes')
   await clic('aside button', 'Acerca de')
   paso('«Acerca de» con el aviso de FFmpeg', await hasta(async () => /FFmpeg 7\.0\.2/.test(await texto()) && /GPL/.test(await texto()), 5000))

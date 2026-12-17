@@ -8,6 +8,7 @@ import {
   nuevoId,
   resumirVideo,
   VOCES,
+  VOZ_POR_DEFECTO,
   type AjustesVideos,
   type Clip,
   type ConfigOrigen,
@@ -20,7 +21,7 @@ import {
   type Video
 } from '@shared/videos'
 import { argsFotograma, argsNegro, argsNormalizar, fraccionNegra, listaConcat } from '@shared/videos-ffmpeg'
-import { validarGuion, validarResolucionSalida, validarTema, validarVoz } from '@shared/videos-guion'
+import { validarGuion, validarResolucionSalida, validarTema, validarVoz, vozDelNarrador } from '@shared/videos-guion'
 import { credencialEnTexto } from '@shared/videos-eventos'
 import { detectarSecretos } from '../core/guardrails/secretos'
 import type { Cifrador } from '../github/token'
@@ -37,6 +38,7 @@ import { clicsEscritorio, fuentesEscritorio, OrigenEscritorio, sistemaEscritorio
 import type { OrigenGrabacion, ResultadoGrabacion } from './origenes/tipo'
 import { OrigenWeb } from './origenes/web'
 import { VozAzure } from './voz/azure'
+import { VozKokoro } from './voz/kokoro'
 import { VozPiper } from './voz/piper'
 import { VozPrueba } from './voz/prueba'
 import { ServicioVoz } from './voz/servicio'
@@ -126,9 +128,11 @@ export class ServicioVideos {
     this.cache = new CacheVideos(this.almacen.dirCache)
     this.pintor = new PintorCapas(join(this.almacen.dirTrabajo, 'capas-html'))
     const azure = new VozAzure(this.almacen.c.datos, o.cifrador, async () => (await this.almacen.ajustes()).azureRegion)
-    // ODESK_VOZ_PRUEBA=1 (solo pruebas de punta a punta): piper se sustituye por una voz sintética local, ver `voz/prueba.ts`.
-    const piper = process.env.ODESK_VOZ_PRUEBA === '1' ? (new VozPrueba() as unknown as VozPiper) : new VozPiper(join(this.almacen.dirModelos, 'piper'))
-    this.voz = new ServicioVoz(this.cache, azure, piper, () => this.almacen.ajustes())
+    // ODESK_VOZ_PRUEBA=1 (solo pruebas de punta a punta): piper y Kokoro se sustituyen por una voz sintética local, ver `voz/prueba.ts`.
+    const prueba = process.env.ODESK_VOZ_PRUEBA === '1'
+    const piper = prueba ? (new VozPrueba() as unknown as VozPiper) : new VozPiper(join(this.almacen.dirModelos, 'piper'))
+    const kokoro = prueba ? (new VozPrueba('kokoro') as unknown as VozKokoro) : new VozKokoro()
+    this.voz = new ServicioVoz(this.cache, azure, piper, kokoro, () => this.almacen.ajustes())
     this.montador = new Montador(this.almacen, this.cache, this.voz, this.pintor)
     this.diario = new DiarioAjustes(join(this.almacen.c.datos, 'restaurar-telefono.json'))
   }
@@ -560,9 +564,11 @@ export class ServicioVideos {
         if (!titulo) throw new Error('Pon un título al video.')
         if (typeof e.proyectoId !== 'string' || !e.proyectoId) throw new Error('Falta el proyecto.')
         if (this.o.proyectoExiste && !(await this.o.proyectoExiste(e.proyectoId))) throw new Error('Ese proyecto no existe en este equipo.')
+        // Antes de nada más: una voz no permitida no deja un video a medias. Sin voz, Alex (`VOZ_POR_DEFECTO`).
+        const voz = vozDelNarrador(e.voz)
         await this.sinCredenciales(e.proyectoId, titulo, 'El título')
         const tema = typeof e.tema === 'string' && idValido(e.tema) ? e.tema : 'oscuro'
-        const v: Video = { id: nuevoId(), proyectoId: e.proyectoId, titulo, creado: Date.now(), actualizado: Date.now(), guion: guionVacio(titulo, tema), clips: [], exportaciones: [] }
+        const v: Video = { id: nuevoId(), proyectoId: e.proyectoId, titulo, creado: Date.now(), actualizado: Date.now(), guion: { ...guionVacio(titulo, tema), voz }, clips: [], exportaciones: [] }
         await this.almacen.guardar(v)
         await this.emitirVideo(v)
         return v
@@ -628,7 +634,7 @@ export class ServicioVideos {
       case 'vozProbar': {
         const texto = String(e.texto ?? '').trim().slice(0, 600)
         if (!texto) throw new Error('Escribe algo para escuchar.')
-        const voz = e.voz === undefined ? { proveedor: 'azure' as const, voz: 'es-MX-JorgeNeural', velocidad: 1 } : validarVoz(e.voz)
+        const voz = e.voz === undefined ? { ...VOZ_POR_DEFECTO } : validarVoz(e.voz)
         const r = await this.voz.generar(texto, voz)
         return { datos: new Uint8Array(await readFile(r.ruta)), duracionMs: r.ms, proveedor: r.proveedor, ...(r.aviso ? { aviso: r.aviso } : {}) }
       }

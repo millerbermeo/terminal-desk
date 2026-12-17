@@ -79,10 +79,11 @@ export interface Clip {
 
 // ── Guion ─────────────────────────────────────────────────────────────────────────────────────────────
 
-export type ProveedorVoz = 'azure' | 'piper'
+/** `kokoro`: servicio Kokoro-FastAPI propio (`KOKORO_URL`); `azure`: Azure Speech en línea; `piper`: sin conexión, en este equipo. */
+export type ProveedorVoz = 'kokoro' | 'azure' | 'piper'
 export interface ConfigVoz {
   proveedor: ProveedorVoz
-  /** Nombre de la voz del proveedor (`es-MX-JorgeNeural`, `es_MX-ald-medium`…). */
+  /** Nombre de la voz del proveedor (`em_alex`, `es-MX-JorgeNeural`, `es_MX-ald-medium`…). */
   voz: string
   /** 0,5–2 (1 = normal). */
   velocidad: number
@@ -148,7 +149,8 @@ export const RESOLUCIONES: readonly { ancho: number; alto: number; nombre: strin
 ]
 export const FPS_VALIDOS: readonly number[] = [24, 25, 30, 50, 60]
 
-export const VOZ_POR_DEFECTO: ConfigVoz = { proveedor: 'azure', voz: 'es-MX-JorgeNeural', velocidad: 1 }
+/** Voz del narrador de los videos nuevos (y de «Escuchar» sin voz): Alex, de Kokoro. Los videos ya creados conservan la suya. */
+export const VOZ_POR_DEFECTO: ConfigVoz = { proveedor: 'kokoro', voz: 'em_alex', velocidad: 1 }
 
 export function guionVacio(titulo: string, tema = 'oscuro'): Guion {
   return {
@@ -175,7 +177,14 @@ export interface VozDisponible {
   genero: 'masculina' | 'femenina'
 }
 
+/**
+ * Todas las voces permitidas, en un solo sitio: la interfaz, la validación del guion y de «crear», y las herramientas de la IA salen de
+ * aquí. Para añadir una voz de Kokoro basta una línea (ids de `VOICES.md` de Kokoro-82M: la primera letra es el idioma —`e` español—
+ * y la segunda el género —`m`/`f`—; el servicio tiene que tenerla).
+ */
 export const VOCES: readonly VozDisponible[] = [
+  { proveedor: 'kokoro', id: 'em_alex', nombre: 'Hombre (Alex)', idioma: 'es', genero: 'masculina' },
+  { proveedor: 'kokoro', id: 'ef_dora', nombre: 'Mujer (Dora)', idioma: 'es', genero: 'femenina' },
   { proveedor: 'azure', id: 'es-MX-JorgeNeural', nombre: 'Jorge (México)', idioma: 'es-MX', genero: 'masculina' },
   { proveedor: 'azure', id: 'es-MX-DaliaNeural', nombre: 'Dalia (México)', idioma: 'es-MX', genero: 'femenina' },
   { proveedor: 'azure', id: 'es-ES-AlvaroNeural', nombre: 'Álvaro (España)', idioma: 'es-ES', genero: 'masculina' },
@@ -375,6 +384,11 @@ export const AJUSTES_VIDEOS_POR_DEFECTO: AjustesVideos = {
 }
 
 export interface EstadoVoz {
+  /**
+   * Servicio Kokoro: dirección en uso (`KOKORO_URL` o la de por defecto), si respondió a una consulta corta y por qué no, si está en
+   * otra máquina (el texto sale del equipo: pide la misma aceptación que Azure) y si se manda clave (`KOKORO_API_KEY`).
+   */
+  kokoro: { url: string; responde: boolean; motivo?: string; externo: boolean; clave: boolean }
   azure: { clave: boolean; region: string; aceptado: boolean }
   piper: { binario: boolean; voces: string[] }
 }
@@ -396,7 +410,8 @@ export interface VistaPrevia {
 
 export interface OperacionesVideos {
   listar: { entrada: { proyectoId?: string }; salida: ResumenVideo[] }
-  crear: { entrada: { proyectoId: string; titulo: string; tema?: string }; salida: Video }
+  /** `voz`: id de `VOCES` para el narrador; sin ella, `VOZ_POR_DEFECTO` (Alex). Una que no esté en la lista se rechaza. */
+  crear: { entrada: { proyectoId: string; titulo: string; tema?: string; voz?: string }; salida: Video }
   obtener: { entrada: { id: string }; salida: Video }
   guardarGuion: { entrada: { id: string; guion: Guion }; salida: { video: Video; avisos: string[] } }
   eliminar: { entrada: { id: string }; salida: { ok: boolean } }

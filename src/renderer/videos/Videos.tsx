@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { duracionTexto, esTrabajoActivo } from '@shared/videos'
+import { duracionTexto, esTrabajoActivo, VOCES, VOZ_POR_DEFECTO } from '@shared/videos'
 import type { DatosProyectos } from '@shared/modelos'
 import { confirmar } from '../confirmar'
 import { mensajeError, recargarVideos, useVideos } from './almacen'
 import { AjustesVideos } from './AjustesVideos'
 import { DetalleVideo } from './DetalleVideo'
+import { BotonEscuchar } from './EditorGuion'
 import { Montajes } from './Montajes'
 import { Temas } from './Temas'
 import { claseEstadoVideo, fechaCorta, NOMBRE_ESTADO_VIDEO } from './util'
@@ -184,9 +185,14 @@ export function Videos({ datos, visible }: Props) {
   )
 }
 
+/** Voces del narrador que ofrece el formulario (las de Kokoro); en el editor del guion están además las de Azure y piper. */
+const VOCES_NARRADOR = VOCES.filter((v) => v.proveedor === 'kokoro')
+const MUESTRA_VOZ = 'Hola. Así sonará la narración de tu tutorial, paso a paso.'
+
 function NuevoVideo({ proyectos, inicial, onCerrar, onCreado }: { proyectos: { id: string; nombre: string }[]; inicial: string; onCerrar(): void; onCreado(id: string): void }) {
   const [proyectoId, setProyectoId] = useState(inicial)
   const [titulo, setTitulo] = useState('')
+  const [voz, setVoz] = useState(VOZ_POR_DEFECTO.voz)
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -195,7 +201,7 @@ function NuevoVideo({ proyectos, inicial, onCerrar, onCreado }: { proyectos: { i
     setEnviando(true)
     setError(null)
     try {
-      const v = await window.api.videos.operar('crear', { proyectoId, titulo: titulo.trim() })
+      const v = await window.api.videos.operar('crear', { proyectoId, titulo: titulo.trim(), voz })
       onCreado(v.id)
     } catch (err) {
       setError(mensajeError(err))
@@ -231,6 +237,21 @@ function NuevoVideo({ proyectos, inicial, onCerrar, onCreado }: { proyectos: { i
           Título
           <input autoFocus value={titulo} maxLength={120} onChange={(e) => setTitulo(e.target.value)} placeholder="Cómo crear tu primera factura" />
         </label>
+        <label>
+          Voz del narrador
+          <select value={voz} onChange={(e) => setVoz(e.target.value)}>
+            {VOCES_NARRADOR.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.nombre}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="vd-muestras" role="group" aria-label="Escuchar una muestra de cada voz">
+          {VOCES_NARRADOR.map((v) => (
+            <BotonEscuchar key={v.id} texto={MUESTRA_VOZ} voz={{ proveedor: v.proveedor, voz: v.id, velocidad: 1 }} etiqueta={`Escuchar ${v.nombre}`} nombre={v.nombre} />
+          ))}
+        </div>
         {error && <p className="vd-error-linea" role="alert">{error}</p>}
         <div className="modal-acciones">
           <button type="button" onClick={onCerrar} disabled={enviando}>

@@ -1,4 +1,4 @@
-import type { ConfigVoz } from '@shared/videos'
+import type { ConfigVoz, EstadoVoz, ProveedorVoz } from '@shared/videos'
 import { ffmpeg } from '../ffmpeg'
 import type { MotorVoz } from './proveedor'
 
@@ -6,10 +6,16 @@ import type { MotorVoz } from './proveedor'
  * SOLO PARA PRUEBAS (`ODESK_VOZ_PRUEBA=1`, lo usa `scripts/e2e/videos.mjs`): sustituye a piper por una «voz» sintética hecha con ffmpeg
  * (ruido rosa en la banda de la voz, modulado a ~4 sílabas por segundo) de ~14 caracteres por segundo. Sirve para probar de punta a
  * punta el montaje, los tiempos y la sonoridad sin red, sin claves y sin ejecutar binarios descargados. Nunca se activa sola.
+ * Sustituye también a Kokoro (la voz de los videos nuevos), para que las pruebas no necesiten el servicio.
  */
 export class VozPrueba implements MotorVoz {
-  readonly proveedor = 'piper' as const
   readonly externo = false
+
+  constructor(readonly proveedor: ProveedorVoz = 'piper') {}
+
+  async estado(): Promise<EstadoVoz['kokoro']> {
+    return { url: 'voz de pruebas (ODESK_VOZ_PRUEBA=1)', responde: true, externo: false, clave: false }
+  }
 
   binarioListo(): boolean {
     return true

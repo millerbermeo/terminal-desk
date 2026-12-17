@@ -1,4 +1,4 @@
-import { NOMBRE_ETAPA, VOCES, esTrabajoActivo, type ConfigOrigen, type ConfigVoz, type Trabajo, type Video } from '@shared/videos'
+import { NOMBRE_ETAPA, VOCES, VOZ_POR_DEFECTO, esTrabajoActivo, type ConfigOrigen, type ConfigVoz, type Trabajo, type Video } from '@shared/videos'
 import type { ResultadoHerramienta } from '@shared/core/herramientas'
 import type { ContextoOdesk } from '../core/herramientas-odesk'
 import type { ServicioVideos } from './servicio'
@@ -45,8 +45,8 @@ const videoParaIa = (v: Video): Record<string, unknown> => ({
 })
 
 /**
- * Herramientas `video_*` sobre el mismo servicio que la pantalla. Enviar la narración a la voz en línea por primera vez se pregunta en
- * Odesk (aviso de privacidad); sin respuesta se deniega.
+ * Herramientas `video_*` sobre el mismo servicio que la pantalla. Enviar la narración fuera de este equipo por primera vez (Azure, o
+ * Kokoro en otra máquina) se pregunta en Odesk (aviso de privacidad); sin respuesta se deniega.
  */
 export class ControlVideosIA {
   constructor(
@@ -63,14 +63,15 @@ export class ControlVideosIA {
   }
 
   private async consentimiento(proveedor: string, ctx: ContextoOdesk): Promise<void> {
-    if (proveedor !== 'azure') return
+    if (!VOCES.some((v) => v.proveedor === proveedor) || !this.v.voz.externo(proveedor as ConfigVoz['proveedor'])) return
     const a = await this.v.operar('ajustes', {})
     if (a.envioExternoAceptado) return
+    const servicio = proveedor === 'azure' ? 'la voz en línea (Azure Speech de Microsoft)' : 'el servicio de voz Kokoro, que está en otra máquina'
     const ok = await this.confirmar(
-      'La voz en línea (Azure Speech de Microsoft) envía el TEXTO de la narración a ese servicio externo para sintetizarlo. ¿Aceptas enviarlo? (Puedes cambiarlo en Videos → Ajustes; la voz sin conexión, piper, no envía nada.)',
+      `Para sintetizar la narración, ${servicio} recibe el TEXTO de la narración fuera de este equipo. ¿Aceptas enviarlo? (Puedes cambiarlo en Videos → Ajustes; piper, y Kokoro en este mismo equipo, no envían nada.)`,
       ctx.cliente
     ).catch(() => false)
-    if (!ok) throw new Error('La persona no aceptó enviar la narración al servicio de voz en línea. Usa la voz sin conexión (proveedor "piper") o pídele que lo acepte en Videos → Ajustes.')
+    if (!ok) throw new Error('La persona no aceptó enviar la narración fuera de este equipo. Usa una voz de este equipo (piper, o Kokoro con el servicio aquí) o pídele que lo acepte en Videos → Ajustes.')
     await this.v.operar('aceptarEnvioExterno', { aceptar: true })
   }
 
@@ -83,7 +84,7 @@ export class ControlVideosIA {
       case 'video_crear': {
         const p = s(e.proyecto_id) ?? ctx.proyectoId
         if (!p) throw new Error('Indica proyecto_id (odesk_proyectos): esta conversación no está ligada a un proyecto.')
-        const v = await this.v.operar('crear', { proyectoId: p, titulo: String(e.titulo ?? ''), ...(s(e.tema) ? { tema: s(e.tema)! } : {}) })
+        const v = await this.v.operar('crear', { proyectoId: p, titulo: String(e.titulo ?? ''), ...(s(e.tema) ? { tema: s(e.tema)! } : {}), ...(s(e.voz) ? { voz: s(e.voz)! } : {}) })
         return json({ id: v.id, titulo: v.titulo, guion: v.guion })
       }
       case 'video_guion_leer':
@@ -119,8 +120,10 @@ export class ControlVideosIA {
       case 'video_marcar':
         return json(await this.v.operar('marcar', s(e.etiqueta) ? { etiqueta: s(e.etiqueta)! } : {}))
       case 'video_voz_probar': {
-        const proveedor = (s(e.proveedor) ?? 'azure') as ConfigVoz['proveedor']
-        const voz = s(e.voz) ?? VOCES.find((x) => x.proveedor === proveedor && x.genero === 'masculina')!.id
+        // Sin nada, la voz por defecto (Alex); con solo la voz, su proveedor; con solo el proveedor, su primera voz masculina.
+        const pedida = s(e.voz)
+        const proveedor = (s(e.proveedor) ?? VOCES.find((x) => x.id === pedida)?.proveedor ?? VOZ_POR_DEFECTO.proveedor) as ConfigVoz['proveedor']
+        const voz = pedida ?? (proveedor === VOZ_POR_DEFECTO.proveedor ? VOZ_POR_DEFECTO.voz : (VOCES.find((x) => x.proveedor === proveedor && x.genero === 'masculina')?.id ?? ''))
         await this.consentimiento(proveedor, ctx)
         const r = await this.v.operar('vozProbar', { texto: String(e.texto ?? ''), voz: { proveedor, voz, velocidad: typeof e.velocidad === 'number' ? e.velocidad : 1 } })
         return json({ duracion_ms: r.duracionMs, proveedor: r.proveedor, ...(r.aviso ? { aviso: r.aviso } : {}) })

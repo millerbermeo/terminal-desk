@@ -6,7 +6,7 @@ import { TEXTO_PRIVACIDAD_VOZ } from './util'
 
 const REGIONES = ['eastus', 'eastus2', 'westus', 'westus2', 'westeurope', 'northeurope', 'francecentral', 'uksouth', 'brazilsouth', 'southcentralus', 'centralus', 'canadacentral', 'japaneast', 'southeastasia', 'australiaeast']
 
-/** Ajustes del módulo: carpeta de exportación, caché, voz (Azure, privacidad, respaldo sin conexión), descarga al celular y licencias. */
+/** Ajustes del módulo: carpeta de exportación, caché, voz (Kokoro, Azure, privacidad, respaldo sin conexión), descarga al celular y licencias. */
 export function AjustesVideos() {
   const { ajustes } = useVideos()
   const [voz, setVoz] = useState<EstadoVoz | null>(null)
@@ -115,6 +115,30 @@ export function AjustesVideos() {
       </section>
 
       <section className="vd-bloque">
+        <h4>Voz · Kokoro</h4>
+        <p className="ayuda">
+          Voces Alex (hombre, la de los videos nuevos) y Dora (mujer) con Kokoro-82M, en un servicio propio (Kokoro-FastAPI), normalmente en Docker en este equipo: así el
+          texto no sale de aquí. Dirección: variable de entorno <code>KOKORO_URL</code> (por defecto <code>http://127.0.0.1:8880</code>); si el servicio pide clave
+          (<code>API_KEYS</code>), <code>KOKORO_API_KEY</code>. Al cambiarlas hay que reiniciar Odesk.
+        </p>
+        <div className="vd-linea">
+          <span className={`vd-estado ${!voz ? 'tenue' : voz.kokoro.responde && !voz.kokoro.motivo ? 'ok' : 'error'}`}>
+            {!voz ? 'Comprobando…' : voz.kokoro.responde ? (voz.kokoro.motivo ? 'Responde, con avisos' : 'Responde') : 'No responde'}
+          </span>
+          {voz && <code>{voz.kokoro.url}</code>}
+          {voz?.kokoro.externo && <span className="vd-estado listo">En otra máquina: envía el texto</span>}
+          <button type="button" disabled={ocupado} onClick={() => void hacer(async () => setVoz((await window.api.videos.operar('voces', {})).estado))}>
+            Comprobar
+          </button>
+        </div>
+        {voz?.kokoro.motivo && <p className="vd-error-linea">{voz.kokoro.motivo}</p>}
+        <p className="ayuda">
+          Para tenerlo en este equipo: <code>docker run -d --name kokoro --restart unless-stopped -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest</code>. La parte{' '}
+          <code>127.0.0.1:</code> hace que solo lo vea este equipo, no la red.
+        </p>
+      </section>
+
+      <section className="vd-bloque">
         <h4>Voz en línea · Azure Speech</h4>
         <p className="ayuda">
           Voces neuronales de Microsoft (Jorge, Dalia, Álvaro…). Hace falta una clave propia de un recurso «Speech» de Azure: el plan gratuito F0
@@ -162,7 +186,7 @@ export function AjustesVideos() {
           ))}
           <label className="vd-en-linea">
             <input type="checkbox" checked={ajustes.envioExternoAceptado} onChange={(e) => void hacer(() => window.api.videos.operar('aceptarEnvioExterno', { aceptar: e.target.checked }))} />
-            Acepto enviar el texto de la narración a Azure Speech
+            Acepto enviar el texto de la narración fuera de este equipo (Azure Speech, o Kokoro en otra máquina)
           </label>
         </div>
       </section>

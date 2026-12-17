@@ -16,6 +16,13 @@ Odesk Code incluye o descarga el siguiente software de terceros. Este archivo ac
   bibliotecas, y no lo modifica. Puedes sustituirlo por otro ffmpeg con la variable de entorno `ODESK_FFMPEG`.
 - FFmpeg es una marca de Fabrice Bellard.
 
+## Kokoro (voz por defecto, servicio aparte)
+
+- Modelo Kokoro-82M (<https://huggingface.co/hexgrad/Kokoro-82M>), licencia Apache-2.0, servido con Kokoro-FastAPI
+  (<https://github.com/remsky/Kokoro-FastAPI>), licencia Apache-2.0.
+- No se distribuye con el instalador ni se descarga desde Odesk: la persona ejecuta el servicio (p. ej. su imagen de Docker) y Odesk
+  le envía el texto por HTTP (`KOKORO_URL`).
+
 ## piper (voz sin conexión, se descarga al primer uso)
 
 - <https://github.com/rhasspy/piper>, versión 2023.11.14-2. Licencia MIT. Incluye espeak-ng (GPL v3) y onnxruntime (MIT).

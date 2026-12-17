@@ -5,13 +5,14 @@ import { escribirEntero, huella, type CacheVideos } from '../cache'
 import { ffmpeg } from '../ffmpeg'
 import { duracionWav, type MotorVoz } from './proveedor'
 import type { VozAzure } from './azure'
+import type { VozKokoro } from './kokoro'
 import type { VozPiper } from './piper'
 
 /** La persona aún no aceptó enviar la narración al servicio en línea. La interfaz lo pide con un aviso; la IA, con un diálogo. */
 export class SinConsentimiento extends Error {
   readonly codigo = 'VOZ_SIN_CONSENTIMIENTO'
   constructor() {
-    super('Para usar la voz en línea (Azure Speech) hay que aceptar antes que el texto de la narración se envíe a ese servicio externo (Videos → Ajustes → Voz).')
+    super('Para usar una voz que envía el texto fuera de este equipo (Azure Speech, o Kokoro en otra máquina) hay que aceptar antes que el texto de la narración salga hacia ese servicio (Videos → Ajustes → Voz).')
   }
 }
 
@@ -26,24 +27,32 @@ export interface VozGenerada {
 }
 
 /**
- * Narraciones con caché por huella (texto + proveedor + voz + velocidad): solo se regenera lo que cambió. Si el proveedor en línea
- * falla y el respaldo está activado, se usa piper con la voz equivalente y se avisa.
+ * Narraciones con caché por huella (texto + proveedor + voz + velocidad): solo se regenera lo que cambió. Si Azure falla y el
+ * respaldo está activado, se usa piper con la voz equivalente y se avisa. Kokoro no tiene respaldo: si falla tras sus reintentos, el
+ * montaje se detiene con el motivo (piper solo tiene voces de hombre: Dora saldría con otra voz sin que nadie lo pidiera).
  */
 export class ServicioVoz {
   constructor(
     private readonly cache: CacheVideos,
     readonly azure: VozAzure,
     readonly piper: VozPiper,
+    readonly kokoro: VozKokoro,
     private readonly ajustes: () => Promise<AjustesVideos>
   ) {}
 
   private motor(p: ProveedorVoz): MotorVoz {
-    return p === 'azure' ? this.azure : this.piper
+    return p === 'kokoro' ? this.kokoro : p === 'azure' ? this.azure : this.piper
+  }
+
+  /** ¿Ese proveedor manda el texto fuera de este equipo? (Azure siempre; Kokoro si `KOKORO_URL` es de otra máquina). */
+  externo(p: ProveedorVoz): boolean {
+    return this.motor(p).externo
   }
 
   async estado(): Promise<EstadoVoz> {
     const a = await this.ajustes()
     return {
+      kokoro: await this.kokoro.estado(),
       azure: { clave: !!(await this.azure.clave()), region: await this.azure.regionActual(), aceptado: a.envioExternoAceptado },
       piper: { binario: this.piper.binarioListo(), voces: this.piper.vocesListas() }
     }
