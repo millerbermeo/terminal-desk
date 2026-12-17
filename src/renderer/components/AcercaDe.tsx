@@ -46,8 +46,10 @@ export function AcercaDe() {
         <section className="vd-bloque">
           <h4>Voces</h4>
           <p>
-            <strong>Kokoro-82M</strong> (licencia Apache-2.0, de hexgrad) a través de <strong>Kokoro-FastAPI</strong> (Apache-2.0): un servicio que
-            instala y ejecuta la propia persona (normalmente en Docker); Odesk solo le envía el texto de la narración y no lo incluye.
+            <strong>Kokoro-82M</strong> (licencia Apache-2.0, de hexgrad) a través de <strong>Kokoro-FastAPI</strong> (Apache-2.0): Odesk no los
+            incluye; los descarga en este equipo la primera vez (con <strong>uv</strong>, MIT/Apache-2.0, un Python propio y los paquetes que
+            fija Kokoro-FastAPI, como PyTorch, BSD-3-Clause, y espeak-ng, GPL-3.0), comprobando sus huellas, y los ejecuta como un programa
+            aparte que solo escucha dentro del equipo.
           </p>
           <p>
             <strong>piper</strong> (licencia MIT, de Rhasspy) y sus voces se descargan al primer uso desde sus publicaciones oficiales y se

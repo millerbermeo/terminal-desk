@@ -16,12 +16,17 @@ Odesk Code incluye o descarga el siguiente software de terceros. Este archivo ac
   bibliotecas, y no lo modifica. Puedes sustituirlo por otro ffmpeg con la variable de entorno `ODESK_FFMPEG`.
 - FFmpeg es una marca de Fabrice Bellard.
 
-## Kokoro (voz por defecto, servicio aparte)
+## Kokoro (voz por defecto, se instala en el equipo)
 
 - Modelo Kokoro-82M (<https://huggingface.co/hexgrad/Kokoro-82M>), licencia Apache-2.0, servido con Kokoro-FastAPI
-  (<https://github.com/remsky/Kokoro-FastAPI>), licencia Apache-2.0.
-- No se distribuye con el instalador ni se descarga desde Odesk: la persona ejecuta el servicio (p. ej. su imagen de Docker) y Odesk
-  le envía el texto por HTTP (`KOKORO_URL`).
+  (<https://github.com/remsky/Kokoro-FastAPI>, v0.10.0), licencia Apache-2.0.
+- No se distribuye con el instalador: Odesk los descarga en el equipo de la persona desde sus publicaciones oficiales y comprueba su
+  huella SHA-256 (o, con `KOKORO_URL`, usa un servicio que ejecuta la persona).
+- Para instalarlo descarga además **uv** (<https://github.com/astral-sh/uv>, v0.13.17; MIT o Apache-2.0), un **Python 3.12**
+  (python-build-standalone; licencia PSF y las de las bibliotecas que incluye) y los paquetes de Python que fija el `uv.lock` de
+  Kokoro-FastAPI, cada uno con su licencia: entre otros PyTorch (BSD-3-Clause), kokoro y misaki (Apache-2.0), FastAPI (MIT),
+  uvicorn (BSD-3-Clause), NumPy y SciPy (BSD-3-Clause), spaCy (MIT), transformers (Apache-2.0), phonemizer-fork (GPL-3.0) y
+  espeakng-loader, que incluye espeak-ng (GPL-3.0). Se ejecutan como un programa aparte; no se enlazan con Odesk.
 
 ## piper (voz sin conexión, se descarga al primer uso)
 

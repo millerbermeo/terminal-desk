@@ -1,8 +1,19 @@
 import { useEffect, useState } from 'react'
-import { tamanoTexto, type AjustesVideos as Ajustes, type EstadoCache, type EstadoVoz } from '@shared/videos'
+import { tamanoTexto, type AjustesVideos as Ajustes, type EstadoCache, type EstadoKokoroLocal, type EstadoVoz } from '@shared/videos'
 import { confirmar } from '../confirmar'
 import { mensajeError, useVideos } from './almacen'
 import { TEXTO_PRIVACIDAD_VOZ } from './util'
+
+/** Etiqueta y color de cada fase de la voz Kokoro de este equipo. */
+const FASES_KOKORO: Record<EstadoKokoroLocal['fase'], [string, string]> = {
+  'no-disponible': ['No disponible en este sistema', 'error'],
+  'sin-instalar': ['Sin instalar', 'tenue'],
+  instalando: ['Instalando…', 'listo'],
+  instalada: ['Instalada · se arranca al narrar', 'ok'],
+  arrancando: ['Arrancando…', 'listo'],
+  'en-marcha': ['En marcha', 'ok'],
+  error: ['No se pudo instalar', 'error']
+}
 
 const REGIONES = ['eastus', 'eastus2', 'westus', 'westus2', 'westeurope', 'northeurope', 'francecentral', 'uksouth', 'brazilsouth', 'southcentralus', 'centralus', 'canadacentral', 'japaneast', 'southeastasia', 'australiaeast']
 
@@ -20,6 +31,25 @@ export function AjustesVideos() {
     window.api.videos.operar('voces', {}).then((r) => setVoz(r.estado)).catch((err) => setError(mensajeError(err)))
     window.api.videos.operar('cache', {}).then(setCache).catch((err) => setError(mensajeError(err)))
   }, [])
+
+  // La voz Kokoro de este equipo cambia sola (se instala, arranca al narrar, se apaga sin uso): se sigue su estado, más a menudo
+  // mientras se instala o arranca.
+  const faseKokoro = voz?.kokoro.local?.fase
+  useEffect(() => {
+    if (!faseKokoro || faseKokoro === 'no-disponible') return
+    const t = setInterval(
+      () => {
+        window.api.videos
+          .operar('voces', {})
+          .then((r) => setVoz(r.estado))
+          .catch(() => undefined)
+      },
+      faseKokoro === 'instalando' || faseKokoro === 'arrancando' ? 1500 : 5000
+    )
+    return () => clearInterval(t)
+  }, [faseKokoro])
+
+  const kokoro = (accion: 'instalar' | 'cancelar' | 'quitar', exito?: string): Promise<void> => hacer(async () => setVoz(await window.api.videos.operar('kokoroLocal', { accion })), exito)
 
   const hacer = async (f: () => Promise<unknown>, exito?: string): Promise<void> => {
     setOcupado(true)
@@ -116,6 +146,27 @@ export function AjustesVideos() {
 
       <section className="vd-bloque">
         <h4>Voz · Kokoro</h4>
+        {voz?.kokoro.local ? (
+          <KokoroEnEsteEquipo
+            l={voz.kokoro.local}
+            motivo={voz.kokoro.motivo}
+            ocupado={ocupado}
+            comprobar={() => void hacer(async () => setVoz((await window.api.videos.operar('voces', {})).estado))}
+            accion={(a) => {
+              if (a !== 'quitar') return void kokoro(a)
+              void (async () => {
+                const ok = await confirmar({
+                  titulo: 'Quitar la voz Kokoro de este equipo',
+                  texto: 'Se borra la instalación (Python, dependencias y modelo) y deja de instalarse sola. Los videos ya exportados no cambian.\n\nPara volver a narrar con Alex o Dora habrá que instalarla de nuevo.',
+                  etiqueta: 'Quitar',
+                  tono: 'aviso'
+                })
+                if (ok) await kokoro('quitar', 'Voz Kokoro quitada de este equipo.')
+              })()
+            }}
+          />
+        ) : (
+          <>
         <p className="ayuda">
           Voces Alex (hombre, la de los videos nuevos) y Dora (mujer) con Kokoro-82M, en un servicio propio (Kokoro-FastAPI), normalmente en Docker en este equipo: así el
           texto no sale de aquí. Dirección: variable de entorno <code>KOKORO_URL</code> (por defecto <code>http://127.0.0.1:8880</code>); si el servicio pide clave
@@ -136,6 +187,8 @@ export function AjustesVideos() {
           Para tenerlo en este equipo: <code>docker run -d --name kokoro --restart unless-stopped -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest</code>. La parte{' '}
           <code>127.0.0.1:</code> hace que solo lo vea este equipo, no la red.
         </p>
+          </>
+        )}
       </section>
 
       <section className="vd-bloque">
@@ -214,5 +267,61 @@ export function AjustesVideos() {
         </p>
       </section>
     </div>
+  )
+}
+
+/** La voz Kokoro que instala y arranca Odesk en este equipo (sin `KOKORO_URL`): estado, avance y botones. */
+function KokoroEnEsteEquipo({ l, motivo, ocupado, comprobar, accion }: { l: EstadoKokoroLocal; motivo?: string; ocupado: boolean; comprobar: () => void; accion: (a: 'instalar' | 'cancelar' | 'quitar') => void }) {
+  const [etiqueta, clase] = FASES_KOKORO[l.fase]
+  const pct = l.progreso !== undefined ? Math.round(l.progreso * 100) : undefined
+  return (
+    <>
+      <p className="ayuda">
+        Voces Alex (hombre, la de los videos nuevos) y Dora (mujer) con Kokoro-82M. Odesk la instala en este equipo sin Docker (unos 2 GB, una sola vez) y la pone al
+        día con cada versión; se arranca sola al narrar, solo escucha dentro de este equipo y se apaga tras 10 minutos sin uso. El texto no sale de aquí.
+      </p>
+      <div className="vd-linea">
+        <span className={`vd-estado ${clase}`}>
+          {etiqueta}
+          {l.fase === 'instalando' && pct !== undefined ? ` ${pct} %` : ''}
+        </span>
+        {l.bytes !== undefined && <span className="tenue">Ocupa {tamanoTexto(l.bytes)}</span>}
+        <span className="vd-espacio" />
+        {(l.fase === 'sin-instalar' || l.fase === 'error') && (
+          <button type="button" className="primario" disabled={ocupado} onClick={() => accion('instalar')}>
+            {l.fase === 'error' ? 'Reintentar' : 'Instalar'}
+          </button>
+        )}
+        {l.fase === 'instalando' && !l.otroOdesk && (
+          <button type="button" disabled={ocupado} onClick={() => accion('cancelar')}>
+            Cancelar
+          </button>
+        )}
+        {(l.fase === 'instalada' || l.fase === 'en-marcha') && (
+          <button type="button" disabled={ocupado} onClick={() => accion('quitar')}>
+            Quitar
+          </button>
+        )}
+        <button type="button" disabled={ocupado} onClick={comprobar}>
+          Comprobar
+        </button>
+      </div>
+      {l.fase === 'instalando' && (
+        <>
+          <div className="vd-progreso" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? 0} aria-label="Instalación de la voz Kokoro">
+            <span style={{ width: `${pct ?? 0}%` }} />
+          </div>
+          <p className="ayuda">
+            {l.paso ?? 'Preparando'}
+            {l.otroOdesk ? ' (la está instalando otro Odesk abierto en este equipo)' : ''}. Se puede seguir usando Odesk; si se cierra, continúa donde quedó.
+          </p>
+        </>
+      )}
+      {(l.motivo ?? motivo) && <p className="vd-error-linea">{l.motivo ?? motivo}</p>}
+      {l.fase === 'sin-instalar' && !l.automatico && <p className="ayuda">No se instala sola porque se quitó; «Instalar» la vuelve a poner y a mantener al día.</p>}
+      <p className="ayuda">
+        Carpeta: <code>{l.carpeta}</code>. Para usar otro servicio Kokoro (Docker, otra máquina), define <code>KOKORO_URL</code> y reinicia Odesk.
+      </p>
+    </>
   )
 }

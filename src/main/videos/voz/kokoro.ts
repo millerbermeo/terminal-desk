@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import { setTimeout as esperar } from 'node:timers/promises'
 import { VOCES, type ConfigVoz, type EstadoVoz } from '@shared/videos'
 import { prepararTextoVoz } from '@shared/videos-voz-texto'
+import { KokoroNoListo, type KokoroGestionado } from './kokoro-local'
 import type { MotorVoz } from './proveedor'
 
 /**
@@ -9,9 +10,10 @@ import type { MotorVoz } from './proveedor'
  * `POST {KOKORO_URL}/v1/audio/speech` con `{model:"kokoro", input, voice, response_format:"wav", speed, stream:false, lang_code}`
  * devuelve un WAV mono a 24 kHz (lo pasa a 48 kHz `ServicioVoz`). Se piden los bytes enteros (`stream:false`), no por trozos.
  *
- * - Dirección: `KOKORO_URL` (por defecto `http://127.0.0.1:8880`, el contenedor en este mismo equipo). Por http solo a este equipo:
- *   a otra máquina hace falta https, porque el texto y la clave irían sin cifrar (`ODESK_PERMITIR_HTTP=1` solo para pruebas).
- * - Clave: si el servicio tiene `API_KEYS`, `KOKORO_API_KEY` se manda como `Authorization: Bearer`.
+ * - Dirección: sin `KOKORO_URL`, la voz que instala y arranca Odesk en este equipo (`kokoro-local.ts`, sin Docker; en las pruebas
+ *   sin ella, `http://127.0.0.1:8880`). Con `KOKORO_URL`, ese servicio (Docker, otra máquina). Por http solo a este equipo: a otra
+ *   máquina hace falta https, porque el texto y la clave irían sin cifrar (`ODESK_PERMITIR_HTTP=1` solo para pruebas).
+ * - Clave: si el servicio tiene `API_KEYS`, `KOKORO_API_KEY` se manda como `Authorization: Bearer` (la de Odesk la pone él).
  * - Fallos de red, tiempo agotado, 5xx y 429 se reintentan (`INTENTOS`, con pausas crecientes); lo demás (voz desconocida, clave,
  *   dirección equivocada) falla al momento con un mensaje claro. Nunca cae a otra voz en silencio.
  */
@@ -28,12 +30,15 @@ export interface ConfigKokoro {
   error?: string
   /** Está en otra máquina: el texto sale de este equipo. */
   externo: boolean
+  /** Sin `KOKORO_URL`: la voz es la que instala Odesk en este equipo (si hay gestor; si no, la dirección por defecto). */
+  propia?: boolean
 }
 
 const esLocal = (host: string): boolean => host === 'localhost' || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host)
 
 /** Lee `KOKORO_URL` y `KOKORO_API_KEY` (cada vez: las pruebas los cambian; en la app no cambian sin reiniciar). */
 export function configKokoro(env: NodeJS.ProcessEnv = process.env): ConfigKokoro {
+  const propia = !env.KOKORO_URL?.trim()
   const crudo = env.KOKORO_URL?.trim() || KOKORO_URL_POR_DEFECTO
   const clave = env.KOKORO_API_KEY?.trim() || undefined
   let u: URL
@@ -43,7 +48,7 @@ export function configKokoro(env: NodeJS.ProcessEnv = process.env): ConfigKokoro
     return { url: crudo, externo: false, error: `KOKORO_URL no es una dirección válida («${crudo.slice(0, 120)}»). Ejemplo: ${KOKORO_URL_POR_DEFECTO}` }
   }
   const url = `${u.origin}${u.pathname.replace(/\/+$/, '')}`
-  const base = { url, externo: !esLocal(u.hostname), ...(clave ? { clave } : {}) }
+  const base = { url, externo: !esLocal(u.hostname), ...(clave ? { clave } : {}), ...(propia ? { propia } : {}) }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return { ...base, error: `KOKORO_URL tiene que empezar por http:// o https:// («${url}»).` }
   if (u.username || u.password) return { ...base, url: `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`, error: 'KOKORO_URL no puede llevar usuario ni contraseña: pon la clave en KOKORO_API_KEY.' }
   if (u.protocol === 'http:' && base.externo && env.ODESK_PERMITIR_HTTP !== '1')
@@ -91,6 +96,8 @@ export const topeKokoroMs = (caracteres: number): number => Math.min(300_000, 30
 
 export interface OpcionesKokoro {
   config?: () => ConfigKokoro
+  /** La voz instalada por Odesk en este equipo: se usa cuando no hay `KOKORO_URL`. */
+  local?: KokoroGestionado
   /** Pausas entre intentos (las pruebas las ponen a 0). */
   pausasMs?: readonly number[]
 }
@@ -99,10 +106,17 @@ export class VozKokoro implements MotorVoz {
   readonly proveedor = 'kokoro' as const
   private readonly config: () => ConfigKokoro
   private readonly pausas: readonly number[]
+  private readonly local?: KokoroGestionado
 
   constructor(o: OpcionesKokoro = {}) {
     this.config = o.config ?? (() => configKokoro())
     this.pausas = o.pausasMs ?? PAUSAS_MS
+    if (o.local) this.local = o.local
+  }
+
+  /** El gestor de la voz de este equipo, si es la que toca (sin `KOKORO_URL`). */
+  private propia(c: ConfigKokoro): KokoroGestionado | undefined {
+    return c.propia ? this.local : undefined
   }
 
   /** En otra máquina el texto sale de este equipo: `ServicioVoz` pide antes la aceptación (`envioExternoAceptado`). */
@@ -118,12 +132,25 @@ export class VozKokoro implements MotorVoz {
     const c = this.config()
     if (c.error) return { ok: false, motivo: c.error }
     if (!VOCES.some((v) => v.proveedor === 'kokoro' && v.id === voz)) return { ok: false, motivo: `Voz de Kokoro no permitida: ${voz}.` }
-    return { ok: true }
+    const sin = this.propia(c)?.motivoSinSoporte()
+    return sin ? { ok: false, motivo: sin } : { ok: true }
   }
 
   /** Consulta corta (`GET /v1/audio/voices`) para Ajustes: si responde y si tiene todas las voces de `VOCES`. */
   async estado(): Promise<EstadoVoz['kokoro']> {
     const c = this.config()
+    const local = this.propia(c)
+    if (local) {
+      // La de este equipo: no se arranca solo para consultar; si ya está en marcha, se le pregunta como a cualquier servicio.
+      const l = await local.estado()
+      const vivo = l.fase === 'en-marcha' ? local.enMarcha() : undefined
+      if (!vivo) return { url: l.url ?? 'en este equipo (la instala Odesk)', externo: false, clave: false, responde: false, local: l, ...(l.motivo ? { motivo: l.motivo } : {}) }
+      return { ...(await this.consultar({ ...vivo, externo: false })), clave: false, local: l }
+    }
+    return this.consultar(c)
+  }
+
+  private async consultar(c: ConfigKokoro): Promise<EstadoVoz['kokoro']> {
     const base = { url: c.url, externo: c.externo, clave: !!c.clave }
     if (c.error) return { ...base, responde: false, motivo: c.error }
     try {
@@ -140,8 +167,9 @@ export class VozKokoro implements MotorVoz {
   }
 
   async sintetizar(texto: string, voz: ConfigVoz, salidaWav: string, signal?: AbortSignal): Promise<void> {
-    const c = this.config()
-    if (c.error) throw new Error(c.error)
+    const c0 = this.config()
+    if (c0.error) throw new Error(c0.error)
+    const local = this.propia(c0)
     // El idioma lo da la primera letra del id (`e` = español), como hace el propio servicio; se manda explícito por si acaso.
     const idioma = voz.voz.charAt(0)
     const input = prepararTextoVoz(texto, idioma)
@@ -151,6 +179,17 @@ export class VozKokoro implements MotorVoz {
     let ultimo = ''
     for (let intento = 1; intento <= INTENTOS_KOKORO; intento++) {
       signal?.throwIfAborted()
+      // La de este equipo se (re)arranca en cada intento: si el servidor se cayó, el siguiente lo levanta de nuevo.
+      let c = c0
+      try {
+        if (local) c = { ...c0, ...(await local.asegurar(signal)) }
+      } catch (e) {
+        if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Cancelado.')
+        if (e instanceof KokoroNoListo) throw e
+        ultimo = (e as Error).message
+        await this.pausa(intento, signal)
+        continue
+      }
       try {
         const r = await fetch(`${c.url}/v1/audio/speech`, {
           method: 'POST',
@@ -174,15 +213,26 @@ export class VozKokoro implements MotorVoz {
         return
       } catch (e) {
         if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Cancelado.')
-        if (e instanceof Definitivo) throw new Error(`El servicio de voz Kokoro (${c.url}) ${e.message}.`, { cause: e })
+        if (e instanceof Definitivo) throw new Error(local ? `La voz Kokoro de este equipo ${e.message}.` : `El servicio de voz Kokoro (${c.url}) ${e.message}.`, { cause: e })
         ultimo = e instanceof Error && e.message.startsWith('HTTP ') ? `respondió ${e.message}` : motivoRed(e, tope)
+      } finally {
+        local?.soltar()
       }
-      const pausa = this.pausas[intento - 1] ?? this.pausas.at(-1) ?? 0
-      if (intento < INTENTOS_KOKORO && pausa > 0) await esperar(pausa, undefined, signal ? { signal } : {}).catch(() => undefined)
+      await this.pausa(intento, signal)
     }
+    if (local)
+      throw new Error(
+        `No se pudo generar la voz: la voz Kokoro de este equipo falló ${INTENTOS_KOKORO} veces seguidas (${ultimo}). ` +
+          `Mira su estado en Videos → Ajustes → Voz y vuelve a generar. El video no se generó sin voz.`
+      )
     throw new Error(
-      `No se pudo generar la voz: el servicio Kokoro (${c.url}) falló ${INTENTOS_KOKORO} veces seguidas (${ultimo}). ` +
+      `No se pudo generar la voz: el servicio Kokoro (${c0.url}) falló ${INTENTOS_KOKORO} veces seguidas (${ultimo}). ` +
         `Comprueba que está en marcha (docker ps; Videos → Ajustes → Voz) y vuelve a generar. El video no se generó sin voz.`
     )
+  }
+
+  private async pausa(intento: number, signal?: AbortSignal): Promise<void> {
+    const pausa = this.pausas[intento - 1] ?? this.pausas.at(-1) ?? 0
+    if (intento < INTENTOS_KOKORO && pausa > 0) await esperar(pausa, undefined, signal ? { signal } : {}).catch(() => undefined)
   }
 }

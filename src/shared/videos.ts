@@ -373,6 +373,8 @@ export interface AjustesVideos {
   respaldoSinConexion: boolean
   azureRegion: string
   descargaMovilMaxMb: number
+  /** Instalar (y mantener al día con cada versión de Odesk) la voz Kokoro en este equipo. «Quitar» la apaga. */
+  kokoroAutomatico: boolean
 }
 export const AJUSTES_VIDEOS_POR_DEFECTO: AjustesVideos = {
   carpetaExportacion: '',
@@ -380,7 +382,29 @@ export const AJUSTES_VIDEOS_POR_DEFECTO: AjustesVideos = {
   envioExternoAceptado: false,
   respaldoSinConexion: true,
   azureRegion: 'eastus',
-  descargaMovilMaxMb: 300
+  descargaMovilMaxMb: 300,
+  kokoroAutomatico: true
+}
+
+/**
+ * La voz Kokoro instalada y arrancada por Odesk en este equipo (sin `KOKORO_URL`): sin Docker, sin servicio a la vista, solo en 127.0.0.1.
+ * - `no-disponible`: este sistema no tiene los paquetes que hacen falta (`motivo` dice cuál y qué hacer).
+ * - `instalando`: `paso` y `progreso` (0–1); `otroOdesk` si la instala otro Odesk abierto en este equipo.
+ * - `instalada`: lista, se arranca sola al narrar; `en-marcha`: arrancada (`url`), se apaga sola tras un rato sin uso.
+ * - `error`: la última instalación falló (`motivo`); se reintenta al narrar o con «Reintentar».
+ */
+export interface EstadoKokoroLocal {
+  fase: 'no-disponible' | 'sin-instalar' | 'instalando' | 'instalada' | 'arrancando' | 'en-marcha' | 'error'
+  automatico: boolean
+  version: string
+  carpeta: string
+  paso?: string
+  progreso?: number
+  motivo?: string
+  /** Lo que ocupa en disco ya instalada. */
+  bytes?: number
+  url?: string
+  otroOdesk?: boolean
 }
 
 export interface EstadoVoz {
@@ -388,7 +412,7 @@ export interface EstadoVoz {
    * Servicio Kokoro: dirección en uso (`KOKORO_URL` o la de por defecto), si respondió a una consulta corta y por qué no, si está en
    * otra máquina (el texto sale del equipo: pide la misma aceptación que Azure) y si se manda clave (`KOKORO_API_KEY`).
    */
-  kokoro: { url: string; responde: boolean; motivo?: string; externo: boolean; clave: boolean }
+  kokoro: { url: string; responde: boolean; motivo?: string; externo: boolean; clave: boolean; local?: EstadoKokoroLocal }
   azure: { clave: boolean; region: string; aceptado: boolean }
   piper: { binario: boolean; voces: string[] }
 }
@@ -445,6 +469,8 @@ export interface OperacionesVideos {
   elegirMusica: { entrada: Record<string, never>; salida: { ruta: string | null } }
   ajustes: { entrada: Record<string, never>; salida: AjustesVideos }
   fijarAjustes: { entrada: Partial<AjustesVideos>; salida: AjustesVideos }
+  /** La voz Kokoro de este equipo: instalar (o reintentar), cancelar la instalación o quitarla (libera el disco y deja de instalarse sola). */
+  kokoroLocal: { entrada: { accion: 'instalar' | 'cancelar' | 'quitar' }; salida: EstadoVoz }
   cache: { entrada: Record<string, never>; salida: EstadoCache }
   vaciarCache: { entrada: Record<string, never>; salida: EstadoCache }
   /** Solo el celular (vía `MODULOS_REMOTOS`): la exportación en binario, con el tope de Ajustes. */

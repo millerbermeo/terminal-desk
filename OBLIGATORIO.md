@@ -184,12 +184,17 @@ Se sincroniza solo cada 30 segundos (y al entrar y al cerrar la app); también h
 - **Escritorio**: reinicia `pnpm dev` por completo (canales IPC nuevos `videos:operar` y `videos:evento`) y ejecuta `pnpm install`
   si aún no tienes `ffmpeg-static` (descarga el binario de ffmpeg en su script de instalación).
 - **Voz** (sin ninguna, el montaje falla con un aviso):
-  - *Kokoro* (la de los videos nuevos: Alex y Dora; gratis, sin enviar nada fuera del equipo): instala Docker y deja el servicio
-    corriendo **solo para este equipo** (el `127.0.0.1:` es lo que evita exponerlo a la red):
+  - *Kokoro* (la de los videos nuevos: Alex y Dora; gratis, sin enviar nada fuera del equipo): **nada que hacer** en Linux, macOS
+    con Apple Silicon y Windows x64. La app instalada la descarga e instala sola en segundo plano al abrirse (unos 2 GB, una vez;
+    hace falta conexión y ~5 GB libres) y la pone al día al actualizar Odesk; en `pnpm dev`, al narrar con Kokoro por primera vez o
+    con «Instalar» en Videos → Ajustes → Voz · Kokoro, donde se ve el avance. Solo escucha dentro del equipo (127.0.0.1, puerto y
+    clave aleatorios), así que no hay nada que proteger. Si la instalación falla (sin red, sin espacio), el aviso dice por qué:
+    «Reintentar». Mac con Intel o Windows ARM: no hay paquetes; usa un servicio aparte.
+  - *Kokoro en un servicio aparte* (opcional: Docker u otra máquina): `KOKORO_URL` antes de abrir Odesk. Docker, **solo para este
+    equipo** (el `127.0.0.1:` es lo que evita exponerlo a la red):
     `docker run -d --name kokoro --restart unless-stopped -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest`
-    (mejor fijar una versión publicada en vez de `latest`). La primera vez descarga la imagen. Comprueba en Videos → Ajustes → Voz ·
-    Kokoro que dice «Responde». Otra dirección: `KOKORO_URL` antes de abrir Odesk. En otra máquina: **solo https** detrás de un proxy
-    con TLS, con `API_KEYS` en el servicio y `KOKORO_API_KEY` en Odesk; nunca `-p 8880:8880` sin protección en un servidor público.
+    y `KOKORO_URL=http://127.0.0.1:8880`. En otra máquina: **solo https** detrás de un proxy con TLS, con `API_KEYS` en el servicio
+    y `KOKORO_API_KEY` en Odesk; nunca `-p 8880:8880` sin protección en un servidor público.
   - *Azure Speech* (en línea, gratis hasta 500 000 caracteres al mes): crea un recurso «Speech» con el plan **F0** en el portal de
     Azure, copia la clave y la región y pégalas en Videos → Ajustes → Voz (o `AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION`). La primera
     vez hay que aceptar que el texto de la narración se envía a Azure.

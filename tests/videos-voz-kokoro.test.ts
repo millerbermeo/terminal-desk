@@ -85,8 +85,9 @@ describe('voz del narrador: una sola lista y validación', () => {
 })
 
 describe('KOKORO_URL', () => {
-  it('por defecto, el servicio en este equipo', () => {
-    expect(configKokoro({})).toEqual({ url: KOKORO_URL_POR_DEFECTO, externo: false })
+  it('por defecto, la voz de este equipo (la que instala Odesk; sin gestor, la dirección de siempre)', () => {
+    expect(configKokoro({})).toEqual({ url: KOKORO_URL_POR_DEFECTO, externo: false, propia: true })
+    expect(configKokoro({ KOKORO_URL: '  ' })).toMatchObject({ propia: true })
     expect(configKokoro({ KOKORO_URL: 'http://localhost:9000/', KOKORO_API_KEY: ' k1 ' })).toEqual({ url: 'http://localhost:9000', externo: false, clave: 'k1' })
     expect(configKokoro({ KOKORO_URL: 'http://[::1]:8880' })).toMatchObject({ externo: false })
   })

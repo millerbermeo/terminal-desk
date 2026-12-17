@@ -1,6 +1,6 @@
 # Videos: tutoriales de cualquier app
 
-El módulo **Videos** hace videos tutoriales (paso a paso, con voz, subtítulos y toques resaltados) de una app Android, una web, el escritorio o un archivo de video ya grabado. Todo es gratis y local salvo la voz en línea (opcional); la voz por defecto (Kokoro) corre en un servicio propio, normalmente en este mismo equipo. No usa Remotion: las capas se pintan con HTML/CSS en una ventana oculta de Electron y se montan con **ffmpeg** (`ffmpeg-static`, siempre como proceso aparte).
+El módulo **Videos** hace videos tutoriales (paso a paso, con voz, subtítulos y toques resaltados) de una app Android, una web, el escritorio o un archivo de video ya grabado. Todo es gratis y local salvo la voz en línea (opcional); la voz por defecto (Kokoro) la instala y arranca Odesk en este mismo equipo, sin Docker. No usa Remotion: las capas se pintan con HTML/CSS en una ventana oculta de Electron y se montan con **ffmpeg** (`ffmpeg-static`, siempre como proceso aparte).
 
 La **fuente única de verdad es el guion** (JSON validado, `shared/videos-guion.ts`): pasos → tramos (recorte de un clip, velocidad, narración, subtítulo, toques). La interfaz, la IA y el celular solo editan el guion; el montaje sale entero de él.
 
@@ -18,7 +18,7 @@ La **fuente única de verdad es el guion** (JSON validado, `shared/videos-guion.
 | Montaje | `src/main/videos/montaje.ts` |
 | Caché por huella con LRU | `src/main/videos/cache.ts` |
 | Orígenes | `src/main/videos/origenes/{android,web,escritorio,archivo}.ts` |
-| Voz | `src/main/videos/voz/{kokoro,azure,piper,prueba,servicio}.ts`; cifras en palabras: `src/shared/videos-voz-texto.ts` (puro) |
+| Voz | `src/main/videos/voz/{kokoro,kokoro-local,azure,piper,prueba,servicio}.ts`; cifras en palabras: `src/shared/videos-voz-texto.ts` (puro) |
 | Interfaz | `src/renderer/videos/*`, `diseno/videos.css`, «Acerca de» en `components/AcercaDe.tsx` |
 | Celular | `terminal-desk-mobile/src/features/remoto/pantallas/videos-screen.tsx` (sin editor: lista, estado, generar, descargar con «Abrir con…») |
 
@@ -86,7 +86,31 @@ Objetivo: mediana entre −150 y +20 ms. Si sale más negativa, baja `RETRASO_IN
   - **Una sola lista**: `VOCES` en `shared/videos.ts`. La interfaz, `validarGuion`/`validarVoz` (rechazan una voz que no esté, con la
     lista), `crear` (`vozDelNarrador`: sin voz = Alex) y las herramientas `video_*` salen de ahí. Otra voz de Kokoro = una línea más
     (ids de `VOICES.md` de Kokoro-82M; primera letra = idioma, `e` español).
-  - **Dirección**: `KOKORO_URL` (por defecto `http://127.0.0.1:8880`). Por http solo a este equipo; a otra máquina hace falta https
+  - **En este equipo, sin Docker** (`voz/kokoro-local.ts` → `KokoroLocal`; sin `KOKORO_URL`): Odesk la instala y la mantiene.
+    - *Qué instala* (`VERSION_KOKORO_LOCAL`, en `<caché de Videos>/modelos/kokoro/<versión>/`, unos 2 GB; fuera de `~/.odesk-agent`
+      y de la caché que vacía «Vaciar caché»): uv 0.13.17 (SHA-256 fijada por sistema), el código de Kokoro-FastAPI v0.10.0 (SHA-256
+      fijada), `uv sync --frozen --extra cpu --no-install-project --no-default-groups --no-install-package pyopenjtalk` (Python 3.12
+      propio y las dependencias exactas del `uv.lock`, cada una comprobada con su hash; torch para CPU; sin `pyopenjtalk`, que es
+      solo para japonés y obligaría a compilar) y el modelo de una revisión fija de Hugging Face (o su copia en GitHub) con su
+      SHA-256. Entorno limpio (`UV_*`, `PYTHON*`, `VIRTUAL_ENV`… del usuario no entran; `UV_NO_CONFIG=1`). La caché de uv se borra al
+      terminar. Hace falta conexión la primera vez y ~5 GB libres.
+    - *Cuándo*: en la app instalada, 20 s después de abrir Odesk (`kokoroLocal: 'al-arrancar'`); así una actualización de Odesk que
+      cambie la receta instala la nueva y borra la anterior (salvo si otro Odesk abierto la usa: `en-uso/<pid>.json`). En `pnpm dev`
+      y en los e2e (`'al-usar'`, o `ODESK_KOKORO_AUTOMATICO=1`), al narrar con Kokoro o con «Instalar». Se puede cerrar Odesk a mitad:
+      cada paso se retoma (`uv/.listo`, `app/.fuente-lista`, `.modelo-listo`) y `listo.json` se escribe lo último. Una instalación a
+      la vez entre varios Odesk (`instalando.json` con dueño; el otro enseña el mismo avance). «Quitar» la borra y apaga
+      `kokoroAutomatico` (deja de instalarse sola); «Instalar» la vuelve a activar.
+    - *Narrar sin estar lista*: error claro con el paso y el %, sin reintentos y sin MP4 («se está instalando… vuelve a generar»); si
+      la instalación anterior falló, se reintenta y lo dice. Sistemas: Linux x64/arm64, macOS Apple Silicon y Windows x64 (en Mac
+      Intel y Windows ARM no hay paquetes de torch: «No disponible», con `KOKORO_URL` como salida).
+    - *Servidor*: se arranca al narrar (no al abrir Odesk), `python -c GUION_SERVIDOR <puerto>` con uvicorn solo en `127.0.0.1`, un
+      puerto libre y una clave aleatoria por arranque (`API_KEYS`); espera a `/health` (~15 s; tope 180 s, dos intentos). Se apaga
+      tras 10 min sin uso (`INACTIVIDAD_KOKORO_MS`) y al cerrar Odesk; si Odesk muere de golpe, el servidor sale solo al cerrarse su
+      entrada estándar (no quedan procesos huérfanos). Si se cae, el siguiente intento lo vuelve a arrancar.
+    - Prueba de verdad (descarga ~1,5 GB; aquí: 69 s, 2,04 GB, ~1,2 GB de RAM con el servidor en marcha, arranque en frío ~15 s):
+      `ODESK_KOKORO_REAL=<carpeta> pnpm exec vitest run tests/videos-kokoro-real.test.ts`; con esa instalación, la app de punta a
+      punta: `pnpm build && E2E_KOKORO=<carpeta> pnpm e2e:videos-kokoro` (sin `E2E_KOKORO`, solo el estado «Sin instalar»).
+  - **Otro servicio** (`KOKORO_URL`, p. ej. Docker o otra máquina): por http solo a este equipo; a otra máquina hace falta https
     (si no, el texto y la clave irían sin cifrar; `ODESK_PERMITIR_HTTP=1` solo para pruebas). Si el servicio tiene `API_KEYS`,
     `KOKORO_API_KEY` va como `Authorization: Bearer`. En otra máquina cuenta como envío externo: pide la misma aceptación que Azure.
   - **Fallos**: red, tiempo agotado (30 s + 60 ms por carácter, tope 5 min), 5xx y 429 se reintentan 3 veces (pausas de 1 y 3 s); voz
@@ -95,7 +119,9 @@ Objetivo: mediana entre −150 y +20 ms. Si sale más negativa, baja `RETRASO_IN
   - **Cifras**: Kokoro-FastAPI solo normaliza el inglés; el español llega tal cual al fonemizador. `prepararTextoVoz` pasa antes las
     cifras a palabras («1.500» → «mil quinientos», «3,5» → «tres coma cinco», «15 %» → «quince por ciento», «1 paso» → «un paso»;
     «v2» y «1.2.3» no se tocan).
-  - **Ajustes → Voz · Kokoro**: dirección, si responde (`GET /v1/audio/voices`, 2,5 s) y si le falta alguna voz de la lista.
+  - **Ajustes → Voz · Kokoro**: la de este equipo con su fase (sin instalar, instalando con paso y %, instalada, en marcha, error),
+    lo que ocupa y «Instalar/Reintentar», «Cancelar», «Quitar» (operación `kokoroLocal`); con `KOKORO_URL`, la dirección, si responde
+    (`GET /v1/audio/voices`, 2,5 s) y si le falta alguna voz de la lista.
 - **Azure Speech** (en línea, gratis hasta 500 000 caracteres al mes en el plan F0, con la clave de la persona): API REST documentada. La clave va cifrada con `safeStorage` (o `AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION`). **Antes del primer uso** se pide aceptar que el texto de la narración salga a Azure (`envioExternoAceptado`); sin eso, `SinConsentimiento`.
 - **piper** (sin conexión, MIT): binario y voces se descargan la primera vez a la caché, comprobando su SHA-256. Es el respaldo si Azure falla (`respaldoSinConexion`), con aviso.
 - **Voz de pruebas** (`ODESK_VOZ_PRUEBA=1`, `voz/prueba.ts`): ruido con forma de voz de duración proporcional al texto, en lugar de piper y de Kokoro. **Solo** para comprobar tiempos y sonoridad en los e2e; no es una voz.
@@ -118,7 +144,7 @@ Si Odesk se cierra grabando, al volver a abrirlo `DiarioAjustes.restaurarPendien
 
 ## Pruebas
 
-- `pnpm exec vitest run tests/videos-*.test.ts`: guion, tiempos, subtítulos, ffmpeg, caché, eventos y almacén de la interfaz. Voz de Kokoro contra un servicio imitado (`tests/kokoro-falso.ts`): `videos-voz-kokoro` (petición, reintentos, errores, cifras, tildes, guion largo, servicio apagado) y `videos-kokoro-montaje` (montaje entero con ffmpeg real: sin voz = Alex, Dora guardada y usada al regenerar, escenas alargadas a la voz, audio = video, música que baja al hablar, servicio apagado = error sin MP4).
+- `pnpm exec vitest run tests/videos-*.test.ts`: guion, tiempos, subtítulos, ffmpeg, caché, eventos y almacén de la interfaz. La voz de este equipo con instalador y servidor imitados (`videos-kokoro-local`: instalar, avance, fallos, sin espacio, cancelar, dos Odesk, versiones viejas, arranque, apagado por inactividad, caídas). Voz de Kokoro contra un servicio imitado (`tests/kokoro-falso.ts`): `videos-voz-kokoro` (petición, reintentos, errores, cifras, tildes, guion largo, servicio apagado) y `videos-kokoro-montaje` (montaje entero con ffmpeg real: sin voz = Alex, Dora guardada y usada al regenerar, escenas alargadas a la voz, audio = video, música que baja al hablar, servicio apagado = error sin MP4).
 - `pnpm build && pnpm e2e:control-remoto`: incluye el módulo remoto `videos` como lo usa el celular (lista, sin editor, resolución enorme rechazada, montar y seguir el estado, cancelar, exportaciones, bajar por trozos, quitar y borrar con la contraseña). Lleva `ODESK_VOZ_PRUEBA=1`: no descarga ni ejecuta piper.
 - `pnpm build && pnpm e2e:videos`: la app real con HOME temporal y la voz de pruebas: importa un `.mov`, valida guiones, vista previa, exporta desde la interfaz, mide resolución, duración de audio y video, LUFS, posición y momento del anillo, caché, cancelar, descargar, Ajustes y «Acerca de».
 - `pnpm build && ODESK_VIDEO_REAL=<serie> pnpm e2e:videos-referencia`: el tutorial de referencia de 6 pasos en un teléfono real, manejado solo con `movil_*` y `video_*` del MCP. Voz: Azure con `AZURE_SPEECH_KEY`, piper con `VOZ=piper`, si no, la de pruebas. Último resultado (2026-12-08, voz de pruebas): 14 toques y 6 marcadores, toque − reacción mediana −100 ms, 108,5 s, audio 108 480 ms y video 108 460 ms, −16 LUFS, 2560×1440 a 30 fps, montaje en 119 s.

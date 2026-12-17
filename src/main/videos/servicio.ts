@@ -38,7 +38,8 @@ import { clicsEscritorio, fuentesEscritorio, OrigenEscritorio, sistemaEscritorio
 import type { OrigenGrabacion, ResultadoGrabacion } from './origenes/tipo'
 import { OrigenWeb } from './origenes/web'
 import { VozAzure } from './voz/azure'
-import { VozKokoro } from './voz/kokoro'
+import { configKokoro, VozKokoro } from './voz/kokoro'
+import { KokoroLocal } from './voz/kokoro-local'
 import { VozPiper } from './voz/piper'
 import { VozPrueba } from './voz/prueba'
 import { ServicioVoz } from './voz/servicio'
@@ -58,6 +59,12 @@ export interface OpcionesModuloVideos {
   credenciales(proyectoId: string): Promise<{ nombre: string; valor: string }[]>
   /** ¿Existe ese proyecto en este equipo? Sin esto no se comprueba (pruebas). */
   proyectoExiste?(proyectoId: string): Promise<boolean>
+  /**
+   * La voz Kokoro instalada y arrancada por Odesk en este equipo cuando no hay `KOKORO_URL`: `al-arrancar` la instala (o la pone al
+   * día) en segundo plano al abrir Odesk (la app instalada); `al-usar`, solo al narrar con ella o con «Instalar» (`pnpm dev` y las
+   * pruebas e2e, que arrancan la app muchas veces con un HOME vacío). Sin esto (pruebas unitarias), `http://127.0.0.1:8880`.
+   */
+  kokoroLocal?: 'al-arrancar' | 'al-usar'
   ventanaPropia(fuenteId: string): BrowserWindow | undefined
   dialogos: {
     elegirCarpeta(titulo: string): Promise<string | null>
@@ -99,6 +106,8 @@ const MAX_INTENTOS_CLIP = 3
 const CLIP_AJENO_MS = 7 * 24 * 3600_000
 /** Lo que se espera al cerrar Odesk para traer del teléfono (o soltar) la grabación en marcha. */
 const TOPE_CIERRE_MS = 20_000
+/** La comprobación de la voz Kokoro de este equipo espera a que Odesk termine de arrancar. */
+const RETRASO_KOKORO_MS = 20_000
 
 /**
  * Módulo Videos: guiones, grabación desde cuatro orígenes, voz, montaje en cola y exportación. Lo usan la interfaz (`videos:operar`),
@@ -112,6 +121,8 @@ export class ServicioVideos {
   private readonly pintor: PintorCapas
   private readonly montador: Montador
   private readonly diario: DiarioAjustes
+  /** La voz Kokoro instalada por Odesk en este equipo (solo en la app de verdad: `kokoroLocal`). */
+  private readonly kokoroLocal?: KokoroLocal
   private readonly trabajos = new Map<string, TrabajoVivo>()
   private recientes: Trabajo[] = []
   private procesando = false
@@ -131,7 +142,14 @@ export class ServicioVideos {
     // ODESK_VOZ_PRUEBA=1 (solo pruebas de punta a punta): piper y Kokoro se sustituyen por una voz sintética local, ver `voz/prueba.ts`.
     const prueba = process.env.ODESK_VOZ_PRUEBA === '1'
     const piper = prueba ? (new VozPrueba() as unknown as VozPiper) : new VozPiper(join(this.almacen.dirModelos, 'piper'))
-    const kokoro = prueba ? (new VozPrueba('kokoro') as unknown as VozKokoro) : new VozKokoro()
+    if (o.kokoroLocal && !prueba)
+      this.kokoroLocal = new KokoroLocal({
+        dir: join(this.almacen.dirModelos, 'kokoro'),
+        automatico: async () => (await this.almacen.ajustes()).kokoroAutomatico,
+        ...(o.registrar ? { registrar: o.registrar } : {}),
+        ...(o.notificar ? { notificar: o.notificar } : {})
+      })
+    const kokoro = prueba ? (new VozPrueba('kokoro') as unknown as VozKokoro) : new VozKokoro(this.kokoroLocal ? { local: this.kokoroLocal } : {})
     this.voz = new ServicioVoz(this.cache, azure, piper, kokoro, () => this.almacen.ajustes())
     this.montador = new Montador(this.almacen, this.cache, this.voz, this.pintor)
     this.diario = new DiarioAjustes(join(this.almacen.c.datos, 'restaurar-telefono.json'))
@@ -144,6 +162,10 @@ export class ServicioVideos {
     for (const dir of await this.almacen.trabajosAbandonados()) await this.recogerAbandonado(dir).catch((e: Error) => this.o.registrar?.('warn', 'videos-recuperar', e.message))
     const a = await this.almacen.ajustes()
     await this.cache.limpiar(a.cacheMaxMb * MB).catch(() => undefined)
+    // La voz Kokoro de este equipo: se instala (o se pone al día tras actualizar Odesk) en segundo plano, sin estorbar al arranque.
+    const local = this.kokoroLocal
+    if (local && configKokoro().propia && this.o.kokoroLocal === 'al-arrancar')
+      setTimeout(() => void local.alArrancar().catch((e: Error) => this.o.registrar?.('warn', 'videos-kokoro', e.message)), RETRASO_KOKORO_MS).unref()
   }
 
   /** Carpeta de trabajo de un Odesk que se cerró: las grabaciones que quedaron sin preparar se terminan; lo demás se borra. */
@@ -183,6 +205,7 @@ export class ServicioVideos {
   async cerrar(): Promise<void> {
     for (const v of this.trabajos.values()) v.control.abort()
     this.cierre.abort()
+    const kokoro = this.kokoroLocal?.cerrar().catch(() => undefined)
     const tope = new Promise<void>((r) => setTimeout(r, TOPE_CIERRE_MS).unref())
     await Promise.race([tope, (this.iniciando ?? Promise.resolve()).catch(() => undefined)])
     // La grabación en marcha no se pierde: se trae del teléfono o se cierra el archivo, y el clip se prepara al volver a abrir.
@@ -191,6 +214,7 @@ export class ServicioVideos {
     if (g) void this.cerrarGrabacion(g).catch(() => undefined)
     await Promise.race([tope, (this.deteniendo ?? Promise.resolve()).catch(() => undefined)])
     this.pintor.cerrar()
+    await kokoro
     const sinPreparar = (await readdir(this.almacen.dirTrabajo).catch(() => [] as string[])).some((n) => existsSync(join(this.almacen.dirTrabajo, n, PENDIENTE)))
     if (!sinPreparar) await rm(this.almacen.dirTrabajo, { recursive: true, force: true }).catch(() => undefined)
   }
@@ -725,6 +749,20 @@ export class ServicioVideos {
         const a = await this.almacen.fijarAjustes(e as Partial<AjustesVideos>)
         this.emitir({ tipo: 'ajustes', ajustes: a })
         return a
+      }
+      case 'kokoroLocal': {
+        const local = this.kokoroLocal
+        if (!local || !configKokoro().propia) throw new Error('La voz Kokoro la da el servicio de KOKORO_URL: no se instala en este equipo.')
+        const accion = (e as { accion?: unknown }).accion
+        if (accion === 'instalar') {
+          await this.almacen.fijarAjustes({ kokoroAutomatico: true })
+          void local.instalar()
+        } else if (accion === 'cancelar') local.cancelar()
+        else if (accion === 'quitar') {
+          await this.almacen.fijarAjustes({ kokoroAutomatico: false })
+          await local.quitar()
+        } else throw new Error('Acción no válida.')
+        return this.voz.estado()
       }
       case 'cache':
         return { bytes: await this.cache.tamano(), maxBytes: (await this.almacen.ajustes()).cacheMaxMb * MB, carpeta: this.almacen.dirCache }

@@ -201,6 +201,7 @@ export class AlmacenVideos {
       if (typeof parcial.cacheMaxMb === 'number' && Number.isFinite(parcial.cacheMaxMb)) limpio.cacheMaxMb = Math.min(Math.max(Math.round(parcial.cacheMaxMb), 512), 1_048_576)
       if (typeof parcial.envioExternoAceptado === 'boolean') limpio.envioExternoAceptado = parcial.envioExternoAceptado
       if (typeof parcial.respaldoSinConexion === 'boolean') limpio.respaldoSinConexion = parcial.respaldoSinConexion
+      if (typeof parcial.kokoroAutomatico === 'boolean') limpio.kokoroAutomatico = parcial.kokoroAutomatico
       if (typeof parcial.azureRegion === 'string' && /^[a-z0-9]{2,30}$/.test(parcial.azureRegion)) limpio.azureRegion = parcial.azureRegion
       if (typeof parcial.descargaMovilMaxMb === 'number' && Number.isFinite(parcial.descargaMovilMaxMb)) limpio.descargaMovilMaxMb = Math.min(Math.max(Math.round(parcial.descargaMovilMaxMb), 10), 4096)
       const n = { ...actual, ...limpio }

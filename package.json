@@ -29,6 +29,7 @@
     "e2e:control-pc-ventanas": "node scripts/e2e/control-pc-ventanas.mjs",
     "e2e:compilaciones": "node scripts/e2e/compilaciones.mjs",
     "e2e:videos": "node scripts/e2e/videos.mjs",
+    "e2e:videos-kokoro": "node scripts/e2e/videos-kokoro.mjs",
     "e2e:terminal": "node scripts/e2e/terminal.mjs",
     "e2e:archivos": "node scripts/e2e/archivos.mjs",
     "e2e:asistente-doble": "node scripts/e2e/asistente-doble.mjs",

@@ -417,6 +417,8 @@ const videos = new ServicioVideos({
     (await credencialesDe(proyectoId)).flatMap((c) => c.campos.filter((f) => f.valor.trim().length >= 3).map((f) => ({ nombre: `${c.nombre}.${f.clave}`, valor: f.valor }))),
   proyectoExiste: async (proyectoId) => (await leerProyectos()).proyectos.some((p) => p.id === proyectoId),
   ventanaPropia: (fuenteId) => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.getMediaSourceId() === fuenteId),
+  // Sin KOKORO_URL, la voz Kokoro se instala y se pone al día sola en este equipo (sin Docker). En desarrollo, al usarla.
+  kokoroLocal: app.isPackaged || process.env.ODESK_KOKORO_AUTOMATICO === '1' ? 'al-arrancar' : 'al-usar',
   dialogos: {
     elegirCarpeta: async (titulo) => {
       const opciones: Electron.OpenDialogOptions = { title: titulo, properties: ['openDirectory', 'createDirectory'] }
