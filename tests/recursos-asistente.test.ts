@@ -1,11 +1,13 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Recurso } from '@shared/modelos'
 
 process.env.HOME = process.env.HOME ?? tmpdir()
-const { archivosPlugin, recursosDeCarpeta } = await import('../src/main/agentes')
+const { archivosPlugin, escribirCarpetaPlugin, recursosDeCarpeta } = await import('../src/main/agentes')
+const { configMcpTareas, configurarMcpTareas } = await import('../src/main/core/tareas/mcp-config')
+const { esMarcaAutonomo, marcaAutonomo } = await import('../src/main/core/tareas/marca-autonomo')
 const { argumentosCli, entornoEjecucion, herramientasCli, modeloSubagentes } = await import('../src/main/core/suscripcion')
 const { guiaRecursos } = await import('../src/main/core/avisos')
 
@@ -105,5 +107,21 @@ describe('archivosPlugin', () => {
     const a = archivosPlugin('P', [r('1', 'Formato'), r('2', 'formato'), r('3', 'Revisar SQL')])
     expect(Object.keys(a).sort()).toEqual(['.claude-plugin/plugin.json', 'skills/formato-2/SKILL.md', 'skills/formato/SKILL.md', 'skills/revisar-sql/SKILL.md'])
     expect(a['skills/formato/SKILL.md']).toContain('name: "formato"')
+  })
+
+  it('terminales ✦: el .mcp.json lleva la marca de «Autónomo» y solo lo puede leer el usuario', async () => {
+    await mkdir(join(tmp, 'out', 'main'), { recursive: true })
+    await writeFile(join(tmp, 'out', 'main', 'mcp-tareas.js'), '')
+    configurarMcpTareas({ raizApp: tmp, dirDatos: tmp })
+    const dir = join(tmp, 'plugin')
+    await escribirCarpetaPlugin(dir, archivosPlugin('P', [], configMcpTareas('p1', marcaAutonomo())))
+    const mcp = JSON.parse(await readFile(join(dir, '.mcp.json'), 'utf8')) as { mcpServers: Record<string, { env: Record<string, string> }> }
+    const env = Object.values(mcp.mcpServers)[0]!.env
+    expect(env.ODESK_PROYECTO_ID).toBe('p1')
+    expect(esMarcaAutonomo(env.ODESK_AUTONOMO)).toBe(true)
+    if (process.platform !== 'win32') {
+      expect((await stat(dir)).mode & 0o777).toBe(0o700)
+      expect((await stat(join(dir, '.mcp.json'))).mode & 0o777).toBe(0o600)
+    }
   })
 })

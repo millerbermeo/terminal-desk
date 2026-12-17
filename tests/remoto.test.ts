@@ -22,6 +22,7 @@ import { busAsistente } from '../src/main/remoto/bus'
 import type { ConexionRemota, DepsConexionRemota } from '../src/main/remoto/conexion'
 import { politicaRemota } from '../src/shared/remoto-modulos'
 import { ServicioRemoto, type DepsRemoto } from '../src/main/remoto/servicio'
+import { PreguntasOdesk } from '../src/main/preguntas-odesk'
 
 describe('cifrado del control remoto', () => {
   it('base64url ida y vuelta para todos los tamaños', () => {
@@ -790,6 +791,55 @@ describe('ServicioRemoto', () => {
     expect(cel.recibidos().some((x) => x.k === 'evt' && x.canal === 'resuelta')).toBe(true)
     busAsistente.emitir({ tipo: 'evento', evento: { ...base, tipo: 'fin', resultado: { estado: 'completado', texto: '', mensajes: [], uso: { tokensEntrada: 0, tokensSalida: 0 }, pasos: 1 } } as EventoAgente })
     expect(await cel.pedir('ejecuciones')).toMatchObject({ ok: true, datos: [] })
+  })
+
+  it('las confirmaciones de Odesk se contestan desde el celular: negar sin contraseña, aprobar con ella, y el diálogo del PC se cierra', async () => {
+    m.servicio.detener()
+    rmSync(m.dir, { recursive: true, force: true })
+    let abiertos = 0
+    const cerrados: string[] = []
+    // Diálogo nativo que sigue abierto hasta que se cierra por la señal (lo contestó el celular).
+    const preguntas = new PreguntasOdesk({
+      hayRemoto: () => m.servicio.puedeContestar(),
+      mostrar: (p, signal) =>
+        new Promise((r) => {
+          abiertos++
+          signal.addEventListener('abort', () => (cerrados.push(p.id), r(0)))
+        })
+    })
+    m = montar({ preguntas })
+    expect(m.servicio.puedeContestar()).toBe(false)
+    const cel = await vinculado()
+    expect(m.servicio.puedeContestar()).toBe(true)
+    cel.mandar({ k: 'suscribir', activo: true })
+    await esperar(10)
+    const r1 = preguntas.preguntar({ mensaje: '«claude-code» quiere hacer esto en Odesk:', detalle: 'Hay posibles credenciales en los cambios preparados.', botones: ['Rechazar', 'Permitir en esta sesión', 'Permitir'] })
+    const r2 = preguntas.preguntar({ mensaje: '«claude-code» quiere hacer esto en Odesk:', detalle: 'Cerrar la terminal «web».', botones: ['Rechazar', 'Permitir'] })
+    await esperar(10)
+    expect(m.conexion().enviados).toContainEqual({ t: 'notificar', titulo: 'Odesk · PC de pruebas', cuerpo: 'Odesk pide tu confirmación' })
+    const nuevas = cel.recibidos().filter((x) => x.k === 'evt' && x.canal === 'pregunta') as Extract<MensajeRemoto, { k: 'evt' }>[]
+    expect(nuevas.map((e) => (e.datos as { accion: string }).accion)).toEqual(['nueva', 'nueva'])
+    const lista = await cel.pedir('preguntas')
+    expect(lista).toMatchObject({ ok: true, datos: [{ botones: ['Rechazar', 'Permitir en esta sesión', 'Permitir'] }, { detalle: 'Cerrar la terminal «web».' }] })
+    const [p1, p2] = (lista as { datos: { id: string }[] }).datos
+    expect(abiertos).toBe(1) // de una en una en el PC
+    // Aprobar exige la contraseña del equipo; un botón que no existe se rechaza.
+    expect(await cel.pedir('contestar', { preguntaId: p1!.id, boton: 2 })).toMatchObject({ ok: false, codigo: 'contrasena' })
+    expect(await cel.pedir('contestar', { preguntaId: p1!.id, boton: 2, password: 'mala' })).toMatchObject({ ok: false, codigo: 'contrasena' })
+    expect(await cel.pedir('contestar', { preguntaId: p1!.id, boton: 7, password: 'clave-buena' })).toMatchObject({ ok: false, codigo: 'entrada' })
+    expect(await cel.pedir('contestar', { preguntaId: p1!.id, boton: 2, password: 'clave-buena' })).toMatchObject({ ok: true })
+    expect(await r1).toBe(2)
+    expect(cerrados).toEqual([p1!.id])
+    await esperar(10)
+    expect(abiertos).toBe(2) // la siguiente pasa al diálogo del PC
+    // Negar no pide contraseña.
+    expect(await cel.pedir('contestar', { preguntaId: p2!.id, boton: 0 })).toMatchObject({ ok: true })
+    expect(await r2).toBe(0)
+    expect(await cel.pedir('contestar', { preguntaId: p1!.id, boton: 0 })).toMatchObject({ ok: false, codigo: 'no-encontrado' })
+    expect(await cel.pedir('preguntas')).toMatchObject({ ok: true, datos: [] })
+    const resueltas = cel.recibidos().filter((x) => x.k === 'evt' && x.canal === 'pregunta' && (x.datos as { accion: string }).accion === 'resuelta')
+    expect(resueltas).toHaveLength(2)
+    expect(m.servicio.estado().actividad.map((a) => a.accion)).toEqual(expect.arrayContaining(['Permitir: Hay posibles credenciales en los cambios preparados.', 'Rechazar: Cerrar la terminal «web».']))
   })
 
   it('revocar (desde el servidor o desde aquí) deja de obedecer a ese celular', async () => {

@@ -91,6 +91,17 @@ describe('CLAUDE.md por partes', () => {
       expect(JSON.parse(await readFile(ajustes, 'utf8'))).toEqual({ claudeMdExcludes: [join(d, 'CLAUDE.md')] })
       expect(await readFile(guia, 'utf8')).toContain('CLAUDE.md por partes')
       expect(ajustes.startsWith(casa)).toBe(true)
+      // Terminal autónoma: los permisos van en el mismo archivo de ajustes (y sin CLAUDE.md grande, sin guía).
+      const conPermisos = await argsClaudeMd(d, ['mcp__plugin_centro_odesk__git_estado'])
+      const archivo = /--settings '?([^' ]+)'?/.exec(conPermisos)![1]!
+      expect(JSON.parse(await readFile(archivo, 'utf8'))).toEqual({ claudeMdExcludes: [join(d, 'CLAUDE.md')], permissions: { allow: ['mcp__plugin_centro_odesk__git_estado'] } })
+      const sinMd = await temporal()
+      const soloPermisos = await argsClaudeMd(sinMd, ['mcp__plugin_centro_odesk__git_estado'])
+      expect(soloPermisos).not.toContain('--append-system-prompt-file')
+      expect(JSON.parse(await readFile(/--settings '?([^' ]+)'?/.exec(soloPermisos)![1]!, 'utf8'))).toEqual({ permissions: { allow: ['mcp__plugin_centro_odesk__git_estado'] } })
+      const { PERMITIDAS_MCP_TERMINAL } = await import('../src/main/agentes')
+      expect(PERMITIDAS_MCP_TERMINAL).toContain('mcp__plugin_centro_odesk__git_commit')
+      expect(PERMITIDAS_MCP_TERMINAL.some((h) => /credenciales_(obtener|eliminar)$/.test(h))).toBe(false)
     } finally {
       vi.unstubAllEnvs()
     }

@@ -23,12 +23,14 @@ import {
   METODOS_REMOTOS,
   vigenciaQr,
   type ActividadRemota,
+  type CambioPregunta,
   type CanalRemoto,
   type CodigoErrorRemoto,
   type EjecucionRemota,
   type EstadoRemoto,
   type MensajeRemoto,
   type MetodoRemoto,
+  type PreguntaOdesk,
   type SolicitudPendiente,
   type VinculoRemoto
 } from '@shared/remoto'
@@ -99,6 +101,12 @@ export interface DepsRemoto {
   /** Aviso visible en el escritorio (lo hace la interfaz o una notificación del sistema). */
   avisar?(texto: string): void
   crearConexion?(deps: DepsConexionRemota): ConexionRemota
+  /** Confirmaciones de Odesk (diálogos nativos del escritorio) que también se contestan desde el celular (`main/preguntas-odesk.ts`). */
+  preguntas?: {
+    pendientes(): PreguntaOdesk[]
+    responder(id: string, boton: number): boolean
+    alCambio(fn: (c: CambioPregunta) => void): () => void
+  }
   ahora?(): number
 }
 
@@ -217,6 +225,7 @@ export class ServicioRemoto {
   private actividad: ActividadRemota[] = []
   private error?: string
   private quitarBus?: () => void
+  private quitarPreguntas?: () => void
 
   constructor(private readonly d: DepsRemoto) {
     this.filtro = new FiltroRepeticion(() => this.ahora())
@@ -290,6 +299,7 @@ export class ServicioRemoto {
   /** Se llama al haber sesión: si la persona dejó activado el control, conecta. */
   iniciar(): void {
     this.quitarBus ??= busAsistente.oir((a) => this.alBus(a))
+    this.quitarPreguntas ??= this.d.preguntas?.alCambio((c) => this.alPregunta(c))
     if (this.cargar().activo) this.conexion.iniciar()
     this.cambio()
   }
@@ -606,6 +616,10 @@ export class ServicioRemoto {
         return this.herramienta(controladorId, p)
       case 'operar':
         return this.operar(controladorId, p)
+      case 'preguntas':
+        return this.d.preguntas?.pendientes() ?? []
+      case 'contestar':
+        return this.contestar(controladorId, p)
       case 'descarga':
         return this.descarga(controladorId, p)
     }
@@ -906,6 +920,30 @@ export class ServicioRemoto {
     busAsistente.emitir({ tipo: 'resuelta', solicitudId })
     this.anotar(controladorId, `${aprobado ? 'Aprobó' : 'Rechazó'}: ${pendiente.contenido.slice(0, 80)}`)
     return { ok: true }
+  }
+
+  /** Respuesta a una confirmación de Odesk: negar (botón 0) no pide nada; cualquier otro botón exige la contraseña del equipo. */
+  private async contestar(controladorId: string, p: Record<string, unknown>): Promise<{ ok: true }> {
+    const id = texto(p.preguntaId, 100)
+    const pregunta = id ? this.d.preguntas?.pendientes().find((x) => x.id === id) : undefined
+    if (!id || !pregunta) throw new ErrorRemoto('Esa pregunta ya no está esperando.', 'no-encontrado')
+    const boton = p.boton
+    if (typeof boton !== 'number' || !Number.isInteger(boton) || boton < 0 || boton >= pregunta.botones.length) throw new ErrorRemoto('Respuesta no válida.', 'entrada')
+    if (boton > 0) await this.comprobarContrasena(controladorId, p.password, (pw) => this.d.verificarPassword(pw))
+    if (!this.d.preguntas!.responder(id, boton)) throw new ErrorRemoto('Esa pregunta ya no está esperando.', 'no-encontrado')
+    this.anotar(controladorId, `${pregunta.botones[boton]}: ${pregunta.detalle.split('\n')[0]!.slice(0, 80)}`)
+    return { ok: true }
+  }
+
+  /** Un celular puede contestar las confirmaciones de Odesk: el control está activado y hay alguno vinculado. */
+  puedeContestar(): boolean {
+    const g = this.cargar()
+    return g.activo && Object.keys(g.autorizados).length > 0
+  }
+
+  private alPregunta(c: CambioPregunta): void {
+    if (c.accion === 'nueva' && this.puedeContestar()) this.avisarCelulares('Odesk pide tu confirmación')
+    if (this.suscritos.size) this.difundir('pregunta', c)
   }
 
   private async herramienta(controladorId: string, p: Record<string, unknown>): Promise<ResultadoHerramienta> {

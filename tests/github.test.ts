@@ -567,6 +567,33 @@ describe('herramientas de la IA: git y GitHub', () => {
     expect((await ejecutar('git_commit', { mensaje: 'otro' }, { proyectoId: 'p1' })).texto).toMatch(/No hay cambios preparados/)
   })
 
+  it('en «Autónomo» un commit con posibles credenciales nunca pregunta: pasa lo de ejemplo y rechaza lo demás al momento', async () => {
+    const confirmar = vi.fn(async () => true)
+    const tareas = new ServicioTareas(new AlmacenJson<Documento>(join(await carpeta('gh-tareas-'), 't')), { proyectos: async () => ({ grupos: [], proyectos: [] }) })
+    const auto = crearEjecutorOdesk({ tareas, github: e.s, confirmar, carpetaDe: async (id) => e.proyectos.get(id) ?? Promise.reject(new Error('El proyecto ya no existe.')) })
+    const ctx = { proyectoId: 'p1', autonomo: true }
+    await escribir(dir, 'src/form.ts', 'export const valores = { password: "k8Hq2zLm9wQx" }\n')
+    await escribir(dir, 'docs/api.md', '{ "email": "a@b.c", "password": "k8Hq2zLm9wQx" }\n')
+    await escribir(dir, 'docs/token.md', `GITHUB_TOKEN = ghp_${'A1b2'.repeat(9)}\n`)
+    sh(dir, 'add', 'src/form.ts')
+    const c1 = await auto('git_commit', { mensaje: 'form' }, ctx)
+    expect(c1.error).toBe(true)
+    expect(c1.texto).toMatch(/En «Autónomo» no se pregunta/)
+    sh(dir, 'reset', '-q', 'src/form.ts')
+    sh(dir, 'add', 'docs/token.md')
+    expect((await auto('git_commit', { mensaje: 'token' }, ctx)).error).toBe(true) // formato concreto de credencial: ni en docs
+    sh(dir, 'reset', '-q', 'docs/token.md')
+    sh(dir, 'add', 'docs/api.md')
+    const c3 = await auto('git_commit', { mensaje: 'docs' }, ctx)
+    expect(c3.error).toBeUndefined()
+    expect(sh(dir, 'log', '-1', '--format=%s')).toBe('docs')
+    expect(confirmar).not.toHaveBeenCalled()
+    // Fuera de «Autónomo» se sigue preguntando a la persona.
+    sh(dir, 'add', 'src/form.ts')
+    expect((await auto('git_commit', { mensaje: 'form' }, { proyectoId: 'p1' })).error).toBeUndefined()
+    expect(confirmar).toHaveBeenCalledOnce()
+  })
+
   it('ramas, enviar y traer; todo sobre el proyecto de la conversación o el indicado', async () => {
     expect(JSON.parse((await ejecutar('git_crear_rama', { nombre: 'feat/x' }, { proyectoId: 'p1' })).texto)).toEqual({ rama_actual: 'feat/x' })
     expect((await ejecutar('git_crear_rama', { nombre: 'mala rama' }, { proyectoId: 'p1' })).error).toBe(true)

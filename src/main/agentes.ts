@@ -9,6 +9,11 @@ import { AJUSTES_CONSUMO, COMANDOS_BLOQUEADOS } from './core/suscripcion'
 import { pluginGuardia, tocarCarpeta } from './guardia'
 import { cavemanEnAjustes, pluginCavemanLigero } from './caveman'
 import { configMcpTareas } from './core/tareas/mcp-config'
+import { marcaAutonomo } from './core/tareas/marca-autonomo'
+import { leerAjustes } from './ajustes'
+import { AUTONOMIA_POR_DEFECTO } from '@shared/ajustes'
+import { CREDENCIALES_SIEMPRE_CONFIRMAN } from '@shared/credenciales-herramientas'
+import { HERRAMIENTAS_ODESK, SERVIDOR_MCP } from '@shared/herramientas-odesk'
 import { planClaudeMd } from './core/claude-md'
 import { ErrorServidor, ErrorSesion, esFalloDeConexion, servidor } from './servidor/cliente'
 import type { RecursoGuia } from './core/avisos'
@@ -340,6 +345,23 @@ function nombresUnicos(recursos: Recurso[]): Map<string, string> {
  * Archivos del plugin de Claude Code (nombre `centro`) con esas skills y, si se pasa, el servidor MCP de tareas con los
  * ganchos del historial. Puro: lo usan `construirPlugin` y los evals con el CLI real.
  */
+/** Nombre del plugin de proyecto: el CLI llama a sus herramientas MCP `mcp__plugin_<plugin>_<servidor>__<herramienta>`. */
+export const NOMBRE_PLUGIN = 'centro'
+
+/**
+ * Herramientas de Odesk que una terminal ✦ en «Autónomo» usa sin que el CLI pregunte: todas menos las de credenciales (leer sus
+ * valores o borrarlas se pregunta siempre, como en el Asistente). Lo muy importante lo sigue confirmando Odesk (y el celular).
+ */
+export const PERMITIDAS_MCP_TERMINAL: readonly string[] = HERRAMIENTAS_ODESK.filter((h) => !CREDENCIALES_SIEMPRE_CONFIRMAN.includes(h.nombre)).map(
+  (h) => `mcp__plugin_${NOMBRE_PLUGIN}_${SERVIDOR_MCP}__${h.nombre}`
+)
+
+/** Autonomía con la que se abre una terminal ✦: la del Asistente de ese proyecto (por defecto, «Autónomo»). */
+async function terminalAutonoma(proyectoId: string): Promise<boolean> {
+  const aj = await leerAjustes(proyectoId).catch(() => ({}) as { autonomia?: string })
+  return (aj.autonomia ?? AUTONOMIA_POR_DEFECTO) === 'autonomo'
+}
+
 export function archivosPlugin(nombreProyecto: string, activos: Recurso[], mcp?: ReturnType<typeof configMcpTareas>): Record<string, string> {
   const skills = activos.filter((r) => r.tipo === 'skill')
   const nombres = nombresUnicos(skills)
@@ -347,7 +369,7 @@ export function archivosPlugin(nombreProyecto: string, activos: Recurso[], mcp?:
   const archivos: Record<string, string> = {
     '.claude-plugin/plugin.json':
       JSON.stringify(
-        { name: 'centro', version: '1.0.0', description: `Skills de Odesk Code para ${nombreProyecto}`, author: { name: 'Odesk Code' } },
+        { name: NOMBRE_PLUGIN, version: '1.0.0', description: `Skills de Odesk Code para ${nombreProyecto}`, author: { name: 'Odesk Code' } },
         null,
         2
       ) + '\n'
@@ -378,8 +400,10 @@ async function construirPlugin(proyectoId: string, conMcp = true): Promise<{ dir
   const activos = activosDe(await leerBiblioteca(), proyecto)
     .map((a) => a.recurso)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  // Además de las skills, el plugin lleva el servidor MCP de tareas: Claude Code ve las tareas del proyecto.
-  const mcp = conMcp ? configMcpTareas(proyectoId) : undefined
+  // Además de las skills, el plugin lleva el servidor MCP de tareas: Claude Code ve las tareas del proyecto. Con la marca de «Autónomo»:
+  // en una terminal ✦ quien aprueba (o no) es el propio CLI, así que las confirmaciones de Odesk solo saltan para lo muy importante.
+  // La marca cambia en cada arranque de la app: el plugin sale en otra carpeta (el hash incluye `.mcp.json`).
+  const mcp = conMcp ? configMcpTareas(proyectoId, marcaAutonomo()) : undefined
   if (activos.length === 0 && !mcp) return null
   const archivos = archivosPlugin(proyecto.nombre, activos, mcp)
   const nombres = nombresUnicos(activos)
@@ -395,18 +419,27 @@ async function construirPlugin(proyectoId: string, conMcp = true): Promise<{ dir
   } catch {
     // hay que generarlo
   }
+  await escribirCarpetaPlugin(dir, archivos)
+  return { dir, recursos }
+}
+
+/**
+ * Escribe un plugin entero en un temporal y lo renombra a `dir`. La carpeta va en 0700 y `.mcp.json` en 0600: lleva la marca de
+ * «Autónomo» (como el `--mcp-config` del Asistente), que no debe poder leer otro usuario del equipo.
+ */
+export async function escribirCarpetaPlugin(dir: string, archivos: Record<string, string>): Promise<void> {
   const tmp = `${dir}.tmp-${process.pid}-${randomUUID().slice(0, 6)}`
+  await mkdir(tmp, { recursive: true, mode: 0o700 })
   for (const [ruta, texto] of Object.entries(archivos)) {
     const destino = join(tmp, ruta)
     await mkdir(join(destino, '..'), { recursive: true })
-    await writeFile(destino, texto, 'utf8')
+    await writeFile(destino, texto, { encoding: 'utf8', ...(ruta === '.mcp.json' ? { mode: 0o600 } : {}) })
   }
   try {
     await rename(tmp, dir)
   } catch {
     await rm(tmp, { recursive: true, force: true }) // otra terminal lo creó a la vez: vale el suyo
   }
-  return { dir, recursos }
 }
 
 /** Carpetas de los demás proyectos del mismo grupo (vacío si el proyecto no tiene grupo): dentro de un grupo la IA ve y edita todos. */
@@ -443,10 +476,14 @@ export async function comandoConAgentes(comando: string, proyectoId?: string): P
     const dir = (await construirPlugin(proyectoId))?.dir
     const hermanas = await carpetasHermanas(proyectoId)
     const ruta = (await leerProyectos()).proyectos.find((p) => p.id === proyectoId)?.ruta
-    const md = ruta ? await argsClaudeMd(ruta).catch(() => '') : ''
-    // En un grupo la terminal trabaja con libertad: edita y ejecuta sin pedir permiso en el proyecto y en los de su grupo.
-    const conGrupo = hermanas.length
-      ? `${process.platform === 'win32' ? '' : 'ODESK_GUARDIA_AUTONOMA=1 '}${comando} --add-dir ${hermanas.map((h) => citar(h.ruta)).join(' ')} --permission-mode acceptEdits --allowedTools ${['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'].join(' ')} --disallowedTools ${COMANDOS_BLOQUEADOS.map((c) => citar(c)).join(' ')}`
+    // En un grupo, o con el Asistente del proyecto en «Autónomo», la terminal trabaja con libertad: edita, ejecuta, consulta la web y
+    // usa las herramientas de Odesk sin pedir permiso (en el proyecto y en los de su grupo). Lo catastrófico lo para la guardia
+    // (`ODESK_GUARDIA_AUTONOMA`, gancho de Bash) y `--disallowedTools`; lo muy importante lo confirma Odesk. Solo por autonomía, no en
+    // Windows: allí no se puede poner la variable de la guardia.
+    const libre = hermanas.length > 0 || (process.platform !== 'win32' && (await terminalAutonoma(proyectoId)))
+    const md = ruta ? await argsClaudeMd(ruta, libre && dir ? PERMITIDAS_MCP_TERMINAL : []).catch(() => '') : ''
+    const conGrupo = libre
+      ? `${process.platform === 'win32' ? '' : 'ODESK_GUARDIA_AUTONOMA=1 '}${comando}${hermanas.length ? ` --add-dir ${hermanas.map((h) => citar(h.ruta)).join(' ')}` : ''} --permission-mode acceptEdits --allowedTools ${['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'WebSearch'].join(' ')} --disallowedTools ${COMANDOS_BLOQUEADOS.map((c) => citar(c)).join(' ')}`
       : comando
     return conCaveman(`${dir ? `${conGrupo} --plugin-dir ${citar(dir)}` : conGrupo}${md}`)
   } catch (err) {
@@ -460,26 +497,29 @@ export async function comandoConAgentes(comando: string, proyectoId?: string): P
  * van en archivos (`--settings <archivo>`, `--append-system-prompt-file`) para no escribir textos largos en el shell, y así la
  * cita es la misma en todos los sistemas. Carpeta inmutable por contenido en `sesiones/`: si el CLAUDE.md cambia, sale otra.
  * Probado con el CLI real sin `--setting-sources` (como arrancan las terminales): el archivo excluido no llega al modelo.
+ * `permitir`: reglas `permissions.allow` de una terminal autónoma (las herramientas de Odesk), en el mismo archivo.
  */
-export async function argsClaudeMd(ruta: string): Promise<string> {
+export async function argsClaudeMd(ruta: string, permitir: readonly string[] = []): Promise<string> {
   const plan = await planClaudeMd(ruta)
-  if (!plan.excluir.length) return ''
-  const ajustes = JSON.stringify({ claudeMdExcludes: plan.excluir })
-  const hash = createHash('sha1').update(ajustes).update('\0').update(plan.guia).digest('hex').slice(0, 10)
+  const guia = plan.excluir.length ? plan.guia : ''
+  // Los permisos van en el mismo archivo (el CLI toma un solo `--settings`) y no en la línea de comandos: son ~170 herramientas.
+  if (!plan.excluir.length && !permitir.length) return ''
+  const ajustes = JSON.stringify({ ...(plan.excluir.length ? { claudeMdExcludes: plan.excluir } : {}), ...(permitir.length ? { permissions: { allow: [...permitir] } } : {}) })
+  const hash = createHash('sha1').update(ajustes).update('\0').update(guia).digest('hex').slice(0, 10)
   const dir = join(SESIONES, `claude-md-${hash}`)
   const archAjustes = join(dir, 'ajustes.json')
   const archGuia = join(dir, 'guia.md')
-  if (await stat(archGuia).catch(() => undefined)) {
+  if (await stat(archAjustes).catch(() => undefined)) {
     await tocarCarpeta(dir)
   } else {
     const tmp = `${dir}.${randomUUID()}.tmp`
     await mkdir(tmp, { recursive: true })
     await writeFile(join(tmp, 'ajustes.json'), ajustes)
-    await writeFile(join(tmp, 'guia.md'), plan.guia)
+    if (guia) await writeFile(join(tmp, 'guia.md'), guia)
     // Otra terminal pudo crearla a la vez: el contenido es idéntico, basta con que exista una.
     await rename(tmp, dir).catch(() => rm(tmp, { recursive: true, force: true }))
   }
-  return ` --settings ${citar(archAjustes)} --append-system-prompt-file ${citar(archGuia)}`
+  return ` --settings ${citar(archAjustes)}${guia ? ` --append-system-prompt-file ${citar(archGuia)}` : ''}`
 }
 
 /** Qué skills propias tiene el proyecto: decide si al Asistente se le ofrece la herramienta `Skill` (`Agent` va siempre). */

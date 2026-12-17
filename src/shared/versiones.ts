@@ -142,6 +142,8 @@ export interface SecretoDetectado {
   archivo: string
   linea?: number
   mensaje: string
+  /** Patrón que lo detectó (`SECRETO_GENERICO` = «clave = "valor"», el de más falsos positivos). */
+  tipo?: string
 }
 
 export interface OperacionesGit {

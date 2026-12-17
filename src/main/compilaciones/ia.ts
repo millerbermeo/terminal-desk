@@ -83,7 +83,12 @@ export class ControlCompilacionesIA {
     return p
   }
 
-  private async pedirPermiso(pregunta: string, ctx: ContextoOdesk): Promise<boolean> {
+  /**
+   * En «Autónomo» solo se pregunta lo muy importante (`importante`: gasta créditos, borra sin vuelta, borra datos de un teléfono):
+   * lo demás (papelera, quitar un entorno, rutas de programas) pasa solo, porque nadie va a contestar el diálogo.
+   */
+  private async pedirPermiso(pregunta: string, ctx: ContextoOdesk, importante = false): Promise<boolean> {
+    if (ctx.autonomo && !importante) return true
     return this.confirmar(pregunta, ctx.cliente).catch(() => false)
   }
 
@@ -190,7 +195,7 @@ export class ControlCompilacionesIA {
         if (typeof config === 'string') return error(config)
         const { motor, plataforma } = config
         if (motor === 'eas-nube') {
-          const ok = await this.pedirPermiso(`Compilar ${o.app!.nombre} (${plataforma}, ${config.formato}, entorno ${config.entorno}) en EAS nube: sube el proyecto a los servidores de Expo y GASTA CRÉDITOS de tu cuenta de EAS.`, ctx)
+          const ok = await this.pedirPermiso(`Compilar ${o.app!.nombre} (${plataforma}, ${config.formato}, entorno ${config.entorno}) en EAS nube: sube el proyecto a los servidores de Expo y GASTA CRÉDITOS de tu cuenta de EAS.`, ctx, true)
           if (!ok) return error('La persona no lo permitió en Odesk (o no había nadie para confirmarlo). No lo reintentes sin que te lo pida.')
         }
         const r = await op('iniciar', { config, ignorarAvisos: e.ignorar_avisos === true })
@@ -213,7 +218,7 @@ export class ControlCompilacionesIA {
         const total = previa.reduce((x, p) => x + p.bytes, 0)
         const modo = e.papelera === true ? 'papelera' : 'borrar'
         const lista = previa.slice(0, 12).map((p) => `• ${p.ruta}${p.bytes ? ` (${tamanoTexto(p.bytes)})` : ''}`).join('\n')
-        const ok = await this.confirmar(`${modo === 'papelera' ? 'Mover a la papelera' : 'Borrar'} ${previa.length} elemento(s), ${tamanoTexto(total)} en total:\n${lista}${previa.length > 12 ? `\n… y ${previa.length - 12} más` : ''}`, ctx.cliente).catch(() => false)
+        const ok = await this.pedirPermiso(`${modo === 'papelera' ? 'Mover a la papelera' : 'Borrar'} ${previa.length} elemento(s), ${tamanoTexto(total)} en total:\n${lista}${previa.length > 12 ? `\n… y ${previa.length - 12} más` : ''}`, ctx, modo === 'borrar')
         if (!ok) return error('La persona no lo permitió en Odesk (o no había nadie para confirmarlo).')
         const r = await op('limpiar', { categorias, modo })
         return json({ liberado: tamanoTexto(r.liberado), borrados: r.borrados.length, ...(r.errores.length ? { errores: r.errores } : {}) })
@@ -225,7 +230,11 @@ export class ControlCompilacionesIA {
         if (!elegidas.length) return error('Ninguna de esas compilaciones tiene artefacto en disco.')
         const modo = e.papelera === false ? 'borrar' : 'papelera'
         const total = elegidas.reduce((x, c) => x + c.artefacto!.tamano, 0)
-        const ok = await this.confirmar(`${modo === 'papelera' ? 'Mover a la papelera' : 'Borrar'} ${elegidas.length} artefacto(s), ${tamanoTexto(total)}:\n${elegidas.slice(0, 12).map((c) => `• ${c.artefacto!.nombre} (${tamanoTexto(c.artefacto!.tamano)})${c.fijada ? ' — FIJADO' : ''}`).join('\n')}`, ctx.cliente).catch(() => false)
+        const ok = await this.pedirPermiso(
+          `${modo === 'papelera' ? 'Mover a la papelera' : 'Borrar'} ${elegidas.length} artefacto(s), ${tamanoTexto(total)}:\n${elegidas.slice(0, 12).map((c) => `• ${c.artefacto!.nombre} (${tamanoTexto(c.artefacto!.tamano)})${c.fijada ? ' — FIJADO' : ''}`).join('\n')}`,
+          ctx,
+          modo === 'borrar' || elegidas.some((c) => c.fijada)
+        )
         if (!ok) return error('La persona no lo permitió en Odesk (o no había nadie para confirmarlo).')
         const r = await op('borrar', { ids: elegidas.map((c) => c.id), modo })
         return json({ liberado: tamanoTexto(r.liberado), borrados: r.borrados.length, ...(r.errores.length ? { errores: r.errores } : {}) })
@@ -369,7 +378,7 @@ export class ControlCompilacionesIA {
       case 'compilaciones_recompilar': {
         const c = await this.compilacion(s(e.id))
         if (c.config.motor === 'eas-nube') {
-          const ok = await this.pedirPermiso(`Volver a compilar ${c.appNombre} (${c.config.plataforma}, ${c.config.formato}) en EAS nube: GASTA CRÉDITOS de tu cuenta de EAS.`, ctx)
+          const ok = await this.pedirPermiso(`Volver a compilar ${c.appNombre} (${c.config.plataforma}, ${c.config.formato}) en EAS nube: GASTA CRÉDITOS de tu cuenta de EAS.`, ctx, true)
           if (!ok) return error('La persona no lo permitió en Odesk (o no había nadie para confirmarlo). No lo reintentes sin que te lo pida.')
         }
         const r = await op('recompilar', { id: c.id })
@@ -391,7 +400,7 @@ export class ControlCompilacionesIA {
         if (!dispositivo) return error('Falta dispositivo (compilaciones_dispositivos → serie).')
         if (c.estado !== 'exito' || !c.artefacto || c.artefacto.borrado) return error('Esa compilación no tiene artefacto en disco.')
         if (e.desinstalar_antes === true) {
-          const ok = await this.pedirPermiso(`Desinstalar ${c.version?.paquete ?? c.appNombre} del dispositivo ${dispositivo} (BORRA LOS DATOS de la app en el teléfono) e instalar ${c.artefacto.nombre}.`, ctx)
+          const ok = await this.pedirPermiso(`Desinstalar ${c.version?.paquete ?? c.appNombre} del dispositivo ${dispositivo} (BORRA LOS DATOS de la app en el teléfono) e instalar ${c.artefacto.nombre}.`, ctx, true)
           if (!ok) return error('La persona no lo permitió en Odesk (o no había nadie para confirmarlo).')
         }
         const r = await op('instalar', { id: c.id, dispositivo, abrir: e.abrir === true, desinstalarAntes: e.desinstalar_antes === true })

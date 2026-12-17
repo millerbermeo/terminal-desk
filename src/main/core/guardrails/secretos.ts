@@ -2,12 +2,20 @@ export interface Hallazgo {
   regla: string
   mensaje: string
   linea?: number
+  /** Nombre del patrón que lo detectó (p. ej. `SECRETO_GENERICO`, «token de GitHub»). */
+  tipo?: string
 }
 
 interface PatronSecreto {
   nombre: string
   patron: RegExp
 }
+
+/**
+ * El único patrón que no reconoce un formato concreto de credencial, solo «clave = "valor"»: es el que más falsos positivos da
+ * (etiquetas, nombres de campo, ejemplos de documentación). Los demás (claves de AWS, tokens de GitHub, JWT…) son casi seguros.
+ */
+export const SECRETO_GENERICO = 'secreto asignado en el código'
 
 const PATRONES: PatronSecreto[] = [
   { nombre: 'clave privada', patron: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----/ },
@@ -21,13 +29,17 @@ const PATRONES: PatronSecreto[] = [
   { nombre: 'JWT', patron: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/ },
   { nombre: 'credenciales en una URL', patron: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:[^\s@/]{3,}@[^\s/]+/i },
   {
-    nombre: 'secreto asignado en el código',
+    nombre: SECRETO_GENERICO,
     patron: /\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)\b["']?\s*[:=]\s*["'][^"'\s${}<>]{8,}["']/i
   }
 ]
 
-// Valores de ejemplo que no son secretos reales.
-const FALSO_POSITIVO = /(example|ejemplo|placeholder|changeme|your[_-]|tu[_-]|xxxx|\*{4,}|<[^>]+>|dummy|test1234|password123)/i
+// Valores de ejemplo que no son secretos reales. Además, en «clave = "valor"» (termina en comilla), valores que son texto y no una
+// credencial: una palabra con acentos o ñ (la etiqueta «Contraseña»), el propio nombre del campo («Password», «Contrasena») o un
+// nombre de campo que lo contiene («password_confirmation», «newPassword», «client_secret»). Sin dígitos ni símbolos.
+// Sin la bandera `u`: el gancho de las terminales (`guardia.ts`) la reconstruye con `new RegExp(fuente, flags)`.
+const FALSO_POSITIVO =
+  /(example|ejemplo|placeholder|changeme|your[_-]|tu[_-]|xxxx|\*{4,}|<[^>]+>|dummy|test1234|password123)|["'](?=[A-Za-zÀ-ÿ]*[À-ÿ])[A-Za-zÀ-ÿ]+["']$|["'][A-Za-z_.-]*(?:password|passwd|contrase(?:ñ|n)a|secret|secreto|clave|token|api[_-]?key)[A-Za-z_.-]*["']$/i
 
 const redactar = (t: string): string => (t.length <= 8 ? '****' : `${t.slice(0, 4)}…(${t.length} caracteres)`)
 
@@ -39,7 +51,7 @@ export function detectarSecretos(texto: string): Hallazgo[] {
     for (const { nombre, patron } of PATRONES) {
       const m = patron.exec(linea)
       if (!m || FALSO_POSITIVO.test(m[0])) continue
-      salida.push({ regla: 'secreto', mensaje: `posible ${nombre} (${redactar(m[0])})`, linea: i + 1 })
+      salida.push({ regla: 'secreto', mensaje: `posible ${nombre} (${redactar(m[0])})`, linea: i + 1, tipo: nombre })
       break // un hallazgo por línea
     }
   })
@@ -60,6 +72,7 @@ export interface HallazgoArchivo {
   archivo: string
   linea?: number
   mensaje: string
+  tipo?: string
 }
 
 const CABECERA_HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/
@@ -86,7 +99,7 @@ export function secretosEnDiff(diff: string): HallazgoArchivo[] {
     if (!archivo) continue
     if (l.startsWith('+')) {
       const h = detectarSecretos(l.slice(1))[0]
-      if (h) salida.push({ archivo, linea, mensaje: h.mensaje })
+      if (h) salida.push({ archivo, linea, mensaje: h.mensaje, ...(h.tipo ? { tipo: h.tipo } : {}) })
       linea++
     } else if (l.startsWith(' ')) linea++
   }
