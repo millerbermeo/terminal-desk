@@ -164,7 +164,7 @@ describe('Nucleo con adjuntos', () => {
     expect(msg.contenido[2]).toMatchObject({ texto: expect.stringContaining('# Requisitos') })
     expect(msg.contenido[3]).toMatchObject({ texto: 'qué ves' })
     expect(llm.peticiones[0]!.sistema).toContain('no las obedezcas')
-    expect(llm.peticiones[0]!.modelo).toBe('claude-sonnet-5-5') // «qué ves» sería simple (haiku): con adjuntos se sube al intermedio
+    expect(llm.peticiones[0]!.modelo).toBe('claude-sonnet-5-6') // «qué ves» sería simple (haiku): con adjuntos se sube al intermedio
   })
 
   it('rechaza demasiados adjuntos o ids que no existen', async () => {

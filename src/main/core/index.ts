@@ -382,7 +382,9 @@ export class Nucleo {
     if ((await this.preferencias.proveedor()) === 'suscripcion') {
       // Suscripción: los modelos que ofrece el CLI para esta cuenta (sin ventana hasta usarlos: no se inventa).
       lista = await listarModelosCli(this.cuentas.carpetaDe(await this.cuentas.activa())).catch(() => [])
-      if (!lista.length) lista = MODELOS_CONOCIDOS.map(({ id, nombre }) => ({ id, nombre }))
+      // Un CLI anterior a un modelo nuevo no lo ofrece, pero lo acepta con `--model`: los conocidos que falten van delante.
+      const faltan = MODELOS_CONOCIDOS.filter((m) => !lista.some((l) => l.id === m.id)).map(({ id, nombre }) => ({ id, nombre }))
+      lista = [...faltan, ...lista]
     } else lista = clave ? await this.anthropic(clave).modelos() : [...MODELOS_CONOCIDOS]
     this.modelosCache = { hasta: Date.now() + 10 * 60_000, lista }
     return lista

@@ -66,6 +66,8 @@ export interface UsoPlan {
 /** Modelos que se conocen aunque la API no responda a la lista. */
 export const MODELOS_CONOCIDOS: readonly InfoModelo[] = [
   { id: 'claude-haiku-5-5', nombre: 'Claude Haiku 5.5', ventana: 200_000 },
+  { id: 'claude-sonnet-5-6', nombre: 'Claude Sonnet 5.6', ventana: 200_000 },
+  { id: 'claude-opus-5-6', nombre: 'Claude Opus 5.6', ventana: 200_000 },
   { id: 'claude-sonnet-5-5', nombre: 'Claude Sonnet 5.5', ventana: 200_000 },
   { id: 'claude-opus-5-5', nombre: 'Claude Opus 5.5', ventana: 200_000 }
 ]
