@@ -3,7 +3,7 @@ import type { BloqueContenido, Mensaje } from '@shared/core/agente'
 import { MODELOS_CONOCIDOS, VENTANA_POR_DEFECTO, type InfoModelo } from '@shared/core/uso'
 import type { PeticionLLM, ProveedorLLM, RespuestaLLM } from './proveedor'
 
-export const MODELO_POR_DEFECTO = 'claude-sonnet-5-5'
+export const MODELO_POR_DEFECTO = 'claude-sonnet-5-6'
 
 export interface OpcionesAnthropic {
   /** Lee el contenido de un adjunto por su id (imágenes y PDFs). Sin él, los adjuntos se sustituyen por un aviso. */

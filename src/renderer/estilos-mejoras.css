@@ -750,6 +750,10 @@ body {
 .cfg-acciones > button { flex: 0 1 auto; white-space: normal; }
 .acc-form .cfg-acciones { justify-content: stretch; }
 .acc-form .cfg-acciones > button.primario { flex: 1 1 100%; }
+/* PIN de inicio (pantalla de desbloqueo y panel Cuenta) */
+.pin-campo { width: 100%; max-width: 220px; text-align: center; font-size: 26px; letter-spacing: 0.6em; padding: 8px 0 8px 0.6em; font-variant-numeric: tabular-nums; }
+.pin-form .pin-campo { align-self: center; }
+.pin-form .pin-olvido { align-self: center; font-size: 13px; }
 .modal-chico.acc-form { width: min(540px, 100%); }
 
 /* ── Terminal profesional: marcas de comandos, búsqueda, «Explicar con IA», soltar archivos ── */

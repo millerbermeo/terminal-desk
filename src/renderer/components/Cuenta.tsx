@@ -3,6 +3,8 @@ import type { CuentaGuardada, EstadoBoveda, EstadoSesion, ResultadoBoveda, Sesio
 import { fechaRelativa } from '@shared/versiones'
 import { confirmar } from '../confirmar'
 import { CampoPassword } from './CampoPassword'
+import { CampoPin } from './DesbloqueoPin'
+import type { EstadoPin, ResultadoPin } from '@shared/pin'
 import { IconoCerrar } from './Iconos'
 
 interface Props {
@@ -72,6 +74,7 @@ export function Cuenta({ email, onCerrarSesion, onCerrarTodas, onCerrar, onAgreg
         <div className="cuenta-columnas">
           <div className="cuenta-col">
             <CambiarPassword enviando={enviando} correr={correr} />
+            <PinInicio enviando={enviando} correr={correr} onSesionCerrada={onCambioCuenta} />
             <Sincronizacion enviando={enviando} correr={correr} />
           </div>
           <div className="cuenta-col">
@@ -348,6 +351,124 @@ function CambiarPassword({ enviando, correr }: { enviando: boolean; correr: Corr
           Cambiar contraseña
         </button>
       </div>
+    </form>
+  )
+}
+
+/**
+ * PIN de inicio (opcional): 4 cifras que se piden al abrir la app con la sesión ya iniciada. Cambiarlo o quitarlo pide el actual,
+ * salvo si en esta ejecución se entró con la contraseña (así lo quita quien lo olvidó).
+ */
+function PinInicio({ enviando, correr, onSesionCerrada }: { enviando: boolean; correr: Correr; onSesionCerrada: (estado: EstadoSesion) => void }) {
+  const [estado, setEstado] = useState<EstadoPin | null>(null)
+  const [modo, setModo] = useState<'ver' | 'crear' | 'cambiar' | 'quitar'>('ver')
+  const [actual, setActual] = useState('')
+  const [nuevo, setNuevo] = useState('')
+  const [repetido, setRepetido] = useState('')
+
+  useEffect(() => {
+    void window.api.sesion.pin('estado', {}).then(setEstado, () => undefined)
+  }, [])
+
+  const volver = (): void => {
+    setModo('ver')
+    setActual('')
+    setNuevo('')
+    setRepetido('')
+  }
+  const operar = async (fn: () => Promise<ResultadoPin>, fallo: string): Promise<void> => {
+    let sesion: EstadoSesion | undefined
+    const ok = await correr(async () => {
+      const r = await fn()
+      setEstado(r.estado)
+      if (!r.ok) {
+        sesion = r.sesion
+        setActual('')
+      }
+      return r
+    }, '', fallo)
+    if (sesion) return onSesionCerrada(sesion)
+    if (ok) volver()
+  }
+
+  const pideActual = !!estado?.pideActual && modo !== 'crear'
+  const nuevoListo = nuevo.length === 4 && nuevo === repetido
+  const actualListo = !pideActual || actual.length === 4
+  const campoActual = pideActual && (
+    <label style={{ maxWidth: 'none' }}>
+      PIN actual
+      <CampoPin etiqueta="PIN actual" autoFocus valor={actual} onCambio={setActual} />
+      <span className="ayuda">¿Lo olvidaste? Cierra sesión y entra con tu contraseña: después podrás quitarlo o cambiarlo sin el actual.</span>
+    </label>
+  )
+  const camposNuevo = (
+    <>
+      <label style={{ maxWidth: 'none' }}>
+        {modo === 'crear' ? 'PIN (4 cifras)' : 'PIN nuevo'}
+        <CampoPin etiqueta="PIN nuevo" autoFocus={!pideActual} valor={nuevo} onCambio={setNuevo} />
+      </label>
+      <label style={{ maxWidth: 'none' }}>
+        Repite el PIN
+        <CampoPin etiqueta="Repite el PIN" valor={repetido} onCambio={setRepetido} />
+        {repetido.length === 4 && nuevo !== repetido && <span className="ayuda">No coinciden.</span>}
+      </label>
+    </>
+  )
+
+  return (
+    <form
+      style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (enviando || !actualListo) return
+        if (modo === 'crear' && nuevoListo) void operar(() => window.api.sesion.pin('crear', { pin: nuevo }), 'No se pudo activar el PIN.')
+        if (modo === 'cambiar' && nuevoListo) void operar(() => window.api.sesion.pin('cambiar', { actual, nuevo }), 'No se pudo cambiar el PIN.')
+        if (modo === 'quitar') void operar(() => window.api.sesion.pin('quitar', { actual }), 'No se pudo quitar el PIN.')
+      }}
+    >
+      <h4 style={{ margin: 0 }}>PIN de inicio</h4>
+      <p className="modal-texto">
+        Opcional. 4 cifras que se piden cada vez que abres Odesk Code con la sesión ya iniciada. Si cierras sesión, se entra con tu
+        contraseña; tras 5 intentos fallidos se cierra la sesión.
+      </p>
+      {!estado && <p className="modal-texto">Comprobando…</p>}
+      {estado && modo === 'ver' && (
+        <div className="cfg-acciones">
+          {estado.configurado ? (
+            <>
+              <span className="chip">Activado</span>
+              <button type="button" disabled={enviando} onClick={() => setModo('cambiar')}>
+                Cambiar PIN
+              </button>
+              <button type="button" className="peligro" disabled={enviando} onClick={() => setModo('quitar')}>
+                Quitar PIN
+              </button>
+            </>
+          ) : (
+            <button type="button" className="primario" disabled={enviando} onClick={() => setModo('crear')}>
+              Activar PIN
+            </button>
+          )}
+        </div>
+      )}
+      {estado && modo !== 'ver' && (
+        <>
+          {campoActual}
+          {modo !== 'quitar' && camposNuevo}
+          <div className="cfg-acciones">
+            <button type="button" disabled={enviando} onClick={volver}>
+              Cancelar
+            </button>
+            <button
+              className={modo === 'quitar' ? 'peligro' : 'primario'}
+              type="submit"
+              disabled={enviando || !actualListo || (modo !== 'quitar' && !nuevoListo)}
+            >
+              {modo === 'crear' ? 'Activar PIN' : modo === 'cambiar' ? 'Cambiar PIN' : 'Quitar PIN'}
+            </button>
+          </div>
+        </>
+      )}
     </form>
   )
 }

@@ -38,6 +38,8 @@ import { Repositorio } from './core/git/repositorio'
 import { importarProyectosLocales } from './servidor/importar'
 import { iniciarSesionGoogle } from './servidor/google'
 import { ErrorServidor, ErrorSesion, servidor } from './servidor/cliente'
+import { PinLocal } from './pin'
+import type { NombreOperacionPin, ResultadoPin } from '@shared/pin'
 import { DecodificadorPorVentana, ServicioVoz, crearMotorWhisper, crearMotorFalso } from './voz'
 import { servidorPorDefecto } from './servidor/por-defecto'
 import { cifradorDelSistema } from './cifrador'
@@ -183,6 +185,8 @@ const historialComandos = new HistorialComandos(join(DIR, 'historial-comandos.js
 
 // Registro técnico: errores, cierres de la interfaz, ventanas colgadas… Se anota en ~/.odesk-agent/logs y se sube a la cuenta para analizarlo.
 const marcaSesion = new MarcaSesion(join(DIR, 'logs', 'sesiones'))
+/** PIN de inicio opcional: cada arranque empieza bloqueado (se crea aquí, antes de que nada pueda cambiar de perfil). */
+const pinLocal = new PinLocal(DIR)
 const registro = new Registro({
   archivo: join(DIR, 'logs', 'app.log'),
   carpetaPendientes: join(DIR, 'logs', 'pendientes'),
@@ -211,9 +215,10 @@ app.on('child-process-gone', (_e, d) => {
   if (d.reason === 'clean-exit') return
   registro.registrar({ level: 'error', source: d.type === 'GPU' ? 'gpu' : 'proceso', kind: 'child-process-gone', message: `${d.type}: ${d.reason}`, context: { exitCode: d.exitCode, reason: d.reason } })
   // Si cae el proceso de gráficos (p. ej. en Wayland) las ventanas pueden quedarse en blanco aunque la interfaz siga viva: se fuerza el repintado
-  // (sin recargar: así no se cierran las terminales).
+  // (sin recargar: así no se cierran las terminales). Todas las páginas, no solo las de cada ventana: las pestañas del navegador
+  // integrado son vistas aparte y se quedaban en blanco.
   if (d.type === 'GPU') {
-    for (const retardo of [500, 2500]) setTimeout(() => BrowserWindow.getAllWindows().forEach((w) => !w.isDestroyed() && w.webContents.invalidate()), retardo)
+    for (const retardo of [500, 2500]) setTimeout(() => webContents.getAllWebContents().forEach((wc) => !wc.isDestroyed() && wc.invalidate()), retardo)
   }
 })
 /** Interfaz caída (crash, sin memoria…) o colgada: se anota y se recarga, con tope para no entrar en bucle. */
@@ -1108,8 +1113,9 @@ async function dejarPerfilDe(id: string, antesDeMover?: () => Promise<unknown>):
 /**
  * Tras abrir sesión: deja en `~/.odesk-agent` los datos locales de ESA cuenta (si eran de otra, se apartan y la app se reinicia para
  * no usar nada cacheado), importa los proyectos del formato antiguo y baja el contexto de los proyectos de este equipo.
+ * `conCredenciales`: se entró con contraseña, código o Google (no pasando a una cuenta guardada): desbloquea el PIN de inicio.
  */
-async function conSesion(entrar: () => Promise<EstadoSesion>): Promise<ResultadoSesion> {
+async function conSesion(entrar: () => Promise<EstadoSesion>, conCredenciales = true): Promise<ResultadoSesion> {
   // Primero se para la sincronización (y se espera a la pasada en marcha) para no mezclar datos de dos cuentas. También sin sesión
   // abierta: si la anterior venció, su bucle sigue vivo y una pasada podía colarse entre el token nuevo y el cambio de perfil.
   cambiandoCuenta = true
@@ -1136,8 +1142,11 @@ async function conSesion(entrar: () => Promise<EstadoSesion>): Promise<Resultado
     servidor.alPerderSesion?.()
     return { ok: false, mensaje: 'No se pudieron preparar en este equipo los datos de esa cuenta (¿disco lleno o sin permisos?). Vuelve a intentarlo; no se ha perdido nada.' }
   }
+  // El PIN es de cada cuenta: se abre ya con los datos de la nueva en la carpeta.
+  if (conCredenciales) await pinLocal.abrir().catch(() => undefined)
   if (perfil === 'cambiado') {
     terminales.cerrarTodas()
+    await pinLocal.recordarAlReiniciar().catch(() => undefined)
     setTimeout(relanzarApp, 200)
     return { ok: true, estado }
   }
@@ -1157,6 +1166,40 @@ async function paso(fn: () => Promise<{ mensaje?: string } | void>, exito: strin
   } catch (err) {
     return falloSesion(err)
   }
+}
+
+/** «Cerrar sesión» en este equipo (también tras agotar los intentos del PIN). */
+function cerrarSesionAqui(): Promise<EstadoSesion> {
+  detenerBucleCuenta()
+  controlPc.cerrarVentanas()
+  void pinLocal.cerrar()
+  return servidor.cerrar()
+}
+
+/** PIN de inicio (canal `sesion:pin`). Agotar los intentos cierra la sesión: se vuelve a entrar con la contraseña de la cuenta. */
+async function operarPin(op: NombreOperacionPin, e: Record<string, unknown>): Promise<unknown> {
+  let r: ResultadoPin
+  switch (op) {
+    case 'estado':
+      return pinLocal.estado()
+    case 'desbloquear':
+      r = await pinLocal.desbloquear(e.pin)
+      break
+    case 'crear':
+      r = await pinLocal.crear(e.pin)
+      break
+    case 'cambiar':
+      r = await pinLocal.cambiar(e.actual, e.nuevo)
+      break
+    case 'quitar':
+      r = await pinLocal.quitar(e.actual)
+      break
+    default:
+      throw new Error('Operación de PIN desconocida')
+  }
+  if (r.ok || !r.agotado) return r
+  registro.registrar({ level: 'warn', source: 'main', kind: 'pin-agotado', message: 'Demasiados intentos con el PIN de inicio: se cerró la sesión' })
+  return { ...r, sesion: await cerrarSesionAqui() }
 }
 
 /** Operaciones de cuenta (canal `sesion:cuenta`). */
@@ -1180,6 +1223,7 @@ async function operarCuenta(op: NombreOperacionCuenta, e: Record<string, unknown
       try {
         const estado = await servidor.cerrarTodas()
         controlPc.cerrarVentanas()
+        void pinLocal.cerrar()
         return { ok: true as const, estado }
       } catch (err) {
         iniciarBucleCuenta() // no se cerró en ningún sitio: todo sigue como estaba
@@ -1188,12 +1232,13 @@ async function operarCuenta(op: NombreOperacionCuenta, e: Record<string, unknown
     case 'cuentasGuardadas':
       return servidor.cuentasGuardadas()
     case 'cambiarCuenta':
-      return conSesion(() => servidor.cambiarA(t('email')))
+      return conSesion(() => servidor.cambiarA(t('email')), false) // sin contraseña: si esa cuenta tiene PIN y la app estaba bloqueada, se pedirá
     case 'quitarCuenta': {
       const activa = (await servidor.cuentasGuardadas()).find((c) => c.email.toLowerCase() === t('email').toLowerCase())?.activa
       if (activa) {
         detenerBucleCuenta()
         controlPc.cerrarVentanas()
+        void pinLocal.cerrar()
       }
       await servidor.quitarGuardada(t('email'))
       return { ok: true as const }
@@ -1368,11 +1413,8 @@ function registrarIpc(): void {
       throw err
     }
   })
-  ipcMain.handle(Canales.sesionCerrar, () => {
-    detenerBucleCuenta()
-    controlPc.cerrarVentanas()
-    return servidor.cerrar()
-  })
+  ipcMain.handle(Canales.sesionCerrar, () => cerrarSesionAqui())
+  ipcMain.handle(Canales.sesionPin, (_e, op: NombreOperacionPin, entrada: Record<string, unknown>) => operarPin(op, entrada ?? {}))
   ipcMain.handle(Canales.proyectosListar, () => leerProyectos())
   ipcMain.handle(Canales.proyectosCaidos, async () => (await leerProyectos()).proyectos.filter((p) => rutaCaida(p.ruta)).map((p) => p.id))
   ipcMain.handle(Canales.proyectosValidarRuta, (_e, ruta: string) => validarRuta(ruta))
@@ -1523,6 +1565,7 @@ app.whenReady().then(async () => {
     registro.registrar({ level: 'info', source: 'main', kind: 'app-inicio', message: `Odesk Code ${app.getVersion()} iniciado` })
   })
   servidor.alPerderSesion = () => {
+    void pinLocal.cerrar()
     controlPc.cerrarVentanas()
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(Canales.sesionPerdida)
   }

@@ -6,7 +6,7 @@ Cada ejecución (`chat`, `flujo`, `grupo` o `eval`) genera una **traza** = árbo
 
 ```
 agente asistente           (entrada: prompt, salida: respuesta, tokens, pasos, modelo)
-├─ llm claude-sonnet-5-5   (último mensaje enviado, texto devuelto, tokens, parada)
+├─ llm claude-sonnet-5-6   (último mensaje enviado, texto devuelto, tokens, parada)
 ├─ herramienta delegar
 │  └─ agente investigador
 │     ├─ llm …

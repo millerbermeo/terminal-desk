@@ -92,6 +92,55 @@ export const MAX_ALTO_BARRA = 240
 /** Pestañas por ventana (cada una es un proceso de página). */
 export const MAX_PESTANAS = 24
 
+/** Alto que se reserva en el área de trabajo para el marco de la ventana (barra de título del sistema). */
+export const MARCO_VENTANA = 48
+
+/**
+ * Tamaño de contenido (cabecera + página) que cabe en el área de trabajo del monitor: una ventana más grande que la pantalla
+ * queda cortada. Respeta el mínimo de la ventana salvo que el monitor sea aún más pequeño.
+ */
+export function tamanoQueCabe(pedido: { ancho: number; alto: number }, area: { width: number; height: number }, minimo = 320): { ancho: number; alto: number } {
+  const maxAncho = Math.max(area.width, 1)
+  const maxAlto = Math.max(area.height - MARCO_VENTANA, 1)
+  return {
+    ancho: Math.max(Math.min(Math.round(pedido.ancho), maxAncho), Math.min(minimo, maxAncho)),
+    alto: Math.max(Math.min(Math.round(pedido.alto), maxAlto), Math.min(minimo, maxAlto))
+  }
+}
+
+/**
+ * Código que pinta un aviso dentro de una pestaña cuya carga falló. Electron no tiene página de error propia: sin esto la pestaña
+ * se queda en blanco (`chrome-error://chromewebdata/` vacío), también en las capturas que ven la IA y el celular. Los datos van
+ * con `JSON.stringify` y se ponen con `textContent`: nada de lo que venga de la dirección se interpreta como HTML.
+ */
+export function guionPaginaError(url: string, error: string, local: boolean): string {
+  const datos = JSON.stringify({
+    url,
+    error,
+    pista: local
+      ? '¿Está arrancado el servidor? Arráncalo (por ejemplo desde «Servicios») y pulsa Reintentar.'
+      : 'Revisa la dirección y tu conexión, y pulsa Reintentar.'
+  })
+  return `(() => {
+  const d = ${datos}
+  const css = document.createElement('style')
+  css.textContent = 'html,body{margin:0;height:100%;background:#0b0c0f;color:#e6e8ee;font:15px/1.5 system-ui,sans-serif}' +
+    'body{display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box}' +
+    'main{max-width:560px;width:100%}h1{font-size:22px;margin:0 0 8px}p{margin:6px 0;color:#a9afbd;overflow-wrap:anywhere}' +
+    'code{color:#e6e8ee}button{margin-top:16px;padding:9px 18px;border:0;border-radius:8px;background:#4f7cff;color:#fff;font:inherit;cursor:pointer}'
+  const main = document.createElement('main')
+  const h = document.createElement('h1'); h.textContent = 'No se pudo abrir la página'
+  const u = document.createElement('p'); const c = document.createElement('code'); c.textContent = d.url; u.append(c)
+  const e = document.createElement('p'); e.textContent = 'Error: ' + d.error
+  const p = document.createElement('p'); p.textContent = d.pista
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Reintentar'; b.onclick = () => location.replace(d.url)
+  main.append(h, u, e, p, b)
+  document.head.replaceChildren(css)
+  document.body.replaceChildren(main)
+  document.title = 'No se pudo abrir la página'
+})()`
+}
+
 /** Niveles de zoom como en Chrome. */
 export const NIVELES_ZOOM: readonly number[] = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]
 

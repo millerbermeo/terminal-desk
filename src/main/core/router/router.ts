@@ -43,8 +43,8 @@ export class ClasificadorHeuristico implements Clasificador {
 
 export const MODELOS_POR_DEFECTO: Record<Complejidad, string> = {
   simple: 'claude-haiku-5-5',
-  media: 'claude-sonnet-5-5',
-  compleja: 'claude-opus-5-5'
+  media: 'claude-sonnet-5-6',
+  compleja: 'claude-opus-5-6'
 }
 
 /** Elige el modelo según la complejidad del requerimiento (y recomienda el flujo cuando se va a modificar código). */

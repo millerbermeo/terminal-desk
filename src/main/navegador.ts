@@ -12,7 +12,9 @@ import {
   nombreDescarga,
   normalizarUrl,
   esDireccionLocal,
+  guionPaginaError,
   siguienteZoom,
+  tamanoQueCabe,
   type AccionNavegador,
   type BusquedaPagina,
   type DescargaNavegador,
@@ -225,15 +227,18 @@ export class GestorNavegador {
     }
     if (this.ventanas.size >= MAX_VENTANAS) throw new Error(`Hay demasiadas ventanas de navegador abiertas (${MAX_VENTANAS}): cierra alguna.`)
     const id = this.siguiente++
-    const ancho = opciones.ancho ? Math.round(opciones.ancho) : 1280
-    const alto = opciones.alto ? Math.round(opciones.alto) + ALTO_BARRA_NAVEGADOR : 820
+    // Nunca más grande que el monitor donde se abre (quedaría cortada); la del usuario además se abre maximizada.
+    const { ancho, alto } = tamanoQueCabe(
+      { ancho: opciones.ancho ? Math.round(opciones.ancho) : 1280, alto: opciones.alto ? Math.round(opciones.alto) + ALTO_BARRA_NAVEGADOR : 820 },
+      this.areaDeTrabajo()
+    )
     const posicion = opciones.ia ? this.enCascada(ancho, alto) : {}
     const win = new BrowserWindow({
       width: ancho,
       height: alto,
       ...posicion,
       useContentSize: true,
-      show: !opciones.ia,
+      show: false,
       minWidth: 320,
       minHeight: 320,
       title: 'Navegador',
@@ -245,7 +250,6 @@ export class GestorNavegador {
     const e = new Ventana(id, win, opciones.ia === true)
     if (opciones.ancho || opciones.alto) e.tamanoPedido = { ancho, alto: alto - ALTO_BARRA_NAVEGADOR }
     this.ventanas.set(id, e)
-    if (opciones.ia) win.showInactive() // a la vista, pero sin quitarle el teclado al usuario
 
     e.ajustar = (): void => {
       if (win.isDestroyed()) return
@@ -259,11 +263,19 @@ export class GestorNavegador {
       dt?.setBounds({ x: width - anchoDt, y, width: anchoDt, height: alto })
     }
     const ajustar = (): void => e.ajustar?.()
+    // En Wayland el gestor de ventanas aplica el tamaño final (maximizar, mostrar) un poco después del evento: se repite al rato
+    // para que la página no se quede con el tamaño anterior (cortada o con una franja vacía).
+    const ajustarYRepetir = (): void => {
+      ajustar()
+      setTimeout(ajustar, 150)
+    }
     win.on('resize', ajustar)
-    win.on('maximize', ajustar)
-    win.on('unmaximize', ajustar)
-    win.on('enter-full-screen', ajustar)
-    win.on('leave-full-screen', ajustar)
+    win.on('maximize', ajustarYRepetir)
+    win.on('unmaximize', ajustarYRepetir)
+    win.on('enter-full-screen', ajustarYRepetir)
+    win.on('leave-full-screen', ajustarYRepetir)
+    win.on('show', ajustarYRepetir)
+    win.webContents.on('did-finish-load', ajustarYRepetir)
     // Si la persona cambia el tamaño a mano, ya no se respeta el pedido por la IA.
     win.on('will-resize', () => delete e.tamanoPedido)
     // Botones atrás/adelante del ratón (Windows).
@@ -279,7 +291,22 @@ export class GestorNavegador {
     })
     this.cargarBarra(win, id)
     this.nuevaPestana(e, n.url, true)
+    if (opciones.ia) win.showInactive() // a la vista, pero sin quitarle el teclado al usuario
+    else {
+      // La del usuario ocupa toda la pantalla (maximize también la muestra); al restaurarla queda del tamaño que cabe.
+      win.maximize()
+      win.focus()
+    }
     return id
+  }
+
+  /** Área útil del monitor donde está el puntero (ahí se abre la ventana nueva). */
+  private areaDeTrabajo(): Electron.Rectangle {
+    try {
+      return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+    } catch {
+      return { x: 0, y: 0, width: 3840, height: 2400 } // sin datos del monitor: no se recorta
+    }
   }
 
   /** La ventana del usuario (no de la IA) usada más recientemente. */
@@ -343,10 +370,18 @@ export class GestorNavegador {
       p.busqueda = { ...p.busqueda, actual: r.activeMatchOrdinal, total: r.matches }
       if (r.finalUpdate) avisar()
     })
-    wc.on('did-fail-load', (_ev, codigo, descripcion, _url, esPrincipal) => {
+    wc.on('did-fail-load', (_ev, codigo, descripcion, url, esPrincipal) => {
       if (!esPrincipal || codigo === -3) return // -3: navegación cancelada por otra nueva
       p.error = descripcion.replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase()
       avisar()
+      // Sin esto la pestaña se queda en blanco: se pinta el motivo y «Reintentar» (executeJavaScript espera a que acabe de cargar).
+      let local = false
+      try {
+        local = esDireccionLocal(new URL(url).hostname)
+      } catch {
+        /* dirección ilegible: aviso genérico */
+      }
+      if (!wc.isDestroyed()) void wc.executeJavaScript(guionPaginaError(url, p.error, local)).catch(() => undefined)
     })
     // Solo se navega a páginas web: nada de file:, javascript: ni protocolos de la aplicación.
     const bloquear = (ev: Electron.Event, url: string): void => {
@@ -629,7 +664,9 @@ export class GestorNavegador {
     if (!e || e.win.isDestroyed()) throw new Error(`No hay ninguna ventana de navegador con id ${id}.`)
     if (e.win.isMaximized()) e.win.unmaximize()
     if (e.win.isFullScreen()) e.win.setFullScreen(false)
-    e.tamanoPedido = { ancho: Math.round(ancho), alto: Math.round(alto) }
+    // Lo que no quepa en el monitor de la ventana se recorta: si no, la página quedaría cortada fuera de la pantalla.
+    const cabe = tamanoQueCabe({ ancho, alto: alto + e.altoBarra }, screen.getDisplayMatching(e.win.getBounds()).workArea)
+    e.tamanoPedido = { ancho: cabe.ancho, alto: cabe.alto - e.altoBarra }
     e.win.setContentSize(e.tamanoPedido.ancho, e.tamanoPedido.alto + e.altoBarra)
   }
 
