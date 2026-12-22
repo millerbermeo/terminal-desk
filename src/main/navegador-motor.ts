@@ -14,6 +14,11 @@ export const MAX_TEXTO = 40_000
 const ANCHO_CAPTURA = 1280
 /** Las imágenes de más de 8000 px de lado no se aceptan: una página muy larga se corta. */
 const ALTO_MAX_CAPTURA = 7800
+/**
+ * Tope de la imagen JPEG: el celular la recibe en un sobre del relevo de 512 KB (en base64 crece un 33 %). Una página completa larga
+ * pasaba de ahí y la respuesta se perdía; se baja la calidad y, si no basta, el tamaño.
+ */
+export const MAX_BYTES_CAPTURA = 240_000
 const MAX_ESPERA_MS = 30_000
 
 export type E = Record<string, unknown>
@@ -180,7 +185,13 @@ async function captura(c: CanalPagina, e: E): Promise<ResultadoHerramienta> {
     height = ALTO_MAX_CAPTURA
     cortada = true
   }
-  const jpeg = img.toJPEG(80)
+  let jpeg = img.toJPEG(80)
+  for (const calidad of [65, 50]) if (jpeg.length > MAX_BYTES_CAPTURA) jpeg = img.toJPEG(calidad)
+  while (jpeg.length > MAX_BYTES_CAPTURA && width > 200) {
+    img = img.resize({ width: Math.floor(width * Math.max(0.5, Math.sqrt(MAX_BYTES_CAPTURA / jpeg.length) * 0.95)), quality: 'good' })
+    ;({ width, height } = img.getSize())
+    jpeg = img.toJPEG(50)
+  }
   return {
     texto: `Captura de ${que} (${width}×${height} px${cortada ? ', cortada por abajo: es muy larga' : ''}).`,
     imagen: { datos: jpeg.toString('base64'), tipo: 'image/jpeg' }

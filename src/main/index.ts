@@ -211,9 +211,10 @@ app.on('child-process-gone', (_e, d) => {
   if (d.reason === 'clean-exit') return
   registro.registrar({ level: 'error', source: d.type === 'GPU' ? 'gpu' : 'proceso', kind: 'child-process-gone', message: `${d.type}: ${d.reason}`, context: { exitCode: d.exitCode, reason: d.reason } })
   // Si cae el proceso de gráficos (p. ej. en Wayland) las ventanas pueden quedarse en blanco aunque la interfaz siga viva: se fuerza el repintado
-  // (sin recargar: así no se cierran las terminales).
+  // (sin recargar: así no se cierran las terminales). Todas las páginas, no solo las de cada ventana: las pestañas del navegador
+  // integrado son vistas aparte y se quedaban en blanco.
   if (d.type === 'GPU') {
-    for (const retardo of [500, 2500]) setTimeout(() => BrowserWindow.getAllWindows().forEach((w) => !w.isDestroyed() && w.webContents.invalidate()), retardo)
+    for (const retardo of [500, 2500]) setTimeout(() => webContents.getAllWebContents().forEach((wc) => !wc.isDestroyed() && wc.invalidate()), retardo)
   }
 })
 /** Interfaz caída (crash, sin memoria…) o colgada: se anota y se recarga, con tope para no entrar en bucle. */
