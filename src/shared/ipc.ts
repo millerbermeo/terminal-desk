@@ -38,6 +38,7 @@ import type { SugerenciaRecurso } from './sugerencias-agentes'
 import type { EntradaBitacora } from './bitacora-asistente'
 import type { BibliotecaAgentes, DatosProyectos, Proveedor, ProveedorEstado, Recurso, TipoRecurso } from './modelos'
 import type { CredencialesSesion, EstadoSesion, NombreOperacionCuenta, OperacionesCuenta, ResultadoSesion } from './sesion'
+import type { NombreOperacionPin, OperacionesPin } from './pin'
 
 export const Canales = {
   sesionEstado: 'sesion:estado',
@@ -48,6 +49,7 @@ export const Canales = {
   sesionServidor: 'sesion:servidor',
   sesionCuenta: 'sesion:cuenta',
   sesionPerdida: 'sesion:perdida',
+  sesionPin: 'sesion:pin',
   agentesListar: 'agentes:listar',
   agentesGuardar: 'agentes:guardar',
   agentesEliminar: 'agentes:eliminar',
@@ -646,6 +648,8 @@ export interface ApiCentro {
     iniciar(credenciales: CredencialesSesion): Promise<ResultadoSesion>
     /** Registro, verificación, recuperación y cambio de contraseña, cerrar en todos los equipos. */
     cuenta<K extends NombreOperacionCuenta>(op: K, entrada: OperacionesCuenta[K]['entrada']): Promise<OperacionesCuenta[K]['salida']>
+    /** PIN de inicio opcional (4 cifras al abrir la app con la sesión ya iniciada): estado, desbloquear, crear, cambiar, quitar. */
+    pin<K extends NombreOperacionPin>(op: K, entrada: OperacionesPin[K]['entrada']): Promise<OperacionesPin[K]['salida']>
     /** Abre el navegador del sistema con el login de Google y espera el resultado (hasta 3 min). */
     iniciarConGoogle(modo?: 'abrir' | 'copiar'): Promise<ResultadoSesion>
     /** ¿Tiene el servidor configurado el acceso con Google? (`false` también si no responde). */

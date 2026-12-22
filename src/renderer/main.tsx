@@ -1,7 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { EstadoSesion } from '@shared/sesion'
+import type { EstadoPin } from '@shared/pin'
 import { Acceso } from './components/Acceso'
+import { DesbloqueoPin } from './components/DesbloqueoPin'
 import { Cuenta } from './components/Cuenta'
 import { confirmar } from './confirmar'
 import { App } from './App'
@@ -55,20 +57,33 @@ const VentanaControlPc = () => (
   </div>
 )
 
-/** Ventana principal: sin sesión en el servidor solo se ve el acceso; con sesión, la app. */
+/** Ventana principal: sin sesión en el servidor solo se ve el acceso; con sesión y PIN de inicio, primero el PIN; si no, la app. */
 function Raiz() {
   const [sesion, setSesion] = useState<EstadoSesion | null>(null)
+  const [pin, setPin] = useState<EstadoPin | null>(null)
   const [cuenta, setCuenta] = useState(false)
   const [agregando, setAgregando] = useState(false) // acceso para añadir otra cuenta sin cerrar la actual
   const [fallo, setFallo] = useState(false)
+  /** Toda sesión nueva pasa por aquí: con sesión abierta se mira antes si hay que pedir el PIN (nunca se pinta la app sin saberlo). */
+  const aplicar = useCallback(async (s: EstadoSesion): Promise<void> => {
+    try {
+      const p = s.activa ? await window.api.sesion.pin('estado', {}) : null
+      setPin(p)
+      setSesion(s)
+    } catch (err) {
+      // antes, un fallo aquí dejaba la pantalla en blanco para siempre
+      window.api.registro.enviar({ kind: 'sesion-estado', message: err instanceof Error ? err.message : String(err) })
+      setSesion(null)
+      setFallo(true)
+    }
+  }, [])
   const refrescar = useCallback(() => {
     setFallo(false)
-    window.api.sesion.estado().then(setSesion, (err: unknown) => {
-      // antes, un fallo aquí dejaba la pantalla en blanco para siempre
+    window.api.sesion.estado().then(aplicar, (err: unknown) => {
       window.api.registro.enviar({ kind: 'sesion-estado', message: err instanceof Error ? err.message : String(err) })
       setFallo(true)
     })
-  }, [])
+  }, [aplicar])
   useEffect(refrescar, [refrescar])
   useEffect(() => window.api.sesion.onPerdida(refrescar), [refrescar]) // el token venció: vuelve el acceso
 
@@ -83,10 +98,10 @@ function Raiz() {
     })
     if (!ok) return
     setCuenta(false)
-    if (!todas) return setSesion(await window.api.sesion.cerrar())
+    if (!todas) return aplicar(await window.api.sesion.cerrar())
     for (;;) {
       const r = await window.api.sesion.cuenta('cerrarTodas', {})
-      if (r.ok) return setSesion(r.estado)
+      if (r.ok) return aplicar(r.estado)
       // Sin servidor no se cerró en ninguno: decirlo, porque esto se usa justo al perder un equipo.
       if (!(await confirmar({ titulo: 'No se cerró la sesión', texto: `${r.mensaje} Tu cuenta sigue abierta en todos tus equipos.`, etiqueta: 'Reintentar', tono: 'aviso' }))) return
     }
@@ -107,13 +122,15 @@ function Raiz() {
       <Cargando variante="pantalla" />
     )
   }
-  if (!sesion.activa) return <Acceso servidor={sesion.servidor} servidorPendiente={sesion.servidorPendiente} onEntrar={setSesion} onServidor={setSesion} />
+  const conSesion = (e: EstadoSesion): void => void aplicar(e)
+  if (!sesion.activa) return <Acceso servidor={sesion.servidor} servidorPendiente={sesion.servidorPendiente} onEntrar={conSesion} onServidor={conSesion} />
+  if (pin?.bloqueado) return <DesbloqueoPin email={sesion.email} estado={pin} onDesbloqueado={setPin} onSesion={conSesion} />
   if (agregando)
     return (
       <Acceso
         servidor={sesion.servidor}
-        onEntrar={(e) => (setAgregando(false), setSesion(e))}
-        onServidor={setSesion}
+        onEntrar={(e) => (setAgregando(false), conSesion(e))}
+        onServidor={conSesion}
         onCancelar={() => setAgregando(false)}
       />
     )
@@ -127,7 +144,7 @@ function Raiz() {
           onCerrarTodas={() => void cerrarSesion(true)}
           onCerrar={() => setCuenta(false)}
           onAgregarCuenta={() => (setCuenta(false), setAgregando(true))}
-          onCambioCuenta={(e) => (setCuenta(false), setSesion(e))}
+          onCambioCuenta={(e) => (setCuenta(false), conSesion(e))}
         />
       )}
     </>

@@ -214,6 +214,7 @@ const api: ApiCentro = {
     iniciarConGoogle: (modo) => ipcRenderer.invoke(Canales.sesionGoogle, modo),
     googleDisponible: () => ipcRenderer.invoke(Canales.sesionGoogleDisponible),
     cuenta: (op, entrada) => ipcRenderer.invoke(Canales.sesionCuenta, op, entrada),
+    pin: (op, entrada) => ipcRenderer.invoke(Canales.sesionPin, op, entrada),
     fijarServidor: (url) => ipcRenderer.invoke(Canales.sesionServidor, url),
     onPerdida: (cb) => {
       const f = (): void => cb()
