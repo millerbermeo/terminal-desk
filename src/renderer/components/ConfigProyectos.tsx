@@ -1,20 +1,30 @@
 import { useMemo, useState } from 'react'
 import { confirmar } from '../confirmar'
 import { mensajeDe } from '../tareas/useTareas'
+import type { PendienteClonar } from '@shared/equipos'
 import { proyectosConNombreRepetido, type DatosProyectos } from '@shared/modelos'
+import type { GestorPendientes } from '../github/usePendientes'
 import { EstadoVacio } from './EstadoVacio'
 import { IconoBasura, IconoBuscar, IconoCarpeta, IconoCerrar, IconoChevron, IconoCheck, IconoCopiar, IconoLapiz, IconoMas } from './Iconos'
 import { ModalAgregar } from './ModalAgregar'
 import { ModalEliminarGrupo } from './ModalEliminarGrupo'
+import { pendienteCoincide, ProyectosSinEnlazar } from './ProyectosSinEnlazar'
 
 const REQUIERE_CONFIRMACION = 'REQUIERE_CONFIRMACION:'
 
 interface Props {
   datos: DatosProyectos
   onDatos: (d: DatosProyectos) => void
+  /** Proyectos de la cuenta sin carpeta en este equipo. */
+  pendientes: PendienteClonar[]
+  gestor: GestorPendientes
+  verSinEnlazar: boolean
+  onVerSinEnlazar: (ver: boolean) => void
+  enfocar?: string
+  onEnfocado: () => void
 }
 
-export function ConfigProyectos({ datos, onDatos }: Props) {
+export function ConfigProyectos({ datos, onDatos, pendientes, gestor, verSinEnlazar, onVerSinEnlazar, enfocar, onEnfocado }: Props) {
   const [modal, setModal] = useState(false)
   const [grupoAEliminar, setGrupoAEliminar] = useState<string | null>(null)
   const [mensajes, setMensajes] = useState<Record<string, { tipo: 'ok' | 'error'; texto: string }>>({})
@@ -146,6 +156,7 @@ export function ConfigProyectos({ datos, onDatos }: Props) {
             ? 'mixto'
             : 'remoto'
     const ocupado = cambiandoModo === clave
+    const faltan = grupoId ? pendientes.filter((p) => p.grupoId === grupoId).length : 0
     const aviso = avisoGrupo[clave]
     return (
       <section className="pj-grupo" key={clave} style={{ ['--pj-h' as string]: h }}>
@@ -188,7 +199,7 @@ export function ConfigProyectos({ datos, onDatos }: Props) {
         )}
         {abierto && (
           <div className="pj-rejilla">
-            {proyectos.length === 0 && <EstadoVacio variante="compacto" icono={<IconoCarpeta />} titulo="Aún no hay proyectos" texto="Agrégalos con «Agregar proyectos» o arrástralos desde otro grupo." />}
+            {proyectos.length === 0 && <EstadoVacio variante="compacto" icono={<IconoCarpeta />} titulo={faltan > 0 ? 'Ninguno enlazado en este equipo' : 'Aún no hay proyectos'} texto={faltan > 0 ? `${faltan === 1 ? 'Su proyecto está' : `Sus ${faltan} proyectos están`} arriba, en «Sin enlazar en este equipo».` : 'Agrégalos con «Agregar proyectos» o muévelos desde otro grupo.'} />}
             {proyectos.map((p) => {
               const edit = editando?.id === p.id
               const msg = mensajes[p.id]
@@ -283,7 +294,7 @@ export function ConfigProyectos({ datos, onDatos }: Props) {
   }
 
   const total = datos.proyectos.length
-  const hayResultados = !q || datos.proyectos.some(coincide)
+  const hayResultados = !q || datos.proyectos.some(coincide) || pendientes.some((p) => pendienteCoincide(p, q))
 
   return (
     <div className="config pj">
@@ -317,6 +328,16 @@ export function ConfigProyectos({ datos, onDatos }: Props) {
       </div>
 
       {!hayResultados && <EstadoVacio icono={<IconoBuscar />} titulo="Sin resultados" texto={`Ningún proyecto coincide con «${filtro}».`} />}
+      <ProyectosSinEnlazar
+        grupos={datos.grupos}
+        pendientes={pendientes}
+        gestor={gestor}
+        filtro={q}
+        verEnBarra={verSinEnlazar}
+        onVerEnBarra={onVerSinEnlazar}
+        {...(enfocar ? { enfocar } : {})}
+        onEnfocado={onEnfocado}
+      />
       {datos.grupos.map((g) =>
         lista(g.id, g.nombre, datos.proyectos.filter((p) => p.grupo === g.id))
       )}

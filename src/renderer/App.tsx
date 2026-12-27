@@ -34,7 +34,8 @@ import { EVENTO_IR_A_ARCHIVO, type DestinoArchivo } from './irArchivo'
 import { Servicios } from './components/Servicios'
 import { ModalAgregar } from './components/ModalAgregar'
 import { ModalClonarPendientes } from './components/ModalClonarPendientes'
-import { ofrecerClonarPendientes } from './github/pendientes'
+import { guardarVerSinEnlazar, leerVerSinEnlazar, ofrecerClonarPendientes } from './github/pendientes'
+import { usePendientes } from './github/usePendientes'
 import { ModalConfirmar } from './components/ModalConfirmar'
 import { ModalMultiproyecto } from './components/ModalMultiproyecto'
 import { TerminalGrid, type Modo } from './components/TerminalGrid'
@@ -147,7 +148,11 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
   /** Ya llegó la lista de proyectos de este equipo (hasta entonces `datos` está vacío aunque haya proyectos). */
   const [proyectosCargados, setProyectosCargados] = useState(false)
   const [pendientes, setPendientes] = useState<PendienteClonar[]>([])
-  const [clonarPend, setClonarPend] = useState<{ inicial?: string } | null>(null)
+  const [clonarPend, setClonarPend] = useState(false)
+  /** Proyecto sin enlazar elegido en la barra lateral: «Configurar proyectos» lo lleva a la vista. */
+  const [pendienteEnfocado, setPendienteEnfocado] = useState<string | null>(null)
+  const olvidarEnfocado = useCallback(() => setPendienteEnfocado(null), [])
+  const [verSinEnlazar, setVerSinEnlazar] = useState(leerVerSinEnlazar)
   const [avisosEquipos, setAvisosEquipos] = useState<AvisoEquipo[]>([])
   // Proyectos en carpetas de red (SSH…) que ahora no responden: sus ventanas se cierran y no se abren hasta que vuelvan.
   const [caidos, setCaidos] = useState<ReadonlySet<string>>(new Set())
@@ -193,6 +198,10 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
       // sin conexión o sin sesión: se vuelve a intentar en la próxima pasada
     }
   }, [])
+  const gestorPendientes = usePendientes(pendientes, () => {
+    void window.api.proyectos.listar().then(setDatos).catch(onSesionPerdida)
+    void cargarPendientes()
+  })
   // Otros equipos con trabajo sin subir en los proyectos de este equipo: se revisa cada 30 s y al volver a la ventana.
   const cargarAvisos = useCallback(async (): Promise<void> => {
     try {
@@ -217,7 +226,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
   useEffect(() => {
     if (ofrecido.current || !ofrecerClonarPendientes({ pendientes: pendientes.length, proyectos: datos.proyectos.length, proyectosCargados })) return
     ofrecido.current = true
-    setClonarPend({})
+    setClonarPend(true)
   }, [pendientes, datos.proyectos.length, proyectosCargados])
   useEffect(() => {
     void cargarPendientes()
@@ -1016,17 +1025,18 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
         onNotas={() => setNotasAbiertas(true)}
         pendientes={pendientes}
         avisosPorProyecto={avisosPorProyecto}
-        onClonarPendientes={(inicial) => setClonarPend({ ...(inicial ? { inicial } : {}) })}
+        verSinEnlazar={verSinEnlazar}
+        proyectosCargados={proyectosCargados}
+        onSinEnlazar={(id) => {
+          setPendienteEnfocado(id ?? null)
+          setVista('config')
+        }}
       />
       {clonarPend && (
         <ModalClonarPendientes
           pendientes={pendientes}
-          {...(clonarPend.inicial ? { inicial: clonarPend.inicial } : {})}
-          onCerrar={() => setClonarPend(null)}
-          onTerminado={() => {
-            void window.api.proyectos.listar().then(setDatos).catch(onSesionPerdida)
-            void cargarPendientes()
-          }}
+          onCerrar={() => setClonarPend(false)}
+          gestor={gestorPendientes}
         />
       )}
       {paleta && <NavegadorRapido items={itemsRapidos()} onCerrar={() => setPaleta(false)} />}
@@ -1069,7 +1079,21 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
         onAgregar={() => setModalAgregar({ rutas: [] })}
       />
       <Suspense fallback={null}>
-        {vista === 'config' && <ConfigProyectos datos={datos} onDatos={setDatos} />}
+        {vista === 'config' && (
+          <ConfigProyectos
+            datos={datos}
+            onDatos={setDatos}
+            pendientes={pendientes}
+            gestor={gestorPendientes}
+            verSinEnlazar={verSinEnlazar}
+            onVerSinEnlazar={(ver) => {
+              guardarVerSinEnlazar(ver)
+              setVerSinEnlazar(ver)
+            }}
+            {...(pendienteEnfocado ? { enfocar: pendienteEnfocado } : {})}
+            onEnfocado={olvidarEnfocado}
+          />
+        )}
         {vista === 'agentes' && <ConfigAgentes datos={datos} biblioteca={biblioteca} onBiblioteca={setBiblioteca} />}
         {vista === 'github' && <GitHubCuenta datos={datos} onDatos={setDatos} />}
         {vista === 'remoto' && <ControlRemoto />}

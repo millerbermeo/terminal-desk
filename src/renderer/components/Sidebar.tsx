@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { trabajandoAhora, type AvisoEquipo, type PendienteClonar } from '@shared/equipos'
 import { proyectosConNombreRepetido, type DatosProyectos, type Proyecto, type ProveedorEstado } from '@shared/modelos'
+import { grupoEnBarra } from '../github/pendientes'
 import { sinRaiz } from '../raizGrupo'
 import logo from '../assets/logo.png'
 import { useChat } from '../chat/almacen'
@@ -42,11 +43,15 @@ interface Props {
   onCuenta: () => void
   /** Abre el modal de notas de la cuenta. */
   onNotas: () => void
-  /** Proyectos de la cuenta con repositorio que aún no tienen carpeta en este equipo (y abrir el diálogo para clonarlos). */
+  /** Proyectos de la cuenta que aún no tienen carpeta en este equipo: solo se listan aquí con `verSinEnlazar`. */
   pendientes: PendienteClonar[]
   /** Otros equipos con trabajo sin subir, por id de proyecto: se marca el proyecto en la lista. */
   avisosPorProyecto: Record<string, AvisoEquipo[]>
-  onClonarPendientes: (idInicial?: string) => void
+  verSinEnlazar: boolean
+  /** Ya llegó la lista de proyectos (antes, una barra vacía no significa que no haya). */
+  proyectosCargados: boolean
+  /** Abre la sección de «Configurar proyectos» para clonarlos o enlazarlos. */
+  onSinEnlazar: (id?: string) => void
 }
 
 interface ItemNav {
@@ -142,7 +147,7 @@ interface MenuIA {
   left: number
 }
 
-export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorProyecto, caidos, onNueva, onMulti, onAbrirCarpeta, onAgregarRuta, proveedores, onAbrirConProveedor, vista, onVista, pendientesAsistente, onAbrirAsistente, onArranque, enMarcha, serviciosActivos, email, onCuenta, onNotas, pendientes, avisosPorProyecto, onClonarPendientes }: Props) {
+export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorProyecto, caidos, onNueva, onMulti, onAbrirCarpeta, onAgregarRuta, proveedores, onAbrirConProveedor, vista, onVista, pendientesAsistente, onAbrirAsistente, onArranque, enMarcha, serviciosActivos, email, onCuenta, onNotas, pendientes, avisosPorProyecto, verSinEnlazar, proyectosCargados, onSinEnlazar }: Props) {
   const chatNoLeidos = useChat().noLeidos
   const videosActivos = resumenVideosActivos(useVideos())
   const [cerrados, setCerrados] = useState<Set<string>>(new Set())
@@ -191,10 +196,14 @@ export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorP
     }
   }, [menu])
   const sinGrupo = datos.proyectos.filter((p) => !p.grupo || !datos.grupos.some((g) => g.id === p.grupo))
-  // Los proyectos de la cuenta que aún no tienen carpeta aquí se muestran en SU grupo (el de la cuenta): no hay que volver a asignarlos.
   const repetidos = useMemo(() => proyectosConNombreRepetido(datos.proyectos), [datos.proyectos])
-  const faltanDe = (gid: string): PendienteClonar[] => pendientes.filter((p) => p.grupoId === gid)
-  const faltanSinGrupo = pendientes.filter((p) => !p.grupoId || !datos.grupos.some((g) => g.id === p.grupoId))
+  // Lo que no tiene carpeta aquí no se lista (se clona o enlaza en «Configurar proyectos»), salvo que se pida: entonces va en SU grupo de la cuenta.
+  const faltan = verSinEnlazar ? pendientes : []
+  const faltanSinGrupo = faltan.filter((p) => !p.grupoId || !datos.grupos.some((g) => g.id === p.grupoId))
+  const grupos = datos.grupos
+    .map((g) => ({ ...g, proyectos: sinRaiz(datos.proyectos.filter((p) => p.grupo === g.id)) }))
+    .filter((g) => grupoEnBarra({ proyectos: g.proyectos.length, abierto: abiertos.has(g.id), verSinEnlazar }))
+  const vacia = proyectosCargados && grupos.length === 0 && sinGrupo.length === 0 && faltanSinGrupo.length === 0
 
   const alternar = (id: string): void =>
     setCerrados((c) => {
@@ -281,7 +290,7 @@ export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorP
               <button
                 className="item item-pendiente"
                 title={`${p.nombre}: ya está en este grupo de tu cuenta pero aún no tiene carpeta en este equipo. Clic para ${p.repo ? 'clonarlo o enlazar su carpeta' : 'enlazar su carpeta'}.`}
-                onClick={() => onClonarPendientes(p.id)}
+                onClick={() => onSinEnlazar(p.id)}
               >
                 <IconoNube />
                 <span className="item-nombre">{p.nombre}</span>
@@ -350,23 +359,19 @@ export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorP
         />
       </div>
       <nav className="lista">
-        {datos.grupos.map((g) =>
-          seccion(g.id, g.nombre, sinRaiz(datos.proyectos.filter((p) => p.grupo === g.id)), faltanDe(g.id))
+        {grupos.map((g) =>
+          seccion(g.id, g.nombre, g.proyectos, faltan.filter((p) => p.grupoId === g.id))
         )}
         {(sinGrupo.length > 0 || faltanSinGrupo.length > 0) && seccion('__sin-grupo__', 'Sin grupo', sinGrupo, faltanSinGrupo)}
-        {pendientes.length > 0 && !q && (
-          <section className="en-cuenta">
-            <div className="seccion-cab">
-              <div className="seccion-toggle en-cuenta-tit">
-                <IconoNube />
-                <span className="seccion-nombre">Faltan en este equipo</span>
-                <span className="contador">{pendientes.length}</span>
-              </div>
-              <button className="icono abrir-todas" title="Clonar o enlazar los proyectos de tu cuenta que faltan en este equipo" aria-label="Clonar o enlazar los proyectos que faltan" onClick={() => onClonarPendientes()}>
-                <IconoAbrirTodas />
+        {vacia && (
+          <div className="item-vacio">
+            Ningún proyecto en este equipo.
+            {pendientes.length > 0 && (
+              <button className="lista-enlazar" onClick={() => onSinEnlazar()}>
+                Clonar o enlazar {pendientes.length === 1 ? 'el de tu cuenta' : `los ${pendientes.length} de tu cuenta`}
               </button>
-            </div>
-          </section>
+            )}
+          </div>
         )}
       </nav>
       <footer ref={pie}>
@@ -388,6 +393,7 @@ export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorP
                 <span className="item-icono">{i.icono}</span>
                 <span className="txt">{i.texto}</span>
                 {i.vista === 'servicios' && serviciosActivos > 0 && <span className="insignia" title="Servicios abiertos">{serviciosActivos}</span>}
+                {i.vista === 'config' && pendientes.length > 0 && <span className="insignia" title={`${pendientes.length} de tu cuenta sin enlazar en este equipo`}>{pendientes.length}</span>}
                 {i.vista === 'compilaciones' && <IndicadorCompilaciones />}
                 {i.vista === 'videos' && videosActivos.grabando && <span className="vd-punto-rec" title="Grabando" role="status" aria-label="Grabando" />}
                 {i.vista === 'videos' && !videosActivos.grabando && videosActivos.activos > 0 && (
