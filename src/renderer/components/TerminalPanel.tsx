@@ -21,6 +21,7 @@ import { pedirIrAArchivo } from '../irArchivo'
 import { BuscadorTerminal } from './BuscadorTerminal'
 import { ModalConfirmar } from './ModalConfirmar'
 import { sinGpu } from '../gpu'
+import { alCambiarAhorro, enAhorro, scrollbackTerminal } from '../ahorro'
 
 interface Props {
   id: string
@@ -40,6 +41,8 @@ interface Props {
  * Además solo la terminal que se ve tiene contexto: al ocultarse lo suelta y al mostrarse crea uno (y un atlas de glifos) limpio.
  */
 const MAX_WEBGL = 8
+/** Líneas de historial de cada terminal (en modo ahorro, menos: `ahorro.ts`). */
+const SCROLLBACK = 10_000
 let contextosWebgl = 0
 /** Un comando que tarda al menos esto avisa con una notificación al terminar si no se está mirando su terminal. */
 const MS_AVISO_LARGO = 30_000
@@ -139,9 +142,9 @@ export const TerminalPanel = memo(function TerminalPanel({ id, cwd, proveedorId,
     const t = new Terminal({
       fontFamily: FUENTE_MONO,
       fontSize: tamanoFuente(),
-      cursorBlink: true,
+      cursorBlink: !enAhorro(), // en ahorro no parpadea: sin WebGL el parpadeo pide un fotograma por refresco del monitor
       scrollOnUserInput: true, // al teclear siempre se vuelve al final (el cursor y el prompt)
-      scrollback: 10_000,
+      scrollback: scrollbackTerminal(SCROLLBACK, enAhorro()),
       allowProposedApi: true,
       overviewRuler: { width: 8 }, // marcas de los comandos y de la búsqueda junto a la barra de desplazamiento
       allowTransparency: true, // deja ver la marca de agua de `.terminal`
@@ -334,6 +337,13 @@ export const TerminalPanel = memo(function TerminalPanel({ id, cwd, proveedorId,
       remedirRef.current()
     }
     bajas.push(alCambiarFuente(alFuente))
+    // Modo ahorro activado o apagado con la terminal abierta: al bajar el historial xterm suelta las líneas más viejas
+    bajas.push(
+      alCambiarAhorro(() => {
+        t.options.cursorBlink = !enAhorro()
+        t.options.scrollback = scrollbackTerminal(SCROLLBACK, enAhorro())
+      })
+    )
 
     // Redimensionar un panel dispara muchos eventos: se ajusta como mucho cada INTERVALO ms
     // (con ajuste final garantizado) para no saturar ni el render de xterm ni el SIGWINCH del shell.

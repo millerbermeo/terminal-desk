@@ -20,6 +20,7 @@ import { iniciarAlmacenCompilaciones } from './compilaciones/almacen'
 import { Videos } from './videos/Videos'
 import { iniciarAlmacenVideos } from './videos/almacen'
 import { AcercaDe } from './components/AcercaDe'
+import { Rendimiento } from './components/Rendimiento'
 import { Navegador } from './components/Navegador'
 import { NavegadorRapido, type ItemRapido } from './components/NavegadorRapido'
 import { Notas } from './components/Notas'
@@ -1111,6 +1112,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
       <Compilaciones datos={datos} visible={vista === 'compilaciones'} onPedirAyuda={(proyectoId, mensaje) => void accionIa.current({ tipo: 'asistente-enviar', proyectoId, mensaje })} />
       <Videos datos={datos} visible={vista === 'videos'} />
       <Navegador visible={vista === 'navegador'} />
+      {vista === 'rendimiento' && <Rendimiento />}
       {vista === 'acerca' && <AcercaDe />}
       <Servicios
         visible={vista === 'servicios'}

@@ -14,6 +14,7 @@ import { LimiteErrores } from './components/LimiteErrores'
 import { IndicadorZoom } from './components/IndicadorZoom'
 import { capturarErroresGlobales, vigilarVistaVacia } from './vigilancia'
 import { marcarSinGpu } from './gpu'
+import { marcarAhorro } from './ahorro'
 import { fuentesListas } from './diseno/fuentes'
 import './diseno/tokens.css'
 import './estilos.css'
@@ -39,6 +40,7 @@ import './diseno/videos.css'
 import './diseno/conversaciones.css'
 import './diseno/navegador.css'
 import './diseno/editor.css'
+import './diseno/ahorro.css'
 import { Cargando } from './components/Cargando'
 
 // ?ventana=<token> => ventana separada (solo terminales); sin parámetro => ventana principal
@@ -153,6 +155,7 @@ function Raiz() {
 
 capturarErroresGlobales()
 marcarSinGpu()
+marcarAhorro()
 // las terminales miden la letra al abrirse: se pinta con las fuentes ya cargadas
 void fuentesListas().then(() => {
   createRoot(document.getElementById('root')!).render(

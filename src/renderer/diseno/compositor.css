@@ -21,14 +21,15 @@
   transition: border-color var(--medio) ease-out, box-shadow var(--muelle-t) var(--muelle), transform var(--muelle-t) var(--muelle);
   isolation: isolate;
 }
-/* aura: borde de luz giratorio al escribir o mientras el agente trabaja */
+/* aura: borde de luz giratorio al escribir o mientras el agente trabaja. Solo gira mientras se ve: en pausa no pide fotogramas
+   (girando con opacidad 0 recalculaba estilos en cada refresco del monitor: ~7 % de un núcleo a 200 Hz, ver docs/rendimiento.md) */
 .cmp .ag-entrada::before {
   content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none; z-index: -1;
   background: conic-gradient(from var(--cmp-angulo), transparent 0deg, rgba(129, 140, 248, 0.9) 60deg, rgba(192, 132, 252, 0.85) 120deg, transparent 180deg, transparent 360deg);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor; mask-composite: exclude;
   opacity: 0; transition: opacity var(--muelle-t) var(--muelle);
-  animation: cmp-girar 4.5s linear infinite;
+  animation: cmp-girar 4.5s linear infinite; animation-play-state: paused;
 }
 .cmp .ag-entrada::after {
   content: ''; position: absolute; inset: 10px 12% -14px; border-radius: 50%; z-index: -2; pointer-events: none;
@@ -36,9 +37,9 @@
   filter: blur(18px); opacity: 0; transition: opacity var(--muelle-t) var(--muelle);
 }
 .cmp .ag-entrada:focus-within { border-color: rgba(129, 140, 248, 0.38); box-shadow: 0 18px 48px -18px rgba(0, 0, 0, 0.8), 0 0 0 4px rgba(129, 140, 248, 0.08), var(--canto-luz); }
-.cmp .ag-entrada:focus-within::before { opacity: 0.55; }
+.cmp .ag-entrada:focus-within::before { opacity: 0.55; animation-play-state: running; }
 .cmp .ag-entrada:focus-within::after { opacity: 0.6; }
-.cmp.trabajando .ag-entrada::before { opacity: 1; animation-duration: 2.2s; }
+.cmp.trabajando .ag-entrada::before { opacity: 1; animation-duration: 2.2s; animation-play-state: running; }
 .cmp.trabajando .ag-entrada::after { opacity: 0.9; animation: cmp-respirar 2.4s ease-in-out infinite; }
 @keyframes cmp-girar { to { --cmp-angulo: 360deg; } }
 @keyframes cmp-respirar { 50% { opacity: 0.35; transform: scale(0.94); } }
