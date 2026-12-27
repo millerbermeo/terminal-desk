@@ -120,6 +120,8 @@ describe('config de Playwright con sesiones', () => {
     const sin = await navegadorCompartido(serie, 'c9', dir)
     const config2 = JSON.parse(await readFile(sin.playwright!.args[sin.playwright!.args.indexOf('--config') + 1]!, 'utf8'))
     expect(config2.browser.contextOptions).toBeUndefined()
+    // la página se adapta a la ventana (`navegador-ajuste.ts`): el módulo existe donde dice la configuración
+    expect(await readFile(config2.browser.initPage[0], 'utf8')).toContain('setViewportSize')
     expect(sin.playwright!.args).toEqual(a.playwright!.args) // mismos args: no relanza el proceso del CLI
   })
 })

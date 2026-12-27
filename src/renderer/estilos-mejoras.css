@@ -266,9 +266,7 @@ body {
 }
 
 /* ===================== Proyectos de la cuenta por clonar ===================== */
-.en-cuenta { margin-top: 8px; padding: 6px 0 2px; border-top: 1px solid var(--borde); }
-.en-cuenta-tit { display: flex; align-items: center; gap: 8px; cursor: default; color: var(--texto-suave); }
-.en-cuenta-tit svg { width: 14px; height: 14px; }
+.lista-enlazar { display: block; margin-top: 8px; padding: 6px 10px; font-size: 12px; text-align: left; }
 .item-pendiente { color: var(--texto-suave); }
 .item-pendiente .item-nombre { color: var(--texto-suave); }
 .item-pendiente svg { color: var(--texto-tenue); }
@@ -276,8 +274,7 @@ body {
 .item-clonar { opacity: 0; font-size: 10px; padding: 0 7px; color: var(--acento); border-color: rgba(129, 140, 248, 0.35); background: var(--acento-suave); transition: opacity var(--rapido); }
 .item-pendiente:hover .item-clonar, .item-pendiente:focus-visible .item-clonar { opacity: 1; }
 @media (hover: none) { .item-clonar { opacity: 1; } }
-.sidebar.compacta .en-cuenta { margin-top: 6px; padding-top: 6px; }
-.sidebar.compacta .en-cuenta .seccion-cab, .sidebar.compacta .item-clonar { display: none; }
+.sidebar.compacta .item-clonar { display: none; }
 .cp-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
 .cp-fila { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 8px 12px; border: 1px solid var(--borde); border-radius: var(--radio); background: var(--bg-sutil); }
 .cp-fila.ok { border-color: rgba(52, 211, 153, 0.35); }

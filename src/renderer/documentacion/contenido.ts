@@ -126,12 +126,14 @@ export const SECCIONES: Seccion[] = [
       { titulo: '1. Agregar', texto: '«Abrir carpeta» abre el explorador del sistema y admite varias carpetas; «Agregar ruta» acepta una ruta escrita o pegada, con autocompletado. En ambos casos eliges nombre y grupo antes de guardar.' },
       { titulo: '2. Organizar', texto: 'En «Configurar proyectos» creas grupos, mueves proyectos entre ellos, renombras y eliminas. Los proyectos sin grupo aparecen en «Sin grupo».' },
       { titulo: '3. Abrir', texto: 'Clic en el proyecto abre (o enfoca, si ya existe) su terminal. ▶ en la cabecera del grupo abre la pestaña del grupo con una terminal por proyecto; si vuelves a pulsarlo, reabre solo las que falten.' },
-      { titulo: '4. Clonar desde GitHub', texto: 'Si el proyecto aún no está en tu equipo, el botón «Clonar» de la pantalla Versiones lo descarga, lo agrega como proyecto y lo abre.' }
+      { titulo: '4. Clonar desde GitHub', texto: 'Si el proyecto aún no está en tu equipo, el botón «Clonar» de la pantalla Versiones lo descarga, lo agrega como proyecto y lo abre.' },
+      { titulo: '5. Traer los de tu cuenta', texto: 'Los proyectos de tu cuenta sin carpeta en este equipo están en «Configurar proyectos» → «Sin enlazar en este equipo»: «Clonar» los descarga y «Enlazar carpeta» usa la que ya tengas. La insignia de «Configurar proyectos» dice cuántos faltan.' }
     ],
     bloques: [
       {
         titulo: 'Detalles útiles',
         items: [
+          'La barra lateral solo enseña los proyectos con carpeta en este equipo y los grupos que tengan alguno. Para verlos todos, activa «Mostrar también en la barra lateral» en esa misma sección.',
           'La insignia de un proyecto cuenta sus terminales abiertas; el punto verde del grupo indica que su pestaña está abierta.',
           'Un clic nunca duplica terminales: para tener dos del mismo proyecto usa «+ Terminal» o el menú ✦.'
         ]

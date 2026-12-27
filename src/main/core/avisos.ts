@@ -103,10 +103,13 @@ export function guiaNavegador(servidores: string[], salida?: string): string {
   // Texto fijo (no nombra sitios): guardar una sesión no cambia el prompt de sistema.
   const sesiones =
     'El navegador de Playwright puede arrancar con sesiones (cookies) guardadas en conversaciones anteriores: si una página ya muestra la cuenta iniciada, úsala. No inicies sesión con credenciales de producción del usuario sin que lo pida.'
-  if (!servidores.includes('chrome-devtools')) return [archivos, sesiones].filter(Boolean).join('\n')
+  const tamano =
+    'El tamaño que fijas con browser_resize dura hasta el final de tu turno (o hasta que el usuario cambie el tamaño de la ventana): después la página se adapta a la ventana. Si en otro turno necesitas un tamaño concreto (p. ej. móvil), vuelve a fijarlo antes de capturar.'
+  if (!servidores.includes('chrome-devtools')) return [archivos, sesiones, tamano].filter(Boolean).join('\n')
   return [
     archivos,
     sesiones,
+    tamano,
     'Navegador para pruebas: Playwright (mcp__playwright__*) y Chrome DevTools (mcp__chrome-devtools__*) controlan EL MISMO navegador.',
     '- Abre y maneja la página con Playwright (browser_navigate, clics, formularios, capturas). DevTools solo se conecta cuando ya hay una página abierta por Playwright.',
     '- Para diagnosticar usa DevTools sobre esa página (list_pages da el pageId): list_console_messages (errores y logs), list_network_requests / get_network_request (peticiones, respuestas, códigos), take_snapshot / evaluate_script (DOM), performance_start_trace (rendimiento).',

@@ -1,56 +1,27 @@
 import { useEffect, useState } from 'react'
-import type { DiagnosticoPendiente, PendienteClonar } from '@shared/equipos'
+import type { PendienteClonar } from '@shared/equipos'
 import { leerPreferencias } from '../github/preferencias'
-import { mensajeDe } from '../tareas/useTareas'
+import { estaHecho, type GestorPendientes } from '../github/usePendientes'
 import { IconoBasura, IconoCarpeta, IconoCerrar } from './Iconos'
-import { confirmar } from '../confirmar'
 
 interface Props {
   pendientes: PendienteClonar[]
-  /** Proyecto con el que se abrió (los demás quedan sin marcar); sin él se marcan todos. */
-  inicial?: string
   onCerrar: () => void
-  /** Se clonó al menos uno: hay que recargar los proyectos. */
-  onTerminado: () => void
-}
-
-type Estado = { fase: 'espera' } | { fase: 'clonando' } | { fase: 'enlazando' } | { fase: 'eliminando' } | { fase: 'eliminado' } | { fase: 'ok'; ruta: string; enlazado?: boolean } | { fase: 'error'; mensaje: string }
-
-const REQUIERE_CONFIRMACION = 'REQUIERE_CONFIRMACION:'
-
-const CLAVE_PADRE = 'odesk.clonar.padre'
-const eq = window.api.equipos.operar
-
-const leerPadre = (): string => {
-  try {
-    return localStorage.getItem(CLAVE_PADRE) ?? ''
-  } catch {
-    return ''
-  }
+  gestor: GestorPendientes
 }
 
 /**
  * Proyectos de tu cuenta que están en otras computadoras y aún no aquí: se clonan desde su repositorio y quedan enlazados al mismo
  * proyecto (conservan su tablero, conversaciones y trazas).
  */
-export function ModalClonarPendientes({ pendientes, inicial, onCerrar, onTerminado }: Props) {
-  const [marcados, setMarcados] = useState<Set<string>>(() => new Set(inicial ? (pendientes.some((p) => p.id === inicial && p.repo) ? [inicial] : []) : pendientes.filter((p) => p.repo).map((p) => p.id)))
-  const [carpeta, setCarpeta] = useState(leerPadre)
+export function ModalClonarPendientes({ pendientes, onCerrar, gestor }: Props) {
+  const [marcados, setMarcados] = useState<Set<string>>(() => new Set(pendientes.filter((p) => p.repo).map((p) => p.id)))
+  const [carpeta, setCarpeta] = useState(() => leerPreferencias().carpeta)
   const [protocolo, setProtocolo] = useState<'https' | 'ssh'>(() => leerPreferencias().protocolo)
-  const [estados, setEstados] = useState<Record<string, Estado>>({})
-  const [trabajando, setTrabajando] = useState(false)
+  const { estados, trabajando, diagnostico, pedirDiagnostico } = gestor
   const [terminado, setTerminado] = useState(false)
-  const [diagnostico, setDiagnostico] = useState<Record<string, DiagnosticoPendiente>>()
 
-  useEffect(() => {
-    let vivo = true
-    eq('diagnosticoPendientes', {})
-      .then((d) => vivo && setDiagnostico(d))
-      .catch(() => undefined) // sin pistas: el modal sigue funcionando igual
-    return () => {
-      vivo = false
-    }
-  }, [])
+  useEffect(() => pedirDiagnostico(), [pedirDiagnostico])
 
   useEffect(() => {
     const tecla = (e: KeyboardEvent): void => {
@@ -68,100 +39,22 @@ export function ModalClonarPendientes({ pendientes, inicial, onCerrar, onTermina
     })
   const examinar = (): void => void window.api.proyectos.elegirCarpetas().then((r) => r[0] && setCarpeta(r[0]))
 
-  /** El proyecto ya está en este equipo: se elige su carpeta y se enlaza al mismo proyecto de la cuenta, sin clonar. */
-  const usarCarpeta = async (p: PendienteClonar): Promise<void> => {
-    if (trabajando) return
-    const elegida = (await window.api.proyectos.elegirCarpetas())[0]
-    if (!elegida) return
-    setTrabajando(true)
-    setEstados((e) => ({ ...e, [p.id]: { fase: 'enlazando' } }))
-    try {
-      let r: { ruta: string }
-      try {
-        r = await eq('enlazarPendiente', { proyectoId: p.id, ruta: elegida })
-      } catch (err) {
-        const m = mensajeDe(err)
-        if (!m.includes(REQUIERE_CONFIRMACION)) throw err
-        const sigue = await confirmar({
-          titulo: 'Revisa esta carpeta antes de enlazarla',
-          tono: 'aviso',
-          etiqueta: 'Enlazar de todos modos',
-          texto: `${m.slice(m.indexOf(REQUIERE_CONFIRMACION) + REQUIERE_CONFIRMACION.length).trim()}\n\n¿Enlazarla a «${p.nombre}» igualmente?`
-        })
-        if (!sigue) {
-          setEstados((e) => ({ ...e, [p.id]: { fase: 'espera' } }))
-          return
-        }
-        r = await eq('enlazarPendiente', { proyectoId: p.id, ruta: elegida, confirmar: true })
-      }
-      setEstados((e) => ({ ...e, [p.id]: { fase: 'ok', ruta: r.ruta, enlazado: true } }))
-      setMarcados((m) => {
-        const n = new Set(m)
-        n.delete(p.id)
-        return n
-      })
-      onTerminado()
-    } catch (err) {
-      setEstados((e) => ({ ...e, [p.id]: { fase: 'error', mensaje: mensajeDe(err) } }))
-    } finally {
-      setTrabajando(false)
-    }
-  }
-
-  /** Borra el proyecto de la cuenta (no toca carpetas): para los que quedaron huérfanos o duplicados. */
-  const eliminar = async (p: PendienteClonar): Promise<void> => {
-    if (trabajando) return
-    const d = diagnostico?.[p.id]
-    const pista = d?.equipos.length
-      ? `Ojo: está en ${d.equipos.length === 1 ? 'otra computadora' : `${d.equipos.length} computadoras`} (${d.equipos.map((x) => x.nombre).join(', ')}). Allí dejará de funcionar.`
-      : 'Ninguna computadora lo tiene: parece huérfano.'
-    const sigue = await confirmar({
-      titulo: `¿Eliminar «${p.nombre}» de tu cuenta?`,
-      tono: 'peligro',
-      etiqueta: 'Eliminar de la cuenta',
-      texto: `Se borra del servidor con su tablero, conversaciones y trazas, en todos los equipos. No se borra ninguna carpeta ni repositorio.\n\n${pista}${d?.parecido ? `\n\nSe parece a «${d.parecido}», que ya está aquí: probablemente es un duplicado.` : ''}`
+  const desmarcar = (id: string): void =>
+    setMarcados((m) => {
+      const n = new Set(m)
+      n.delete(id)
+      return n
     })
-    if (!sigue) return
-    setTrabajando(true)
-    setEstados((e) => ({ ...e, [p.id]: { fase: 'eliminando' } }))
-    try {
-      await eq('quitarPendiente', { proyectoId: p.id })
-      setEstados((e) => ({ ...e, [p.id]: { fase: 'eliminado' } }))
-      setMarcados((m) => {
-        const n = new Set(m)
-        n.delete(p.id)
-        return n
-      })
-      onTerminado()
-    } catch (err) {
-      setEstados((e) => ({ ...e, [p.id]: { fase: 'error', mensaje: mensajeDe(err) } }))
-    } finally {
-      setTrabajando(false)
-    }
+  const usarCarpeta = async (p: PendienteClonar): Promise<void> => {
+    if (await gestor.enlazar(p)) desmarcar(p.id)
   }
-
+  const eliminar = async (p: PendienteClonar): Promise<void> => {
+    if (await gestor.eliminar(p)) desmarcar(p.id)
+  }
   const clonar = async (): Promise<void> => {
     if (trabajando || marcados.size === 0 || !carpeta.trim()) return
-    try {
-      localStorage.setItem(CLAVE_PADRE, carpeta.trim())
-    } catch {
-      // se pedirá de nuevo la próxima vez
-    }
-    setTrabajando(true)
-    let alguno = false
-    for (const p of pendientes.filter((x) => marcados.has(x.id) && estados[x.id]?.fase !== 'ok')) {
-      setEstados((e) => ({ ...e, [p.id]: { fase: 'clonando' } }))
-      try {
-        const r = await eq('clonarPendiente', { proyectoId: p.id, carpetaPadre: carpeta.trim(), protocolo })
-        alguno = true
-        setEstados((e) => ({ ...e, [p.id]: { fase: 'ok', ruta: r.ruta } }))
-      } catch (err) {
-        setEstados((e) => ({ ...e, [p.id]: { fase: 'error', mensaje: mensajeDe(err) } }))
-      }
-    }
-    setTrabajando(false)
+    await gestor.clonar(pendientes.filter((x) => marcados.has(x.id) && !estaHecho(estados[x.id])), carpeta, protocolo)
     setTerminado(true)
-    if (alguno) onTerminado()
   }
 
   const hayErrores = Object.values(estados).some((e) => e.fase === 'error')
@@ -193,7 +86,7 @@ export function ModalClonarPendientes({ pendientes, inicial, onCerrar, onTermina
           {pendientes.map((p) => {
             const e = estados[p.id]
             const d = diagnostico?.[p.id]
-            const hecho = e?.fase === 'ok' || e?.fase === 'eliminado'
+            const hecho = estaHecho(e)
             return (
               <li key={p.id} className={`cp-fila${e?.fase === 'ok' ? ' ok' : ''}${e?.fase === 'eliminado' ? ' eliminado' : ''}`}>
                 <label className="cp-marca">

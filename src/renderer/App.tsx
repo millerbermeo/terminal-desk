@@ -34,7 +34,8 @@ import { EVENTO_IR_A_ARCHIVO, type DestinoArchivo } from './irArchivo'
 import { Servicios } from './components/Servicios'
 import { ModalAgregar } from './components/ModalAgregar'
 import { ModalClonarPendientes } from './components/ModalClonarPendientes'
-import { ofrecerClonarPendientes } from './github/pendientes'
+import { guardarVerSinEnlazar, leerVerSinEnlazar, ofrecerClonarPendientes } from './github/pendientes'
+import { usePendientes } from './github/usePendientes'
 import { ModalConfirmar } from './components/ModalConfirmar'
 import { ModalMultiproyecto } from './components/ModalMultiproyecto'
 import { TerminalGrid, type Modo } from './components/TerminalGrid'
@@ -147,7 +148,11 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
   /** Ya llegó la lista de proyectos de este equipo (hasta entonces `datos` está vacío aunque haya proyectos). */
   const [proyectosCargados, setProyectosCargados] = useState(false)
   const [pendientes, setPendientes] = useState<PendienteClonar[]>([])
-  const [clonarPend, setClonarPend] = useState<{ inicial?: string } | null>(null)
+  const [clonarPend, setClonarPend] = useState(false)
+  /** Proyecto sin enlazar elegido en la barra lateral: «Configurar proyectos» lo lleva a la vista. */
+  const [pendienteEnfocado, setPendienteEnfocado] = useState<string | null>(null)
+  const olvidarEnfocado = useCallback(() => setPendienteEnfocado(null), [])
+  const [verSinEnlazar, setVerSinEnlazar] = useState(leerVerSinEnlazar)
   const [avisosEquipos, setAvisosEquipos] = useState<AvisoEquipo[]>([])
   // Proyectos en carpetas de red (SSH…) que ahora no responden: sus ventanas se cierran y no se abren hasta que vuelvan.
   const [caidos, setCaidos] = useState<ReadonlySet<string>>(new Set())
@@ -193,6 +198,10 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
       // sin conexión o sin sesión: se vuelve a intentar en la próxima pasada
     }
   }, [])
+  const gestorPendientes = usePendientes(pendientes, () => {
+    void window.api.proyectos.listar().then(setDatos).catch(onSesionPerdida)
+    void cargarPendientes()
+  })
   // Otros equipos con trabajo sin subir en los proyectos de este equipo: se revisa cada 30 s y al volver a la ventana.
   const cargarAvisos = useCallback(async (): Promise<void> => {
     try {
@@ -217,7 +226,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
   useEffect(() => {
     if (ofrecido.current || !ofrecerClonarPendientes({ pendientes: pendientes.length, proyectos: datos.proyectos.length, proyectosCargados })) return
     ofrecido.current = true
-    setClonarPend({})
+    setClonarPend(true)
   }, [pendientes, datos.proyectos.length, proyectosCargados])
   useEffect(() => {
     void cargarPendientes()
@@ -736,7 +745,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
   // Pasa UNA celda a una ventana nueva (con sus pestañas duplicadas y sus conversaciones); el resto de la pestaña se queda.
   // «Devolver» la junta otra vez a la pestaña de su grupo. Lo que esté ejecutando la terminal sigue igual: se transfiere el pty.
   const separarCelda = useCallback(
-    (v: Ventana, termId: string) => {
+    (v: Ventana, termId: string, pos?: { x: number; y: number }) => {
       const t = v.terminales.find((x) => x.id === termId)
       if (!t?.ptyId || extrasSinPty(t)) return
       if (celdaTrabajando(t.id)) return avisarAsistenteTrabajando(t.titulo)
@@ -745,7 +754,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
       transferidas.add(t.ptyId)
       ptysDeExtras(t).forEach((p) => transferidas.add(p))
       const posicion = v.terminales.indexOf(t)
-      window.api.ventana.separar({ ventanaId: v.id, nombre: v.nombre, modo: v.modo, titulo: t.titulo, posicion, hija: true, ...tamDe(t.id), terminales: [aPayload(conSesiones({ ...t, ptyId: t.ptyId }))] })
+      window.api.ventana.separar({ ventanaId: v.id, nombre: v.nombre, modo: v.modo, titulo: t.titulo, posicion, hija: true, ...tamDe(t.id), terminales: [aPayload(conSesiones({ ...t, ptyId: t.ptyId }))] }, pos)
       if (v.terminales.length === 1) cerrarVentana(v.id)
       else cerrarTerminal(v.id, termId)
     },
@@ -755,7 +764,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
   // Pasa UNA pestaña de una celda (Terminal, Asistente o Archivos, original o duplicada) a una ventana nueva. En la celda queda
   // un aviso en su sitio y vuelve ahí al devolverla. La terminal se transfiere viva; el Asistente se lleva su conversación.
   const separarPestana = useCallback(
-    (v: Ventana, termId: string, pestana: string) => {
+    (v: Ventana, termId: string, pestana: string, pos?: { x: number; y: number }) => {
       const t = v.terminales.find((x) => x.id === termId)
       if (!t?.proyectoId || t.fuera?.includes(pestana)) return
       const x = t.extras?.find((e) => e.id === pestana)
@@ -788,7 +797,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
             ...(sesion ? { sesiones: { base: sesion } } : {})
           }
         ]
-      })
+      }, pos)
       cambiar(v.id, (w) => ({ ...w, terminales: w.terminales.map((c) => (c.id === t.id ? { ...c, fuera: [...(c.fuera ?? []), pestana] } : c)) }))
     },
     [cambiar]
@@ -1016,17 +1025,18 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
         onNotas={() => setNotasAbiertas(true)}
         pendientes={pendientes}
         avisosPorProyecto={avisosPorProyecto}
-        onClonarPendientes={(inicial) => setClonarPend({ ...(inicial ? { inicial } : {}) })}
+        verSinEnlazar={verSinEnlazar}
+        proyectosCargados={proyectosCargados}
+        onSinEnlazar={(id) => {
+          setPendienteEnfocado(id ?? null)
+          setVista('config')
+        }}
       />
       {clonarPend && (
         <ModalClonarPendientes
           pendientes={pendientes}
-          {...(clonarPend.inicial ? { inicial: clonarPend.inicial } : {})}
-          onCerrar={() => setClonarPend(null)}
-          onTerminado={() => {
-            void window.api.proyectos.listar().then(setDatos).catch(onSesionPerdida)
-            void cargarPendientes()
-          }}
+          onCerrar={() => setClonarPend(false)}
+          gestor={gestorPendientes}
         />
       )}
       {paleta && <NavegadorRapido items={itemsRapidos()} onCerrar={() => setPaleta(false)} />}
@@ -1069,7 +1079,21 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
         onAgregar={() => setModalAgregar({ rutas: [] })}
       />
       <Suspense fallback={null}>
-        {vista === 'config' && <ConfigProyectos datos={datos} onDatos={setDatos} />}
+        {vista === 'config' && (
+          <ConfigProyectos
+            datos={datos}
+            onDatos={setDatos}
+            pendientes={pendientes}
+            gestor={gestorPendientes}
+            verSinEnlazar={verSinEnlazar}
+            onVerSinEnlazar={(ver) => {
+              guardarVerSinEnlazar(ver)
+              setVerSinEnlazar(ver)
+            }}
+            {...(pendienteEnfocado ? { enfocar: pendienteEnfocado } : {})}
+            onEnfocado={olvidarEnfocado}
+          />
+        )}
         {vista === 'agentes' && <ConfigAgentes datos={datos} biblioteca={biblioteca} onBiblioteca={setBiblioteca} />}
         {vista === 'github' && <GitHubCuenta datos={datos} onDatos={setDatos} />}
         {vista === 'remoto' && <ControlRemoto />}
@@ -1265,8 +1289,8 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
               onPty={(t, pty) => alPty(v.id, t, pty)}
               onVista={(t, vis) => cambiar(v.id, (x) => ({ ...x, terminales: x.terminales.map((y) => (y.id === t ? { ...y, vista: vis, extraActiva: undefined } : y)) }))}
               onPestanas={(t, op) => sobrePestanas(v.id, t, op)}
-              onSeparar={(t) => separarCelda(v, t)}
-              onSepararPestana={(t, pestana) => separarPestana(v, t, pestana)}
+              onSeparar={(t, pos) => separarCelda(v, t, pos)}
+              onSepararPestana={(t, pestana, pos) => separarPestana(v, t, pestana, pos)}
             />
           </section>
         ))}
