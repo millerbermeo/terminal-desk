@@ -100,6 +100,7 @@ const NAV: { grupo: string; items: ItemNav[] }[] = [
       { vista: 'agentes', icono: <IconoChispa />, texto: 'Skills', titulo: 'Skills de Claude Code por grupo o proyecto (los subagentes los crea Claude solo)' },
       { vista: 'proveedores', icono: <IconoChispa />, texto: 'Proveedores de IA' },
       { vista: 'config', icono: <IconoEngranaje />, texto: 'Configurar proyectos' },
+      { vista: 'rendimiento', icono: <IconoRayo />, texto: 'Rendimiento', titulo: 'Modo ahorro: menos procesador, tarjeta gráfica y memoria en equipos justos' },
       { vista: 'guia', icono: <IconoLibro />, texto: 'Guía de la app', titulo: 'Qué trae la app, para qué sirve cada herramienta y cómo se usa' },
       { vista: 'atajos', icono: <IconoTeclado />, texto: 'Atajos de teclado', titulo: 'Todos los atajos de teclado (F1)' },
       { vista: 'acerca', icono: <IconoInfoChico />, texto: 'Acerca de', titulo: 'Acerca de Odesk Code y licencias de terceros (FFmpeg)' }
@@ -139,7 +140,7 @@ function useBarraCompacta(): [boolean, boolean, () => void] {
   return [manual || estrecho, estrecho, alternar]
 }
 
-export type Vista = 'inicio' | 'chat' | 'terminales' | 'servicios' | 'config' | 'github' | 'remoto' | 'controlar-pc' | 'acceso' | 'ngrok' | 'proveedores' | 'agentes' | 'asistente' | 'tareas' | 'versiones' | 'compilaciones' | 'videos' | 'acerca' | 'api' | 'navegador' | 'guia' | 'atajos'
+export type Vista = 'inicio' | 'chat' | 'terminales' | 'servicios' | 'config' | 'github' | 'remoto' | 'controlar-pc' | 'acceso' | 'ngrok' | 'proveedores' | 'agentes' | 'asistente' | 'tareas' | 'versiones' | 'compilaciones' | 'videos' | 'rendimiento' | 'acerca' | 'api' | 'navegador' | 'guia' | 'atajos'
 
 interface MenuIA {
   proyecto: Proyecto

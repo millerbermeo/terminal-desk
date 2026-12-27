@@ -1,0 +1,15 @@
+/*
+ * Modo ahorro (`renderer/ahorro.ts`): lo que no sale solo de las hojas de estilo.
+ *
+ * Las animaciones NO se listan aquí: `scripts/postcss-ahorro.mjs` genera su regla `:root.ahorro …` junto a cada una al compilar.
+ * Aquí van las transiciones: mientras una corre, Chromium pinta un fotograma por refresco del monitor, igual que con una animación,
+ * y una interfaz viva las dispara sin parar (en «Ver trabajo» la telemetría y las barras cambian de tamaño cada segundo: medido,
+ * 7 % de un núcleo y 26 % de GPU solo por eso). Duran 1 ms y no 0 para que `transitionend` siga llegando. A diferencia de una
+ * animación, una transición siempre termina: acortar también las de xterm o CodeMirror no rompe nada.
+ */
+:root.ahorro *,
+:root.ahorro *::before,
+:root.ahorro *::after {
+  transition-duration: 1ms !important;
+  transition-delay: 0s !important;
+}

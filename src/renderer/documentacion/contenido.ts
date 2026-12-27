@@ -176,7 +176,8 @@ export const SECCIONES: Seccion[] = [
         items: [
           'Cada terminal guarda hasta 512 KB de salida, que se repinta al adjuntarla en otra ventana o panel.',
           'La rejilla respeta un mínimo de 260×150 px por terminal al dibujar, pero guarda tus proporciones.',
-          'Cada terminal conserva 10.000 líneas para desplazarte hacia atrás.'
+          'Cada terminal conserva 10.000 líneas para desplazarte hacia atrás (3.000 con el modo ahorro).',
+          'Modo ahorro (Ajustes → Rendimiento): quita las animaciones y transiciones, deja los indicadores de carga girando a saltos y reduce el historial de las terminales. Baja mucho el uso de procesador y tarjeta gráfica con el Asistente trabajando. En automático se activa solo en equipos con 4 núcleos o menos, 4 GB de memoria o menos, o sin aceleración gráfica.'
         ]
       },
       {

@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { sinAnsi } from '@shared/compilaciones-log'
 import { FUENTE_MONO } from '../diseno/fuentes'
+import { alCambiarAhorro, enAhorro, scrollbackTerminal } from '../ahorro'
 import { IconoBuscar, IconoCopiar } from '../components/Iconos'
 import { IconoDescargar } from './Iconos'
 
@@ -15,6 +16,9 @@ interface Props {
 }
 
 /** Busca `texto` en el búfer de xterm desde la posición dada; devuelve la coincidencia (fila, columna). */
+/** Líneas del registro de una compilación que se pueden recorrer (en modo ahorro, menos: `ahorro.ts`). */
+const SCROLLBACK = 20_000
+
 function buscarEnBufer(t: Terminal, texto: string, desde: { fila: number; col: number }, atras: boolean): { fila: number; col: number } | undefined {
   const b = t.buffer.active
   const aguja = texto.toLowerCase()
@@ -54,7 +58,7 @@ export function TerminalCompilacion({ id, viva, nombreLog }: Props) {
       fontFamily: FUENTE_MONO,
       fontSize: 12.5,
       convertEol: false,
-      scrollback: 20_000,
+      scrollback: scrollbackTerminal(SCROLLBACK, enAhorro()),
       cursorBlink: false,
       allowTransparency: true,
       theme: {
@@ -114,7 +118,9 @@ export function TerminalCompilacion({ id, viva, nombreLog }: Props) {
       temporizador = setTimeout(ajustar, 60)
     })
     obs.observe(el)
+    const sinAhorro = alCambiarAhorro(() => (t.options.scrollback = scrollbackTerminal(SCROLLBACK, enAhorro())))
     return () => {
+      sinAhorro()
       obs.disconnect()
       quitar()
       entrada.dispose()
