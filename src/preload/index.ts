@@ -256,6 +256,7 @@ const api: ApiCentro = {
     eliminar: (id) => ipcRenderer.invoke(Canales.proyectosEliminar, id),
     moverAGrupo: (id, grupoId) => ipcRenderer.invoke(Canales.proyectosMoverGrupo, id, grupoId),
     renombrar: (id, nombre) => ipcRenderer.invoke(Canales.proyectosRenombrar, id, nombre),
+    fijarMovil: (id, movil) => ipcRenderer.invoke(Canales.proyectosFijarMovil, id, movil === true),
     cambiarCarpeta: (id, ruta, confirmar) => ipcRenderer.invoke(Canales.proyectosCambiarCarpeta, id, ruta, confirmar === true),
     eliminarGrupo: (id) => ipcRenderer.invoke(Canales.grupoEliminar, id),
     cambiarModo: (grupoId, modo) => ipcRenderer.invoke(Canales.proyectosCambiarModo, grupoId, modo)

@@ -18,6 +18,7 @@
 .pj-btn:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--borde-fuerte); }
 .pj-btn:active:not(:disabled) { transform: scale(.97); }
 .pj-btn:disabled { opacity: .55; cursor: default; }
+.pj-filtro[aria-pressed="true"], .pj-filtro[aria-pressed="true"]:hover:not(:disabled) { background: var(--acento-suave); border-color: var(--acento-borde); color: var(--acento); }
 .pj-primario { height: 36px; background: var(--degradado-primario); border-color: transparent; color: #fff; font-weight: 600; box-shadow: 0 4px 14px -4px rgba(99, 102, 241, .6), var(--brillo); }
 .pj-primario:hover:not(:disabled) { background: var(--degradado-primario); filter: brightness(1.1); border-color: transparent; }
 .pj-btn-peligro { color: var(--error); background: transparent; border-color: transparent; }

@@ -15,12 +15,14 @@ interface Props {
 interface Fila {
   nombre: string
   ruta: string
+  /** Es una app móvil (por defecto, no). */
+  movil: boolean
   validacion?: ValidacionRuta // undefined = sin validar / validando
 }
 
 const NUEVO = '__nuevo__'
 const SIN_GRUPO = ''
-const filaVacia = (): Fila => ({ nombre: '', ruta: '' })
+const filaVacia = (): Fila => ({ nombre: '', ruta: '', movil: false })
 
 function nombreDeRuta(ruta: string): string {
   return ruta.trim().replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? ''
@@ -37,7 +39,7 @@ export function ModalAgregar({ datos, onGuardado, onCerrar, rutasIniciales }: Pr
   const [grupo, setGrupo] = useState(SIN_GRUPO)
   const [grupoNuevo, setGrupoNuevo] = useState('')
   const [modo, setModo] = useState<'compartido' | 'local'>('compartido')
-  const [filas, setFilas] = useState<Fila[]>(() => (rutasIniciales?.length ? rutasIniciales.map((ruta) => ({ nombre: '', ruta })) : [filaVacia()]))
+  const [filas, setFilas] = useState<Fila[]>(() => (rutasIniciales?.length ? rutasIniciales.map((ruta) => ({ ...filaVacia(), ruta })) : [filaVacia()]))
   const [sugerencias, setSugerencias] = useState<string[]>([])
   const [errores, setErrores] = useState<ErrorProyecto[]>([])
   const [guardando, setGuardando] = useState(false)
@@ -81,7 +83,7 @@ export function ModalAgregar({ datos, onGuardado, onCerrar, rutasIniciales }: Pr
     setErrores([])
     setFilas((fs) => {
       const nuevas = fs.map((f, j) => (j === i ? { ...f, ruta: rutas[0]!, validacion: undefined } : f))
-      return [...nuevas, ...rutas.slice(1).map((ruta) => ({ nombre: '', ruta }))]
+      return [...nuevas, ...rutas.slice(1).map((ruta) => ({ ...filaVacia(), ruta }))]
     })
     rutas.forEach((ruta, k) => {
       const fila = k === 0 ? i : filas.length + k - 1
@@ -114,6 +116,9 @@ export function ModalAgregar({ datos, onGuardado, onCerrar, rutasIniciales }: Pr
   const cambiarNombre = (i: number, nombre: string): void =>
     setFilas((fs) => fs.map((f, j) => (j === i ? { ...f, nombre } : f)))
 
+  const cambiarMovil = (i: number, movil: boolean): void =>
+    setFilas((fs) => fs.map((f, j) => (j === i ? { ...f, movil } : f)))
+
   const quitarFila = (i: number): void => {
     // los temporizadores y validaciones van por índice: se revalidan todas
     temporizadores.current.forEach((t) => clearTimeout(t))
@@ -143,7 +148,7 @@ export function ModalAgregar({ datos, onGuardado, onCerrar, rutasIniciales }: Pr
     (grupo !== NUEVO || grupoNuevo.trim() !== '')
 
   const enviar = async (): Promise<void> => {
-    const proyectos = usadas.map((i) => ({ nombre: filas[i].nombre.trim() || nombreDeRuta(filas[i].ruta), ruta: filas[i].ruta }))
+    const proyectos = usadas.map((i) => ({ nombre: filas[i].nombre.trim() || nombreDeRuta(filas[i].ruta), ruta: filas[i].ruta, ...(filas[i].movil ? { movil: true } : {}) }))
     setGuardando(true)
     let res: Awaited<ReturnType<typeof window.api.proyectos.agregar>>
     try {
@@ -259,6 +264,16 @@ export function ModalAgregar({ datos, onGuardado, onCerrar, rutasIniciales }: Pr
                   autoFocus={i === 0 && grupo !== NUEVO && !rutasIniciales?.length}
                   spellCheck={false}
                 />
+                <select
+                  className="cfg-movil"
+                  value={f.movil ? 'si' : 'no'}
+                  onChange={(e) => cambiarMovil(i, e.target.value === 'si')}
+                  aria-label="¿Es una app móvil?"
+                  title="¿Este proyecto es una app móvil? Sirve para filtrar los proyectos móviles; se puede cambiar después en Proyectos"
+                >
+                  <option value="no">Móvil: no</option>
+                  <option value="si">Móvil: sí</option>
+                </select>
                 <button type="button" title="Elegir carpeta…" onClick={() => void examinar(i)}>
                   <IconoCarpeta /> Examinar
                 </button>

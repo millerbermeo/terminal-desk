@@ -11,6 +11,8 @@ export interface ProyectoFalso {
   repo?: string
   /** Proyecto local: solo lo ve el equipo con este id. */
   equipo?: string
+  /** Proyecto de una app móvil. */
+  movil?: boolean
 }
 
 /**
@@ -55,8 +57,22 @@ export class ServidorFalso {
         const ve = (x: { equipo?: string }): boolean => !x.equipo || x.equipo === equipo
         return responder(200, {
           groups: this.grupos.filter(ve).map((g) => ({ id: g.id, name: g.nombre, deviceId: g.equipo ?? null })),
-          projects: this.proyectos.filter(ve).map((p) => ({ id: p.id, name: p.nombre, repo: p.repo ?? null, groupId: p.grupo ?? null, deviceId: p.equipo ?? null }))
+          projects: this.proyectos.filter(ve).map((p) => ({ id: p.id, name: p.nombre, repo: p.repo ?? null, groupId: p.grupo ?? null, deviceId: p.equipo ?? null, mobile: p.movil === true }))
         })
+      }
+      const movilDe = /^\/projects\/([^/?]+)\/mobile$/.exec(req.url ?? '')
+      if (movilDe && req.method === 'PUT') {
+        const trozos: Buffer[] = []
+        req.on('data', (t: Buffer) => trozos.push(t))
+        req.on('end', () => {
+          const c = JSON.parse(Buffer.concat(trozos).toString() || '{}') as { mobile?: unknown }
+          const p = this.proyectos.find((x) => x.id === decodeURIComponent(movilDe[1]!))
+          if (!p) return responder(404, { message: 'El proyecto no existe' })
+          if (typeof c.mobile !== 'boolean') return responder(400, { message: 'mobile must be a boolean value' })
+          p.movil = c.mobile
+          responder(200, { id: p.id, name: p.nombre, mobile: p.movil })
+        })
+        return
       }
       const nombreDe = /^\/projects\/([^/?]+)\/name$/.exec(req.url ?? '')
       if (nombreDe && req.method === 'PUT') {
@@ -95,14 +111,14 @@ export class ServidorFalso {
         const trozos: Buffer[] = []
         req.on('data', (t: Buffer) => trozos.push(t))
         req.on('end', () => {
-          const c = JSON.parse(Buffer.concat(trozos).toString() || '{}') as { name: string; groupId?: string; groupName?: string; repo?: string; deviceId?: string }
+          const c = JSON.parse(Buffer.concat(trozos).toString() || '{}') as { name: string; groupId?: string; groupName?: string; repo?: string; deviceId?: string; mobile?: boolean }
           let grupo = c.groupId
           if (!grupo && c.groupName) {
             const g = this.grupos.find((x) => x.nombre.toLowerCase() === c.groupName!.toLowerCase() && (x.equipo ?? null) === (c.deviceId ?? null)) ?? { id: randomUUID(), nombre: c.groupName, ...(c.deviceId ? { equipo: c.deviceId } : {}) }
             if (!this.grupos.includes(g)) this.grupos.push(g)
             grupo = g.id
           }
-          const p: ProyectoFalso = { id: randomUUID(), nombre: c.name, ruta: '', ...(grupo ? { grupo } : {}), ...(c.repo ? { repo: c.repo } : {}), ...(c.deviceId ? { equipo: c.deviceId } : {}) }
+          const p: ProyectoFalso = { id: randomUUID(), nombre: c.name, ruta: '', ...(grupo ? { grupo } : {}), ...(c.repo ? { repo: c.repo } : {}), ...(c.deviceId ? { equipo: c.deviceId } : {}), ...(c.mobile === true ? { movil: true } : {}) }
           this.proyectos.push(p)
           responder(201, { id: p.id, name: p.nombre, repo: p.repo ?? null, groupId: p.grupo ?? null, deviceId: p.equipo ?? null })
         })

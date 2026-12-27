@@ -215,6 +215,7 @@ input[type='date'] { color-scheme: dark; }
 .cfg-fila { display: flex; gap: 6px; }
 .cfg-fila input { width: 200px; flex: none; }
 .cfg-fila input.ruta { flex: 1; width: auto; min-width: 0; }
+.cfg-fila select.cfg-movil { flex: none; width: auto; }
 .cfg-ok, .cfg-error, .cfg-nota { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-top: 5px; overflow-wrap: anywhere; animation: aparecer var(--rapido) ease both; } /* `anywhere` corta solo lo que no cabe (rutas largas); `break-all` partía cualquier palabra («co mo») */
 .cfg-ok { color: var(--ok); }
 .cfg-error { color: var(--error); }

@@ -15,6 +15,8 @@ export interface Proyecto {
    * servidor no lo devuelve a ningún otro. Sin `.odesk/project.json`. (Los antiguos `local-…` se suben solos al iniciar sesión.)
    */
   local?: boolean
+  /** Proyecto de una app móvil: lo marca el usuario al crearlo o al editarlo (por defecto, no). Sirve para filtrar. */
+  movil?: boolean
 }
 
 export interface DatosProyectos {

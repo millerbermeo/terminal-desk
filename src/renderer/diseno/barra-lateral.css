@@ -27,6 +27,11 @@
 .sidebar .proyectos-cab svg { width: 14px; height: 14px; }
 
 .sidebar .buscar { padding: 4px 10px 6px; }
+.sidebar .buscar.con-filtro { display: flex; align-items: center; gap: 4px; }
+.sidebar .buscar.con-filtro input { flex: 1; min-width: 0; width: auto; }
+.sidebar .buscar .filtro-movil { flex: none; width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radio); }
+.sidebar .buscar .filtro-movil svg { position: static; transform: none; width: 14px; height: 14px; }
+.sidebar .buscar .filtro-movil[aria-pressed="true"] { background: var(--acento-suave); border-color: var(--acento-borde); color: var(--acento); }
 .sidebar .buscar > svg { left: 20px; top: calc(50% - 1px); transform: translateY(-50%); width: 13px; height: 13px; }
 .sidebar .buscar input { min-height: 28px; height: 28px; padding: 0 8px 0 29px; font-size: 12px; border-radius: var(--radio); background: var(--bg-hundido); border-color: var(--borde-tenue); }
 

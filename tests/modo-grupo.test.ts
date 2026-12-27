@@ -22,7 +22,7 @@ let casa: string
 beforeAll(async () => {
   casa = await mkdtemp(join(tmpdir(), 'home-modo-'))
   vi.stubEnv('HOME', casa)
-  for (const d of ['motos', 'cobros', 'suelto', 'nuevo', 'antiguo']) await mkdir(join(casa, d))
+  for (const d of ['motos', 'cobros', 'suelto', 'nuevo', 'antiguo', 'app', 'web', 'app-local']) await mkdir(join(casa, d))
   srv = await new ServidorFalso([
     { id: MOTOS, nombre: 'Motos', ruta: join(casa, 'motos'), grupo: GRUPO },
     { id: COBROS, nombre: 'Cobros', ruta: join(casa, 'cobros'), grupo: GRUPO },
@@ -100,6 +100,32 @@ describe('agregar como local', () => {
     expect(srv.proyectos.find((x) => x.id === p.id)?.equipo).toBe(ESTE_PC)
     expect(r.datos.grupos.find((g) => g.id === p.grupo)).toMatchObject({ nombre: 'Pruebas', local: true })
     expect(existsSync(join(casa, 'nuevo', '.odesk', 'project.json'))).toBe(false)
+  })
+})
+
+describe('proyecto de app móvil', () => {
+  it('por defecto no lo es; se marca al crear (compartido o local) y solo entonces viaja `mobile`', async () => {
+    const r = await proyectos.agregarProyectos({ proyectos: [{ nombre: 'Web', ruta: join(casa, 'web') }, { nombre: 'App', ruta: join(casa, 'app'), movil: true }] })
+    expect(r.errores).toEqual([])
+    const web = r.datos.proyectos.find((x) => x.nombre === 'Web')!
+    const app = r.datos.proyectos.find((x) => x.nombre === 'App')!
+    expect(web.movil).toBeUndefined()
+    expect(app.movil).toBe(true)
+    expect(srv.proyectos.find((x) => x.id === web.id)?.movil).toBeUndefined()
+    expect(srv.proyectos.find((x) => x.id === app.id)?.movil).toBe(true)
+    const l = await proyectos.agregarProyectos({ modo: 'local', proyectos: [{ nombre: 'App local', ruta: join(casa, 'app-local'), movil: true }] })
+    expect(l.errores).toEqual([])
+    expect(l.datos.proyectos.find((x) => x.nombre === 'App local')).toMatchObject({ local: true, movil: true })
+  })
+
+  it('se edita después: se pone y se quita; no vale para uno que no está en este equipo', async () => {
+    const puesto = await proyectos.fijarMovilProyecto(SUELTO, true)
+    expect(puesto.proyectos.find((p) => p.id === SUELTO)?.movil).toBe(true)
+    expect(srv.proyectos.find((p) => p.id === SUELTO)?.movil).toBe(true)
+    const quitado = await proyectos.fijarMovilProyecto(SUELTO, false)
+    expect(quitado.proyectos.find((p) => p.id === SUELTO)?.movil).toBeUndefined()
+    expect(srv.proyectos.find((p) => p.id === SUELTO)?.movil).toBe(false)
+    await expect(proyectos.fijarMovilProyecto(FUERA, true)).rejects.toThrow(/no está en este equipo/)
   })
 })
 

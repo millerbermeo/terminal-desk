@@ -95,6 +95,8 @@ interface ProyectoApi {
   groupId: string | null
   /** Proyecto local de este equipo (el servidor no devuelve los de otros equipos). */
   deviceId?: string | null
+  /** Proyecto de una app móvil (un servidor antiguo no lo manda: cuenta como `false`). */
+  mobile?: boolean
 }
 
 /** Id de ESTE equipo (`equipo.json`); lo fija `index.ts` con `fijarEquipoActual`. Sin él no se pueden crear ni ver proyectos locales. */
@@ -156,7 +158,7 @@ export async function leerProyectos(): Promise<DatosProyectos> {
   const datos: DatosProyectos = {
     grupos,
     proyectos: [
-      ...r.projects.flatMap((p) => (locales[p.id] ? [{ id: p.id, nombre: p.name, ruta: locales[p.id], ...(p.groupId ? { grupo: p.groupId } : {}), ...(p.deviceId ? { local: true as const } : {}) }] : [])),
+      ...r.projects.flatMap((p) => (locales[p.id] ? [{ id: p.id, nombre: p.name, ruta: locales[p.id], ...(p.groupId ? { grupo: p.groupId } : {}), ...(p.deviceId ? { local: true as const } : {}), ...(p.mobile ? { movil: true as const } : {}) }] : [])),
       ...soloAqui
     ]
   }
@@ -302,6 +304,18 @@ export async function renombrarProyecto(id: string, nombre: string): Promise<Dat
   return leerProyectos()
 }
 
+/** Marca (o desmarca) un proyecto como de app móvil. Se guarda en la cuenta: lo ven todos los equipos. */
+export async function fijarMovilProyecto(id: string, movil: boolean): Promise<DatosProyectos> {
+  if (esProyectoLocal(id)) throw new Error('Este proyecto local antiguo aún no se subió a tu cuenta: se sube solo al iniciar sesión con conexión. Vuelve a intentarlo después.')
+  if (!(await leerProyectos()).proyectos.some((p) => p.id === id)) throw new Error('Ese proyecto no está en este equipo.')
+  try {
+    await servidor.put(`/projects/${encodeURIComponent(id)}/mobile`, { mobile: movil })
+  } finally {
+    olvidarProyectos()
+  }
+  return leerProyectos()
+}
+
 export async function agregarProyectos(sol: SolicitudAgregar): Promise<ResultadoAgregar> {
   const datos = await leerProyectos()
   const errores: ErrorProyecto[] = []
@@ -340,7 +354,7 @@ export async function agregarProyectos(sol: SolicitudAgregar): Promise<Resultado
       for (const [i, p] of sol.proyectos.entries()) {
         try {
           const repo = await repoDe(rutas[i]).catch(() => undefined)
-          const creado = await servidor.post<{ id: string }>('/projects', { name: p.nombre.trim(), ...(repo ? { repo } : {}), ...destinoLocal, deviceId })
+          const creado = await servidor.post<{ id: string }>('/projects', { name: p.nombre.trim(), ...(repo ? { repo } : {}), ...destinoLocal, deviceId, ...(p.movil ? { mobile: true } : {}) })
           await rutasLocales.fijar(creado.id, rutas[i])
         } catch (err) {
           if (err instanceof ErrorSesion || (err instanceof ErrorServidor && err.estado === undefined) || !(err instanceof Error)) throw err
@@ -363,9 +377,13 @@ export async function agregarProyectos(sol: SolicitudAgregar): Promise<Resultado
   try {
     for (const [i, p] of sol.proyectos.entries()) {
       try {
-        const id = await resolverProyecto(p.nombre.trim(), rutas[i], destino)
-        if (id.existente) reanudados.push(id.id)
-        else {
+        // `mobile` solo viaja si es `true`: un servidor antiguo rechaza los campos que no conoce.
+        const id = await resolverProyecto(p.nombre.trim(), rutas[i], { ...destino, ...(p.movil ? { mobile: true } : {}) })
+        if (id.existente) {
+          reanudados.push(id.id)
+          // El proyecto ya existía en la cuenta (no se creó con la marca): si se pidió móvil, se le pone.
+          if (p.movil) await servidor.put(`/projects/${encodeURIComponent(id.id)}/mobile`, { mobile: true })
+        } else {
           const aviso = await avisoDeGit(rutas[i])
           if (aviso) avisos.push(`${p.nombre.trim()}: ${aviso}`)
         }
@@ -538,10 +556,10 @@ export async function registrarProyecto(ruta: string, nombre: string, grupoId?: 
 }
 
 /** Proyectos de la cuenta que aún no tienen carpeta en este equipo (candidatos a clonar, o a enlazar con su carpeta si no tienen repositorio). Conservan su grupo de la cuenta. */
-export async function proyectosSinCarpeta(): Promise<{ id: string; nombre: string; repo: string; grupoId?: string }[]> {
+export async function proyectosSinCarpeta(): Promise<{ id: string; nombre: string; repo: string; grupoId?: string; movil?: boolean }[]> {
   const r = await pedirLista()
   const locales = await rutasLocales.todas()
-  return r.projects.flatMap((p) => (!locales[p.id] ? [{ id: p.id, nombre: p.name, repo: p.repo ?? '', ...(p.groupId ? { grupoId: p.groupId } : {}) }] : []))
+  return r.projects.flatMap((p) => (!locales[p.id] ? [{ id: p.id, nombre: p.name, repo: p.repo ?? '', ...(p.groupId ? { grupoId: p.groupId } : {}), ...(p.mobile ? { movil: true as const } : {}) }] : []))
 }
 
 /** Prefijo del error cuando algo pide confirmación antes de enlazar: la interfaz la pregunta y reintenta con `confirmar`. */
