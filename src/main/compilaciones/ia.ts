@@ -57,6 +57,7 @@ export function resumenParaIa(c: Compilacion, ahora = Date.now()): Record<string
     ...(c.motivoCola ? { motivo_cola: c.motivoCola } : {}),
     ...(c.version?.version ? { version: c.version.version, ...(c.version.versionCode !== undefined ? { version_code: c.version.versionCode } : {}) } : {}),
     ...(c.git ? { rama: c.git.rama, commit: c.git.commit, cambios_sin_commit: c.git.sucio } : {}),
+    ...(c.notas ? { notas_version: c.notas.texto, notas_desde: c.notas.base.version ? `v${c.notas.base.version}` : c.notas.base.commit } : {}),
     ...(c.duracionMs ? { duracion_s: Math.round(c.duracionMs / 1000) } : {}),
     ...(c.artefacto ? { artefacto: c.artefacto.borrado ? '(borrado)' : c.artefacto.ruta, tamano: tamanoTexto(c.artefacto.tamano) } : {}),
     ...(c.error ? { error: c.error.resumen.slice(-1500), diagnostico: c.error.diagnosticos.map((d) => ({ causa: d.titulo, explicacion: d.causa, solucion: d.solucion, ...(d.comando ? { comando_para_la_persona: d.comando } : {}) })) } : {}),

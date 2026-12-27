@@ -102,6 +102,21 @@ export interface InfoVersion {
   paquete?: string
 }
 
+/** Qué cambió respecto a la compilación anterior de la app, redactado para pegarlo en «Notas de la versión» de Play Console. */
+export interface NotasVersion {
+  /** Texto corto para quien usa la app, sin la etiqueta del idioma (como mucho `MAX_NOTAS` caracteres). */
+  texto: string
+  /** `ia`: lo redactó el modelo; `commits`: los títulos de los commits tal cual (sin modelo disponible o si falló). */
+  origen: 'ia' | 'commits'
+  /** Compilación anterior con la que se compara. */
+  base: { commit: string; version?: string }
+  /** Títulos de los commits entre la anterior y esta, los más recientes primero (como mucho `MAX_COMMITS_NOTAS`). */
+  commits: string[]
+  /** Cuántos commits hay en total entre las dos. */
+  total: number
+  creada: number
+}
+
 export interface Artefacto {
   ruta: string
   nombre: string
@@ -149,6 +164,8 @@ export interface Compilacion {
   perfil?: string
   git?: InfoGit
   version?: InfoVersion
+  /** Notas de la versión (cambios desde la compilación anterior); solo en las que terminaron bien. */
+  notas?: NotasVersion
   artefacto?: Artefacto
   /** Ruta del log completo en disco. */
   log: string
@@ -547,6 +564,100 @@ export function tamanoTexto(bytes: number): string {
   return `${v >= 100 ? Math.round(v) : v.toFixed(1).replace('.', ',')} ${u[i]}`
 }
 
+// ───────────────────────────── Notas de la versión ─────────────────────────────
+
+/** Idioma de las notas: la etiqueta que pide Play Console (`<es-419>…</es-419>`). */
+export const IDIOMA_NOTAS = 'es-419'
+/** Tope de Play Console para las notas de una versión, por idioma. */
+export const MAX_NOTAS = 500
+/** Commits que se guardan con las notas y se le pasan al modelo, como mucho. */
+export const MAX_COMMITS_NOTAS = 60
+/** Lo que se pone cuando ningún cambio se nota desde fuera (refactors, pruebas, dependencias…). */
+export const NOTAS_GENERICAS = '• Mejoras de rendimiento y corrección de errores.'
+
+/** Las notas tal como se pegan en Play Console: el texto dentro de la etiqueta del idioma. */
+export function notasPlayStore(texto: string): string {
+  return `<${IDIOMA_NOTAS}>\n${texto}\n</${IDIOMA_NOTAS}>`
+}
+
+/** Recorta por líneas enteras hasta caber en `MAX_NOTAS`; si ni la primera cabe, por palabras. */
+function ajustarNotas(texto: string): string {
+  if (texto.length <= MAX_NOTAS) return texto
+  let salida = ''
+  for (const linea of texto.split('\n')) {
+    const siguiente = salida ? `${salida}\n${linea}` : linea
+    if (siguiente.length > MAX_NOTAS) break
+    salida = siguiente
+  }
+  if (salida.trim()) return salida.trimEnd()
+  const corte = texto.slice(0, MAX_NOTAS - 1)
+  return `${corte.slice(0, Math.max(corte.lastIndexOf(' '), MAX_NOTAS - 80)).trimEnd()}…`
+}
+
+/** Deja listo lo que redactó el modelo: sin la etiqueta del idioma ni vallas de código que haya añadido, y dentro del tope de Play Console. */
+export function limpiarNotas(texto: string): string {
+  const limpio = texto
+    .replace(/```[\w-]*/g, '')
+    .replace(/<\/?[a-z]{2,3}(-[A-Za-z0-9]{2,4})?>/g, '')
+    .split('\n')
+    .map((l) => l.trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+  return ajustarNotas(limpio)
+}
+
+const TIPO_COMMIT = /^\s*(feat|fix|perf|revert|chore|docs|style|refactor|test|tests|build|ci)(\([^)]*\))?!?:\s*/i
+const TIPOS_INTERNOS = ['chore', 'docs', 'style', 'refactor', 'test', 'tests', 'build', 'ci']
+
+/**
+ * Notas sin modelo: los títulos de los commits en limpio (sin el prefijo `feat(x):` ni la referencia `(#12)`), uno por línea y sin repetir.
+ * Los commits internos (`chore`, `test`, `ci`…) se omiten; si no queda nada, `NOTAS_GENERICAS`.
+ */
+export function notasDeCommits(titulos: readonly string[]): string {
+  const vistos = new Set<string>()
+  const lineas: string[] = []
+  for (const t of titulos) {
+    const tipo = TIPO_COMMIT.exec(t)?.[1]?.toLowerCase()
+    if (tipo && TIPOS_INTERNOS.includes(tipo)) continue
+    const limpio = t
+      .replace(TIPO_COMMIT, '')
+      .replace(/\s*\(#\d+\)\s*$/, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    const clave = limpio.toLowerCase()
+    if (!limpio || vistos.has(clave)) continue
+    vistos.add(clave)
+    lineas.push(`• ${limpio[0]!.toUpperCase()}${limpio.slice(1)}`)
+  }
+  return lineas.length ? ajustarNotas(lineas.join('\n')) : NOTAS_GENERICAS
+}
+
+/**
+ * La compilación anterior con la que se comparan los cambios: la última que terminó bien de la misma app y plataforma, en otro commit y con
+ * OTRA versión (antes la del mismo entorno: lo publicado se compara con lo publicado); si ninguna tiene otra versión, la última en otro commit.
+ */
+export function compilacionBase(actual: Compilacion, historial: readonly Compilacion[]): Compilacion | undefined {
+  const commit = actual.git?.commit
+  if (!commit) return undefined
+  const antes = historial
+    .filter(
+      (c) =>
+        c.id !== actual.id &&
+        c.estado === 'exito' &&
+        c.creada < actual.creada &&
+        !!c.git?.commit &&
+        c.git.commit !== commit &&
+        c.config.proyectoId === actual.config.proyectoId &&
+        c.config.app === actual.config.app &&
+        c.config.plataforma === actual.config.plataforma
+    )
+    .sort((a, b) => b.creada - a.creada)
+  const version = actual.version?.version
+  const otraVersion = version ? antes.filter((c) => !!c.version?.version && c.version.version !== version) : []
+  return otraVersion.find((c) => c.config.entorno === actual.config.entorno) ?? otraVersion[0] ?? antes[0]
+}
+
 // ───────────────────────────── Almacenamiento (categorías) ─────────────────────────────
 
 export type IdCategoria =
@@ -661,6 +772,8 @@ export interface OperacionesCompilaciones {
   variables: { entrada: { proyectoId: string; app: string; entorno: string }; salida: { variables: Variable[]; archivo: string; existe: boolean; enGitignore: boolean } }
   guardarVariables: { entrada: { proyectoId: string; app: string; entorno: string; variables: Variable[] }; salida: { ok: true } }
   fijar: { entrada: { id: string; fijada: boolean }; salida: Compilacion }
+  /** Notas de la versión de una compilación terminada: las devuelve si ya están; si no (o con `regenerar`), las redacta y las guarda. */
+  notas: { entrada: { id: string; regenerar?: boolean }; salida: Compilacion }
   borrar: { entrada: { ids: string[]; modo?: 'papelera' | 'borrar' }; salida: ResultadoLimpieza }
   quitarDelHistorial: { entrada: { ids: string[] }; salida: { ok: true } }
   mostrarArtefacto: { entrada: { id: string }; salida: void }

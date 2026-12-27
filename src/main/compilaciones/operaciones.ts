@@ -146,6 +146,8 @@ export async function ejecutarOperacionCompilaciones<K extends NombreOperacionCo
         return s.guardarVariables(proyectoId(e.proyectoId), app(e.app ?? ''), entorno(e.entorno), variables(e.variables))
       case 'fijar':
         return s.fijar(idValido(e.id), e.fijada === true)
+      case 'notas':
+        return s.notas(idValido(e.id), e.regenerar === true)
       case 'borrar':
         return s.borrarArtefactos(ids(e.ids), modo(e.modo), s.comprobarBorrado)
       case 'quitarDelHistorial':

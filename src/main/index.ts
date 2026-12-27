@@ -367,6 +367,7 @@ const compilaciones = crearModuloCompilaciones({
     mostrarNotificacion(titulo, cuerpo)
     servicioRemoto.avisarCelulares(`${titulo}: ${cuerpo}`)
   },
+  redactar: (sistema, entrada) => nucleo.redactarBreve(sistema, entrada),
   papelera: (ruta) => shell.trashItem(ruta),
   cifrador: cifradorDelSistema(),
   dialogos: {

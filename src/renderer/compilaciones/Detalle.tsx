@@ -4,6 +4,7 @@ import { confirmar } from '../confirmar'
 import { EVENTO_EJECUTAR_EN_TERMINAL, type DetalleEjecutarEnTerminal } from '../components/Markdown'
 import { IconoAlerta, IconoCarpetaAbierta, IconoChispa, IconoCopiar, IconoDetener, IconoTerminal } from '../components/Iconos'
 import { IconoInstalar, IconoPin, IconoRepetir } from './Iconos'
+import { Notas } from './Notas'
 import { TerminalCompilacion } from './TerminalCompilacion'
 import { claseEstado, descripcion, fechaCorta, mensajeAyuda, NOMBRE_ESTADO, versionTexto } from './util'
 
@@ -199,6 +200,8 @@ export function Detalle({ c, onIrA, onRecompilada, onPedirAyuda }: Props) {
           )}
         </div>
       )}
+
+      {c.estado === 'exito' && c.git?.commit && <Notas key={`notas-${c.id}`} c={c} avisar={avisar} />}
 
       {c.estado === 'error' && c.error && (
         <div className="cmp-error" role="alert">

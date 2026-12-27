@@ -51,6 +51,28 @@ describe('ficha de una compilación', () => {
     expect(html).toContain('terminal-falsa')
   })
 
+  it('notas de la versión: texto en el formato de Play Console listo para copiar, o el botón para pedirlas', async () => {
+    const { Detalle } = await import('../src/renderer/compilaciones/Detalle')
+    const pintar = (c: Compilacion): string => limpio(renderToString(<Detalle c={c} onIrA={() => undefined} onRecompilada={() => undefined} onPedirAyuda={() => undefined} />))
+    const notas = { texto: '• Chat rediseñado.\n• Tu contraseña se conserva si falla la red.', origen: 'ia' as const, base: { commit: '02f2a3d', version: '2.3.2' }, commits: ['feat(chat): rediseñar', 'fix(auth): conservar la contraseña'], total: 2, creada: Date.now() }
+    const con = pintar(base({ git: { rama: 'main', commit: 'a2d1ae6', sucio: false }, notas }))
+    expect(con).toContain('&lt;es-419&gt;\n• Chat rediseñado.\n• Tu contraseña se conserva si falla la red.\n&lt;/es-419&gt;')
+    expect(con.replace(/<[^>]+>/g, '')).toContain(`2 commits desde v2.3.2 · 02f2a3d · redactadas por IA · ${notas.texto.length} / 500`)
+    expect(con).toContain('Regenerar')
+    expect(con).toContain('Solo texto')
+    expect(con).toContain('feat(chat): rediseñar')
+    // iOS no lleva la etiqueta de Play Console.
+    const ios = pintar(base({ config: { ...base({}).config, plataforma: 'ios', formato: 'ios-simulador' }, git: { commit: 'a2d1ae6', sucio: true }, notas: { ...notas, origen: 'commits' } }))
+    expect(ios).not.toContain('es-419')
+    expect(ios.replace(/<[^>]+>/g, '')).toMatch(/títulos de los commits · \d+ \/ 500 · se compiló con cambios sin commit/)
+    // Sin notas todavía: el botón que las pide. Sin commit de git no hay con qué comparar: nada.
+    const sin = pintar(base({ git: { commit: 'a2d1ae6', sucio: false } }))
+    expect(sin).toContain('cmp-notas vacia')
+    expect(sin).not.toContain('Regenerar')
+    expect(pintar(base({}))).not.toContain('cmp-notas')
+    expect(pintar(base({ estado: 'error', git: { commit: 'a2d1ae6', sucio: false } }))).not.toContain('cmp-notas')
+  })
+
   it('error: causa y solución en claro, comando para copiar o abrir en terminal y ayuda del Asistente', async () => {
     const { Detalle } = await import('../src/renderer/compilaciones/Detalle')
     const c = base({

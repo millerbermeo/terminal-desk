@@ -4,13 +4,16 @@ import { copyFile, mkdir, readdir, readFile, readlink, rename, rm, stat, writeFi
 import { networkInterfaces } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import {
+  compilacionBase,
   ENTORNO_LOCAL,
   esActiva,
   esClaveSecreta,
   estimarDuracion,
   estimarTareas,
   matrizMotores,
+  MAX_COMMITS_NOTAS,
   motivoConfigInvalida,
+  notasDeCommits,
   perfilEnmascarado,
   rutaArtefacto,
   type AjustesCompilaciones,
@@ -26,6 +29,7 @@ import {
   type IdMotor,
   type InfoVersion,
   type KeystorePublico,
+  type NotasVersion,
   type OpcionesProyecto,
   type ResultadoIniciar,
   type ResumenCompilacion,
@@ -52,11 +56,13 @@ import {
 } from '@shared/compilaciones-perfiles'
 import { analizarErrores, avanzarFase, esPasoCompilador, faseDeLinea, resumenError, sinAnsi } from '@shared/compilaciones-log'
 import { aBorrarPorRetencion } from '@shared/compilaciones-almacen'
+import { redactarSecretos } from '../core/guardrails/secretos'
 import type { AlmacenCompilaciones } from './almacen'
-import { carpetaDeApp, detectarApps, ignoradoPorGit, infoGit, infoVersion } from './detectar'
+import { carpetaDeApp, commitsEntre, detectarApps, ignoradoPorGit, infoGit, infoVersion } from './detectar'
 import { Diario, restaurar, restaurarRespaldoHuerfano, rutaRespaldo, type EntradaDiario } from './eas-json'
 import { discoLibre, enRam, entornoBase, ramDisponible, variablesCompilacion } from './entorno'
 import { descendientes, identidad, listarProcesos, matarArbol, sigueVivo, type ProcesoRegistrado } from './procesos'
+import { redactarNotas, type Redactor } from './notas'
 import { finalDelArchivo, TerminalCompilacion } from './terminal'
 import { ErrorCompilacion, type ContextoMotor, type MotorCompilacion } from './motores/tipos'
 
@@ -73,6 +79,8 @@ export interface DepsCompilaciones {
   alDatos(d: DatosCompilacion): void
   /** Aviso del sistema (y al celular) al terminar. */
   notificar?(titulo: string, cuerpo: string): void
+  /** Modelo barato que redacta las notas de la versión; sin él van los títulos de los commits en limpio. */
+  redactar?: Redactor
   /** Mueve a la papelera del sistema (`shell.trashItem`). */
   papelera?(ruta: string): Promise<void>
   /** Cuánto se podría liberar (para la sugerencia de limpieza cuando falta disco). */
@@ -131,6 +139,7 @@ export class ServicioCompilaciones {
   private diario: Diario | undefined
   private yo: Promise<ProcesoRegistrado | undefined> | undefined
   private cerrando = false
+  private notasEnCurso = new Map<string, Promise<Compilacion>>()
 
   constructor(private readonly d: DepsCompilaciones) {}
 
@@ -505,7 +514,8 @@ export class ServicioCompilaciones {
       this.recordarTerminal(c.id, terminal)
       await this.guardar(c)
       if (c.estado === 'exito') await this.aplicarRetencion().catch(() => undefined)
-      this.avisarFin(c)
+      // Las notas de la versión (git + modelo) no retrasan la cola; el aviso de «lista» sí las espera, para llevarlas.
+      void this.avisarConNotas(c)
       if (!this.cerrando) void this.bombear()
     }
   }
@@ -648,10 +658,21 @@ export class ServicioCompilaciones {
     this.emitir(c)
   }
 
-  private avisarFin(c: Compilacion): void {
+  private async avisarConNotas(c: Compilacion): Promise<void> {
+    const notas =
+      c.estado === 'exito' && !this.cerrando
+        ? await this.notas(c.id).then(
+            (x) => x.notas,
+            () => undefined
+          )
+        : undefined
+    this.avisarFin(c, notas)
+  }
+
+  private avisarFin(c: Compilacion, notas?: NotasVersion): void {
     if (!this.d.notificar || c.estado === 'cancelada' || this.cerrando) return
     const que = `${c.appNombre} · ${c.config.plataforma} · ${c.config.entorno}`
-    if (c.estado === 'exito') this.d.notificar('Compilación lista', `${que}: ${c.artefacto?.nombre ?? ''}`)
+    if (c.estado === 'exito') this.d.notificar('Compilación lista', `${que}: ${c.artefacto?.nombre ?? ''}${notas ? `\n${notas.texto}` : ''}`)
     else this.d.notificar('La compilación falló', `${que}: ${c.error?.diagnosticos[0]?.titulo ?? (c.error?.resumen.split('\n').at(-1) ?? 'revisa el log')}`)
   }
 
@@ -780,6 +801,58 @@ export class ServicioCompilaciones {
     if (enMarcha) enMarcha.fijada = fijada // si no, al terminar se guardaba sin fijar
     const nueva: Compilacion = { ...c, fijada }
     if (!fijada) delete nueva.fijada
+    await this.d.almacen.guardarCompilacion(nueva)
+    this.emitir(nueva)
+    return nueva
+  }
+
+  // ───────────────────────────── Notas de la versión ─────────────────────────────
+
+  /**
+   * Notas de la versión de una compilación que terminó bien: qué cambió desde la anterior de la misma app (`compilacionBase`), en un texto
+   * corto para Play Console. Lo redacta el modelo a partir de los títulos de los commits; sin modelo, o si falla, van esos títulos en limpio.
+   * Se guardan con la compilación: sin `regenerar` se devuelven las que ya tenga.
+   */
+  notas(id: string, regenerar = false): Promise<Compilacion> {
+    const enCurso = this.notasEnCurso.get(id)
+    if (enCurso) return enCurso
+    const p = this.crearNotas(id, regenerar).finally(() => this.notasEnCurso.delete(id))
+    this.notasEnCurso.set(id, p)
+    return p
+  }
+
+  private async crearNotas(id: string, regenerar: boolean): Promise<Compilacion> {
+    const historial = await this.d.almacen.historial()
+    const c = this.activas.get(id)?.c ?? historial.find((x) => x.id === id)
+    if (!c) throw new Error('No encuentro esa compilación.')
+    if (c.estado !== 'exito') throw new Error('Las notas de la versión son de las compilaciones que terminaron bien.')
+    if (c.notas && !regenerar) return c
+    const commit = c.git?.commit
+    if (!commit) throw new Error('Esta compilación no guardó su commit de git: no hay con qué comparar.')
+    const base = compilacionBase(c, historial)
+    const desde = base?.git?.commit
+    if (!base || !desde) throw new Error('No hay una compilación anterior de esta app, en otro commit, con la que comparar.')
+    const { ruta } = await this.d.proyecto(c.config.proyectoId)
+    const titulos = await commitsEntre(carpetaDeApp(ruta, c.config.app), desde, commit)
+    if (!titulos) throw new Error(`Git no puede comparar ${desde} con ${commit} (¿se reescribió el historial o ya no está el repositorio?).`)
+    if (!titulos.length) throw new Error(`No hay commits nuevos en la app desde la compilación anterior (${base.version?.version ? `v${base.version.version} · ` : ''}${desde}).`)
+    const commits = titulos.slice(0, MAX_COMMITS_NOTAS).map((t) => redactarSecretos(t).slice(0, 200))
+    // Recompilar el mismo commit contra la misma anterior da las mismas notas: no se vuelve a gastar el modelo.
+    const iguales = regenerar ? undefined : historial.find((x) => x.id !== id && x.notas?.origen === 'ia' && x.git?.commit === commit && x.notas.base.commit === desde)?.notas
+    const r = iguales ? { texto: iguales.texto } : await redactarNotas(this.d.redactar, c, commits)
+    if (!r.texto && regenerar && c.notas?.origen === 'ia') throw new Error(`No se pudieron redactar de nuevo (${r.error ?? 'sin modelo'}): se conservan las anteriores.`)
+    const notas: NotasVersion = {
+      texto: r.texto ?? notasDeCommits(commits),
+      origen: r.texto ? 'ia' : 'commits',
+      base: { commit: desde, ...(base.version?.version ? { version: base.version.version } : {}) },
+      commits,
+      total: titulos.length,
+      creada: Date.now()
+    }
+    // Se relee: mientras el modelo redactaba pudieron fijarla, borrar su artefacto o quitarla del historial.
+    const actual = (await this.d.almacen.historial()).find((x) => x.id === id)
+    if (!actual) throw new Error('No encuentro esa compilación.')
+    const nueva: Compilacion = { ...actual, notas }
     await this.d.almacen.guardarCompilacion(nueva)
     this.emitir(nueva)
     return nueva

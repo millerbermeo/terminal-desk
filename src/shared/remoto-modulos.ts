@@ -111,7 +111,7 @@ export const MODULOS_REMOTOS: Readonly<Record<string, Readonly<Record<string, Re
   /** Compilaciones de apps móviles: ver y seguir es libre; lanzar, cancelar o instalar ejecuta en el PC (desbloqueo); borrar pide contraseña. */
   compilaciones: {
     estado: L, historial: L, opciones: L, resumen: L, log: L, entornos: L, dispositivos: L, diagnostico: L, almacenamiento: L,
-    previaLimpieza: L, ajustes: L, keystores: L, fijar: L,
+    previaLimpieza: L, ajustes: L, keystores: L, fijar: L, notas: L,
     // Las variables de un entorno pueden llevar claves: van desbloqueadas, como el cliente API.
     variables: D,
     iniciar: D, recompilar: D, cancelar: D, instalar: D, descargar: D,

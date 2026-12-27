@@ -117,6 +117,23 @@ export async function infoGit(dir: string): Promise<InfoGit | undefined> {
   return { ...(rama && rama !== 'HEAD' ? { rama } : {}), commit, sucio: !!estado }
 }
 
+const COMMIT = /^[0-9a-f]{4,40}$/i
+
+/**
+ * Títulos de los commits que hay en `hasta` y no en `desde` (sin fusiones, los más recientes primero) y que tocan la carpeta de la app:
+ * en un monorepo no cuentan los del backend. `undefined` si git no puede compararlos (un commit que ya no existe, sin repositorio…).
+ */
+export async function commitsEntre(dir: string, desde: string, hasta: string): Promise<string[] | undefined> {
+  if (!COMMIT.test(desde) || !COMMIT.test(hasta)) return undefined
+  const salida = await new Promise<string | undefined>((r) =>
+    execFile('git', ['log', '--no-merges', '--format=%s', '-n', '500', `${desde}..${hasta}`, '--', '.'], { cwd: dir, timeout: 8000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, out) => r(err ? undefined : String(out)))
+  )
+  return salida
+    ?.split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+}
+
 /**
  * Versión, versionCode/buildNumber, paquete y si permite tráfico http (usesCleartextTraffic). En Expo se pide a `expo config` con las
  * variables del entorno aplicadas (app.config.js puede cambiar según APP_VARIANT); en RN bare se lee android/app/build.gradle.

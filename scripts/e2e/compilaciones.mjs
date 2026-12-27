@@ -1,6 +1,6 @@
 /**
  * Prueba de punta a punta del módulo Compilaciones con Electron real (pty real, procesos reales) y binarios falsos (`eas`, `adb`, `java`,
- * `sdkmanager`) que imprimen logs realistas, tardan un poco y generan un artefacto falso. API mínima en memoria (login y proyectos).
+ * `sdkmanager`, y un `claude` que redacta las notas de la versión) que imprimen logs realistas, tardan un poco y generan un artefacto falso. API mínima en memoria (login y proyectos).
  *
  *     pnpm build && pnpm e2e:compilaciones          (CAPTURAS=/carpeta guarda capturas de cada pestaña)
  *
@@ -84,6 +84,17 @@ if (a[0] === 'uninstall') { fs.rmSync(${JSON.stringify(join(INFORME, 'conflicto'
 if (a[0] === 'shell') { console.log(''); process.exit(0) }
 process.exit(0)
 `)
+// `claude -p` falso: el modelo barato que redacta las notas de la versión (anota lo que recibió por la entrada estándar).
+script(join(BIN, 'claude'), `#!/usr/bin/env node
+const fs = require('fs'), path = require('path')
+let entrada = ''
+process.stdin.on('data', (d) => (entrada += d))
+process.stdin.on('end', () => {
+  fs.mkdirSync(${JSON.stringify(INFORME)}, { recursive: true })
+  fs.writeFileSync(path.join(${JSON.stringify(INFORME)}, 'claude.json'), JSON.stringify({ args: process.argv.slice(2), entrada }))
+  console.log(JSON.stringify({ is_error: false, result: '<es-419>\\n• Ahora puedes pagar con tarjeta.\\n• El carrito ya no se vacía al cerrar la app.\\n</es-419>', modelUsage: {} }))
+})
+`)
 script(join(BIN, 'java'), `#!/bin/sh\necho 'openjdk version "17.0.21" 2026-11-17' 1>&2\n`)
 
 // ───────── proyecto: monorepo con una app Expo en apps/movil
@@ -97,6 +108,11 @@ writeFileSync(join(APPDIR, '.gitignore'), '.env*\nnode_modules\n')
 const variables = (modo) => writeFileSync(join(APPDIR, '.env.appbuild.local'), `# e2e\nEXPO_PUBLIC_API_URL=https://{{LAN_IP}}:3000/api\nMODO_FALSO=${modo}\n`)
 variables('ok')
 const HASH_EAS = sha(join(APPDIR, 'eas.json'))
+// Repositorio git: cada compilación guarda su commit y las notas de la versión salen de los commits entre dos compilaciones.
+const git = (...args) => execFileSync('git', ['-c', 'user.name=E2E', '-c', 'user.email=e2e@desk.local', '-c', 'commit.gpgsign=false', ...args], { cwd: PROYECTO, encoding: 'utf8' }).trim()
+git('init', '-q')
+git('add', '-A')
+git('commit', '-q', '-m', 'feat: primera versión')
 
 // ───────── API mínima
 const EMAIL = 'e2e-compilaciones@desk.local'
@@ -208,6 +224,34 @@ try {
   paso('el log en disco no tiene el token', !readFileSync(activa.log, 'utf8').includes('secreto-e2e-123456'))
   await hasta(async () => /Abrir carpeta/.test(await texto()), 5000)
   await captura('3-lista')
+
+  // ───────── notas de la versión: cambios desde la compilación anterior, en el formato de Play Console y para copiar
+  let errNotas = ''
+  try { await op('notas', { id: activa.id }) } catch (e) { errNotas = String(e.message) }
+  paso('la primera compilación no tiene con qué comparar y lo dice', /compilación anterior/.test(errNotas), errNotas)
+  writeFileSync(join(APPDIR, 'pago.ts'), 'export const pago = 1\n')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'feat(pagos): pagar con tarjeta (#12)')
+  writeFileSync(join(PROYECTO, 'servidor.ts'), 'export const servidor = 1\n')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'fix(api): índice que no toca la app')
+  writeFileSync(join(APPDIR, 'app.json'), JSON.stringify({ expo: { name: 'Tienda', slug: 'tienda', version: '1.5.0', android: { package: 'com.tienda.movil' } } }))
+  git('add', '-A')
+  git('commit', '-q', '-m', 'fix(carrito): no vaciarlo al cerrar la app')
+  const rNueva = await op('iniciar', { config: { proyectoId, app: 'apps/movil', plataforma: 'android', motor: 'eas-local', entorno: 'local', formato: 'apk' }, ignorarAvisos: true })
+  let nueva = await esperarFin(rNueva.compilacion.id)
+  paso('la segunda versión (1.5.0) termina con éxito', nueva?.estado === 'exito' && nueva.version?.version === '1.5.0', nueva?.error?.resumen)
+  await hasta(async () => { nueva = (await op('historial', {})).find((x) => x.id === rNueva.compilacion.id); return !!nueva?.notas }, 20000)
+  paso('al terminar redacta sola las notas con los commits desde la versión anterior', nueva?.notas?.origen === 'ia' && nueva.notas.texto === '• Ahora puedes pagar con tarjeta.\n• El carrito ya no se vacía al cerrar la app.' && nueva.notas.base.version === '1.4.0', JSON.stringify(nueva?.notas))
+  paso('cuenta solo los commits que tocan la app (2 de 3)', nueva?.notas?.total === 2 && nueva.notas.commits[0] === 'fix(carrito): no vaciarlo al cerrar la app', JSON.stringify(nueva?.notas?.commits))
+  const pedido = JSON.parse(readFileSync(join(INFORME, 'claude.json'), 'utf8'))
+  paso('al modelo le llegan los títulos de los commits, sin herramientas', /feat\(pagos\): pagar con tarjeta/.test(pedido.entrada) && !/índice que no toca/.test(pedido.entrada) && pedido.args.includes('--tools'))
+  await ev(`window.dispatchEvent(new CustomEvent('odesk:compilaciones-ir', { detail: { pestana: 'curso', id: ${JSON.stringify(rNueva.compilacion.id)} } }))`)
+  paso('la ficha las muestra en el formato de Play Console', await hasta(async () => (await ev(`document.querySelector('.cmp-notas-texto')?.textContent ?? ''`)) === '<es-419>\n• Ahora puedes pagar con tarjeta.\n• El carrito ya no se vacía al cerrar la app.\n</es-419>', 8000), await ev(`document.querySelector('.cmp-notas')?.innerText ?? '(sin bloque)'`))
+  await captura('3b-notas')
+  paso('«Copiar» las deja en el portapapeles', (await clic('.cmp-notas button.primario', 'Copiar')) && (await hasta(async () => /Notas copiadas/.test(await texto()), 4000)))
+  const pegado = await ev(`navigator.clipboard.readText().catch((e) => 'ERROR ' + e.message)`)
+  paso('y lo copiado es el bloque <es-419> completo', pegado === '<es-419>\n• Ahora puedes pagar con tarjeta.\n• El carrito ya no se vacía al cerrar la app.\n</es-419>', pegado)
 
   // ───────── fallo con diagnóstico
   variables('falla')

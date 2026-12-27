@@ -1121,6 +1121,17 @@ export class Nucleo {
     }
   }
 
+  /**
+   * Un texto corto con el modelo barato del CLI (sin herramientas ni conversación), en la cuenta de suscripción activa: lo usan otros módulos
+   * para redactar algo breve (las notas de la versión de una compilación). Lanza si el CLI no contesta; el consumo se anota en el medidor.
+   */
+  async redactarBreve(sistema: string, entrada: string, timeoutMs = 30_000): Promise<string> {
+    const carpeta = this.cuentas.carpetaDe(await this.cuentas.activa())
+    const r = await consultarCli(sistema, entrada, { timeoutMs, ...(carpeta ? { carpeta } : {}) })
+    r.uso.forEach((x) => void this.medidor.registrar(x.modelo, x.uso, { cache: x.cache, costo: x.costo }))
+    return r.texto
+  }
+
   /** Aplica el título generado si la conversación ya está guardada y aún lleva el automático; si no, queda pendiente hasta que se guarde. */
   async aplicarTitulo(sesionId: string): Promise<void> {
     const titulo = this.titulosPendientes.get(sesionId)

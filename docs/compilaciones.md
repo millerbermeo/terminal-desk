@@ -54,6 +54,37 @@ el celular (módulo remoto `compilaciones`).
 `servicio.ts#alDatos` cuenta los pasos (`Compilacion.tareas`) y avisa como mucho una vez por segundo (`emitirPronto(c, 1000)`: el aviso
 también viaja al celular por el relevo). El detalle muestra el % junto a la barra, el tiempo que queda y «N de ~M pasos del compilador».
 
+### Notas de la versión (cambios desde la compilación anterior)
+
+Al terminar bien una compilación, Odesk redacta solo un texto corto con lo que cambió desde la anterior y lo deja en la ficha, listo
+para pegar en «Notas de la versión» de Play Console:
+
+```text
+<es-419>
+• Chat rediseñado: la conversación y la lista de chats son más claras.
+• Tu contraseña se conserva si el inicio de sesión falla por red o servidor.
+</es-419>
+```
+
+- **Con qué se compara** (`compilacionBase`, puro): la última compilación con éxito de la misma app y plataforma, en otro commit y con
+  **otra versión**, antes la del mismo entorno (la 2.3.3 de `prod` contra la 2.3.2 de `prod`); si todas son de la misma versión, la
+  última en otro commit. Sin ninguna, no hay notas y se dice por qué.
+- **De dónde sale**: `detectar.ts#commitsEntre` (`git log --no-merges <anterior>..<esta> -- .`, desde la carpeta de la app: en un
+  monorepo no cuentan los commits del backend). Los cambios sin commit con los que se compiló no salen (la ficha lo avisa).
+- **Quién lo redacta** (`notas.ts`): el modelo barato del CLI (`Nucleo.redactarBreve` → `consultarCli`, sin herramientas, ~2 s) con
+  `PROMPT_NOTAS`: para quien usa la app, como mucho 4 líneas con «• », sin tecnicismos ni marcas ajenas. Recibe solo los títulos de los
+  commits (máx. `MAX_COMMITS_NOTAS`, pasados por `redactarSecretos`). Sin CLI o si falla, van los títulos en limpio (`notasDeCommits`:
+  sin `feat(x):` ni `(#12)`, sin los `chore`/`test`/`ci`). `limpiarNotas` quita la etiqueta o las vallas que añada el modelo y recorta
+  por líneas enteras al tope de Play Console (`MAX_NOTAS`, 500 caracteres).
+- **Dónde queda**: en `Compilacion.notas` (historial). Recompilar el mismo commit contra la misma anterior reutiliza el texto sin
+  gastar el modelo. La cola no las espera; el aviso de «Compilación lista» sí, y las lleva en el cuerpo.
+- **En la ficha** (`renderer/compilaciones/Notas.tsx`): «Copiar» (con `<es-419>`; en iOS, solo el texto), «Solo texto», «Regenerar»
+  (si el modelo falla se conservan las anteriores), contador `n / 500` y la lista de commits. En una compilación anterior a esta
+  función, el botón «Notas de la versión» las pide. Operación `notas { id, regenerar? }`; en el celular, «Copiar las notas de la
+  versión» del menú de la compilación.
+- Pruebas: `tests/compilaciones-notas.test.ts` (git real en un temporal, modelo falso), `tests/compilaciones-ui.test.tsx` y
+  `pnpm e2e:compilaciones` (un `claude` falso; comprueba el portapapeles).
+
 ## Cómo está hecho
 
 | Pieza | Archivos |
@@ -119,7 +150,7 @@ Compilaciones → Ajustes (`compilaciones_abrir`) para que la persona lo añada 
 ## Control desde el celular (módulo remoto `compilaciones`)
 
 - **Libre**: `estado`, `historial`, `opciones`, `resumen`, `log`, `entornos`, `dispositivos`, `diagnostico`, `almacenamiento`,
-  `previaLimpieza`, `ajustes`, `keystores`, `fijar`.
+  `previaLimpieza`, `ajustes`, `keystores`, `fijar`, `notas` (notas de la versión).
 - **Desbloqueo (15 min)**: `iniciar`, `recompilar`, `cancelar`, `instalar`, `descargar` (el artefacto al celular, con el tope de
   Ajustes → «Descarga al celular», 100 MB por defecto) y `variables` (pueden llevar claves).
 - **Contraseña cada vez**: `limpiar`, `borrar`, `quitarDelHistorial`.

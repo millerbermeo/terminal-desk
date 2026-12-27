@@ -11,6 +11,7 @@ import { motorEasLocal } from './motores/eas-local'
 import { motorEasNube } from './motores/eas-nube'
 import { motorGradle } from './motores/gradle'
 import { motorXcode } from './motores/xcode'
+import type { Redactor } from './notas'
 import { ejecutarOperacionCompilaciones, type DepsOperaciones } from './operaciones'
 import { ServicioCompilaciones } from './servicio'
 
@@ -22,6 +23,8 @@ export interface OpcionesModulo {
   alEvento(e: EventoCompilaciones): void
   alDatos(d: DatosCompilacion): void
   notificar?(titulo: string, cuerpo: string): void
+  /** Modelo barato que redacta las notas de la versión al terminar una compilación. */
+  redactar?: Redactor
   papelera?(ruta: string): Promise<void>
   cifrador?: CifradorSecretos
   dialogos: DepsOperaciones['dialogos']
@@ -68,6 +71,7 @@ export function crearModuloCompilaciones(o: OpcionesModulo): ModuloCompilaciones
     alEvento: o.alEvento,
     alDatos: o.alDatos,
     ...(o.notificar ? { notificar: o.notificar } : {}),
+    ...(o.redactar ? { redactar: o.redactar } : {}),
     ...(o.papelera ? { papelera: o.papelera } : {}),
     xcode: async () => existsSync('/Applications/Xcode.app'),
     liberable: () => alm.liberable()
