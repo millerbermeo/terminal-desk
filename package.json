@@ -33,6 +33,7 @@
     "e2e:terminal": "node scripts/e2e/terminal.mjs",
     "e2e:pin": "node scripts/e2e/pin.mjs",
     "e2e:archivos": "node scripts/e2e/archivos.mjs",
+    "e2e:sacar-ventana": "node scripts/e2e/sacar-ventana.mjs",
     "e2e:asistente-doble": "node scripts/e2e/asistente-doble.mjs",
     "e2e:videos-referencia": "node scripts/e2e/videos-referencia.mjs"
   },

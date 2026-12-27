@@ -62,6 +62,7 @@ import { MODELOS_POR_DEFECTO, Router } from './router/router'
 import { CompresorContexto } from './context/compresion'
 import { MonitorContexto } from './context/monitor'
 import { leerConfigMcp, navegadorCompartido, puertoNavegador } from './mcp/config'
+import { avisarFinTurno } from './mcp/navegador-ajuste'
 import { SesionesNavegador } from './mcp/sesiones-navegador'
 import type { AccionSesionesNavegador, ResumenSesionesNavegador } from '@shared/navegador'
 import { borrarNavegadorSesion, limpiarNavegadores, tamanoNavegadorSesion, vaciarNavegadorSesion } from './mcp/navegador-sesion'
@@ -1083,6 +1084,7 @@ export class Nucleo {
         this.soltarCoordinacion(id)
         // Guarda los inicios de sesión que hizo la IA (o la persona en esa ventana) para las próximas conversaciones.
         void this.sesionesNavegador.capturar(sesionId, puertoNavegador(sesionId))
+        void avisarFinTurno(sesionId) // la página deja el tamaño que fijó la IA y se adapta a la ventana
       }
     })()
     const libre = ejecucion.catch(() => undefined)

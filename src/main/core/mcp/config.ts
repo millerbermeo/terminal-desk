@@ -3,6 +3,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { DIR } from '../../proyectos'
+import { moduloAjuste } from './navegador-ajuste'
 import { dirNavegadorSesion, dirSalidaSesion } from './navegador-sesion'
 
 const ARCHIVO = join(DIR, 'mcp.json')
@@ -66,6 +67,7 @@ export const MAX_SALIDA_PLAYWRIGHT = 64 * 1024 * 1024
  *   las herramientas de DevTools responden «Could not connect to Chrome».
  * - Sesiones guardadas (`sesiones-navegador.ts`): con `estado`, el Chromium arranca con esas cookies. El puerto de depuración se abre
  *   siempre (aunque DevTools esté apagado) porque Odesk lee por él las cookies para guardarlas.
+ * - La página se adapta a la ventana: el tamaño que fija `browser_resize` se suelta al acabar el turno (`navegador-ajuste.ts`).
  * Solo si son los de serie (sin args propios en mcp.json).
  */
 export async function navegadorCompartido(
@@ -84,7 +86,8 @@ export async function navegadorCompartido(
   const config = {
     browser: {
       launchOptions: { args: [`--remote-debugging-port=${puerto}`, '--remote-debugging-address=127.0.0.1'] },
-      ...(estado ? { contextOptions: { storageState: estado } } : {})
+      ...(estado ? { contextOptions: { storageState: estado } } : {}),
+      initPage: [await moduloAjuste(clave, dir)]
     },
     outputDir: salida,
     outputMaxSize: MAX_SALIDA_PLAYWRIGHT,

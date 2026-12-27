@@ -9,6 +9,7 @@ import { TerminalPanel } from './TerminalPanel'
 import { useAgente } from '../agente/useAgente'
 import { anotarAsistente, asistenteDe, claveAsistente, olvidarAsistente } from '../agente/celdas'
 import { confirmarCierre } from '../terminal/cierre'
+import { lejosDe, useSacarPestana, type AvisoSacar, type Punto } from '../sacar'
 import type { TerminalInfo } from '../App'
 
 const PanelArchivos = lazy(() => import('../editor/PanelArchivos').then((m) => ({ default: m.PanelArchivos })))
@@ -45,9 +46,9 @@ interface Props {
   /** Duplicar / cerrar / elegir las pestañas extra de una celda (hasta 3 duplicadas por tipo, `duplicar.ts`). */
   onPestanas?: (terminalId: string, op: OperacionPestana) => void
   /** Abrir solo esta celda en una ventana aparte (sus procesos siguen vivos). */
-  onSeparar?: (terminalId: string) => void
+  onSeparar?: (terminalId: string, pos?: Punto) => void
   /** Abrir solo una pestaña de la celda (el tipo si es la original, el id si es duplicada) en una ventana aparte. */
-  onSepararPestana?: (terminalId: string, pestana: string) => void
+  onSepararPestana?: (terminalId: string, pestana: string, pos?: Punto) => void
 }
 
 /** ¿Esa pestaña de la celda está ahora en otra ventana? */
@@ -68,6 +69,9 @@ interface Arrastre {
   // mover
   id?: string
   caja: { left: number; top: number; width: number; height: number }
+  /** Al mover: dónde estaba la cabecera y cómo estaba la distribución, para sacar la celda a otra ventana sin dejar cambios. */
+  cabecera: DOMRect
+  estado0: { arbol: Nodo | null; personalizado: boolean }
 }
 
 /** Asistente de una celda: conversación propia (estado por celda) con el proyecto fijado. */
@@ -89,6 +93,13 @@ function AsistenteCelda({ proyecto, clave, celda, sesionInicial }: { proyecto: {
 }
 
 export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveLayout, onPersonalizado, onActivar, onCerrar, onPty, onVista, onPestanas, onSeparar, onSepararPestana }: Props) {
+  const separable = (t: TerminalInfo): boolean => !!onSeparar && !!t.ptyId && !extrasSinPty(t) && !t.fuera?.length
+  // Una pestaña de la celda (Terminal, Asistente, Archivos o duplicada) también sale a otra ventana arrastrándola fuera de la barra.
+  const { aviso: avisoPestana, empezarSacar } = useSacarPestana()
+  const bajarPestana = (e: PointerEvent<HTMLElement>, t: TerminalInfo, pestana: string, nombre: string, tipo: TipoCelda, pty?: string): void => {
+    if (!onSepararPestana || estaFuera(t, pestana) || (tipo === 'terminal' && !pty)) return
+    empezarSacar(e, nombre, (pos) => onSepararPestana(t.id, pestana, pos))
+  }
   // Botón «Separar» de una celda: solo cuando todas sus terminales ya tienen proceso (se transfiere el proceso, no se crea otro).
   const botonSeparar = (t: TerminalInfo) =>
     onSeparar && (
@@ -102,7 +113,7 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
               : 'Abrir esta celda en una ventana aparte (lo que esté ejecutando sigue igual)'
         }
         aria-label={`Separar ${t.titulo} en una ventana aparte`}
-        disabled={!t.ptyId || extrasSinPty(t) || !!t.fuera?.length}
+        disabled={!separable(t)}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation()
@@ -166,6 +177,7 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
   const arrastre = useRef<Arrastre | null>(null)
   const [arrastrando, setArrastrando] = useState<'divisor' | 'mover' | null>(null)
   const [moviendo, setMoviendo] = useState<string | null>(null)
+  const [avisoCelda, setAvisoCelda] = useState<AvisoSacar | null>(null) // al soltar ahora, la celda se abre en otra ventana
 
   // Tamaño real del lienzo (se vuelve a calcular el layout al cambiar la ventana); oculto (otra pestaña) mide 0: medidas por defecto.
   const [tam, setTam] = useState({ ancho: 0, alto: 0 })
@@ -209,21 +221,27 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
 
   // la distribución a mano se recuerda por pestaña; «Reorganizar» la olvida
   useEffect(() => {
-    if (!claveLayout) return
+    if (!claveLayout || moviendo) return // a medio mover no se guarda: puede acabar en otra ventana
     if (efectivo.personalizado && efectivo.arbol) guardarLayout(claveLayout, efectivo.arbol, terminales)
     else if (!efectivo.personalizado && reiniciarLayout > 0) olvidarLayout(claveLayout)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [efectivo.arbol, efectivo.personalizado])
+  }, [efectivo.arbol, efectivo.personalizado, moviendo])
 
   // lo que se dibuja respeta los mínimos aunque el árbol guardado no (ventana pequeña, subárbol comprimido)
   const med = medidas()
   const vista = efectivo.arbol && normalizar(efectivo.arbol, med.ancho, med.alto, med)
   const { hojas: rects, divisores } = calcular(vista)
 
-  const empezar = (e: PointerEvent<HTMLElement>, a: Omit<Arrastre, 'arbol0' | 'caja'>): void => {
+  const empezar = (e: PointerEvent<HTMLElement>, a: Omit<Arrastre, 'arbol0' | 'caja' | 'cabecera' | 'estado0'>): void => {
     const caja = contenedor.current?.getBoundingClientRect()
     if (!caja || !efectivo.arbol) return
-    arrastre.current = { ...a, arbol0: normalizar(efectivo.arbol, caja.width, caja.height, medidas()), caja: { left: caja.left, top: caja.top, width: caja.width, height: caja.height } }
+    arrastre.current = {
+      ...a,
+      arbol0: normalizar(efectivo.arbol, caja.width, caja.height, medidas()),
+      caja: { left: caja.left, top: caja.top, width: caja.width, height: caja.height },
+      cabecera: e.currentTarget.getBoundingClientRect(),
+      estado0: efectivo
+    }
     setArrastrando(a.tipo)
     if (a.id) {
       setMoviendo(a.id)
@@ -232,6 +250,16 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
     e.currentTarget.setPointerCapture(e.pointerId)
     e.preventDefault()
   }
+
+  /** Celda bajo el puntero al mover otra (se intercambian). En el carrusel solo hay una a la vista: ninguna. */
+  const celdaDebajo = (a: Arrastre, e: PointerEvent<HTMLElement>): string | null => {
+    if (carrusel) return null
+    const destino = hojaEn(calcular(a.arbol0).hojas, (e.clientX - a.caja.left) / a.caja.width, (e.clientY - a.caja.top) / a.caja.height)
+    return destino === a.id ? null : destino
+  }
+  /** Celda que se abriría en otra ventana al soltar aquí: lejos de su cabecera y sin otra celda debajo. */
+  const porSacar = (a: Arrastre, e: PointerEvent<HTMLElement>): TerminalInfo | undefined =>
+    a.tipo === 'mover' && lejosDe(a.cabecera, { x: e.clientX, y: e.clientY }) && !celdaDebajo(a, e) ? terminales.find((t) => t.id === a.id && separable(t)) : undefined
 
   const arrastrar = (e: PointerEvent<HTMLElement>): void => {
     const a = arrastre.current
@@ -246,11 +274,11 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
       const razon = limitarRazon(a.arbol0, d.id, deseada, tam, { ancho: caja.width, alto: caja.height, minAncho: MIN_ANCHO, minAlto: MIN_ALTO })
       setEstado({ arbol: conRazon(a.arbol0, d.id, razon), personalizado: true })
     } else if (a.id) {
-      // mover = intercambiar con la terminal que haya bajo el puntero
-      const base = calcular(a.arbol0).hojas
-      const destino = hojaEn(base, (e.clientX - caja.left) / caja.width, (e.clientY - caja.top) / caja.height)
-      const arbol = destino && destino !== a.id ? intercambiar(a.arbol0, a.id, destino) : a.arbol0
-      setEstado({ arbol, personalizado: true })
+      // mover = intercambiar con la terminal que haya bajo el puntero; sin ninguna y lejos de su sitio, sacarla a otra ventana
+      const sacar = porSacar(a, e)
+      setAvisoCelda(sacar ? { x: e.clientX, y: e.clientY, nombre: sacar.titulo } : null)
+      const destino = celdaDebajo(a, e)
+      setEstado(destino ? { arbol: intercambiar(a.arbol0, a.id, destino), personalizado: true } : a.estado0)
     }
   }
 
@@ -258,6 +286,14 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
     arrastre.current = null
     setArrastrando(null)
     setMoviendo(null)
+    setAvisoCelda(null)
+  }
+
+  const soltarCelda = (e: PointerEvent<HTMLElement>): void => {
+    const a = arrastre.current
+    const sacar = a && porSacar(a, e)
+    terminar()
+    if (sacar) onSeparar?.(sacar.id, { x: e.screenX, y: e.screenY })
   }
 
   const rejilla = modo === 'rejilla'
@@ -328,6 +364,8 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
   }, [menuDup])
   const origenDup = menuDup ? terminales.find((t) => t.id === menuDup.id) : undefined
 
+  const avisoSacar = avisoCelda ?? avisoPestana
+
   const estiloPanel = (id: string): CSSProperties => {
     const r = rects[id]
     if (!rejilla || carrusel || !r) return {}
@@ -349,7 +387,13 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
       {modo === 'pestanas' && (
         <div className="pestanas">
           {terminales.map((t) => (
-            <div key={t.id} className={`pestana${t.id === activa ? ' activa' : ''}`} onClick={() => onActivar(t.id)}>
+            <div
+              key={t.id}
+              className={`pestana${t.id === activa ? ' activa' : ''}`}
+              title={separable(t) ? `${t.titulo} · arrástrala fuera de la barra para abrirla en otra ventana` : t.titulo}
+              onClick={() => onActivar(t.id)}
+              onPointerDown={(e) => separable(t) && empezarSacar(e, t.titulo, (pos) => onSeparar?.(t.id, pos))}
+            >
               <IconoTerminal />
               <span>{t.titulo}</span>
               {botonSeparar(t)}
@@ -383,10 +427,10 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
               {rejilla && (
                 <div
                   className="panel-barra"
-                  title={carrusel ? t.titulo : 'Arrastra sobre otra terminal para intercambiarlas'}
-                  onPointerDown={(e) => !carrusel && empezar(e, { tipo: 'mover', id: t.id })}
+                  title={[t.titulo, ...(!carrusel && terminales.length > 1 ? ['arrastra sobre otra celda para intercambiarlas'] : []), ...(separable(t) ? ['arrastra fuera de la cabecera para abrirla en otra ventana'] : [])].join(' · ')}
+                  onPointerDown={(e) => e.button === 0 && (!carrusel || (separable(t) && e.pointerType !== 'touch')) && empezar(e, { tipo: 'mover', id: t.id })}
                   onPointerMove={arrastrar}
-                  onPointerUp={terminar}
+                  onPointerUp={soltarCelda}
                   onPointerCancel={terminar}
                 >
                   <span className="panel-titulo">
@@ -412,14 +456,14 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
                           : 'Archivos del proyecto: árbol y editor con guardado automático (la terminal sigue viva)'
                     return (
                       <Fragment key={tipo}>
-                        <span className={`pestana-base${baseActiva ? ' on' : ''}${estaFuera(t, tipo) ? ' fuera' : ''}`}>
+                        <span className={`pestana-base${baseActiva ? ' on' : ''}${estaFuera(t, tipo) ? ' fuera' : ''}`} onPointerDown={(e) => bajarPestana(e, t, tipo, nombre, tipo, t.ptyId)}>
                           <button role="tab" aria-selected={baseActiva} className={baseActiva ? 'on' : ''} onClick={() => onVista(t.id, tipo)} title={estaFuera(t, tipo) ? `${nombre} está en otra ventana` : ayuda}>
                             {icono} {nombre}
                           </button>
                           {botonPestana(t, tipo, nombre, t.ptyId, tipo)}
                         </span>
                         {extrasDe(t.extras, tipo).map((x) => (
-                          <span key={x.id} className={`pestana-extra${t.extraActiva === x.id ? ' on' : ''}${estaFuera(t, x.id) ? ' fuera' : ''}`}>
+                          <span key={x.id} className={`pestana-extra${t.extraActiva === x.id ? ' on' : ''}${estaFuera(t, x.id) ? ' fuera' : ''}`} onPointerDown={(e) => bajarPestana(e, t, x.id, tituloPestana(tipo, x.n), tipo, x.ptyId)}>
                             <button role="tab" aria-selected={t.extraActiva === x.id} className={t.extraActiva === x.id ? 'on' : ''} onClick={() => onPestanas?.(t.id, { t: 'activar', id: x.id })} title={estaFuera(t, x.id) ? `${tituloPestana(tipo, x.n)} está en otra ventana` : `${nombre} duplicado ${x.n}`}>
                               {icono} {tituloPestana(tipo, x.n)}
                             </button>
@@ -593,6 +637,13 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
           </span>
         </div>
       )}
+      {avisoSacar &&
+        createPortal(
+          <div className="pestana-fantasma" style={{ left: avisoSacar.x, top: avisoSacar.y }}>
+            <IconoVentana /> Soltar para abrir «{avisoSacar.nombre}» en una ventana nueva
+          </div>,
+          document.body
+        )}
       {menuDup &&
         origenDup &&
         onPestanas &&

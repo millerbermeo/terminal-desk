@@ -15,6 +15,7 @@ Cada celda de la rejilla que pertenece a un proyecto tiene un selector **Termina
 - El menú ✦ de un proyecto ofrece **«Asistente integrado»** (celda que arranca en la vista del asistente) además de Claude, Codex y Gemini, que siguen abriendo su CLI dentro de la terminal.
 - Las confirmaciones de todas las celdas van a un almacén global (`agente/solicitudes.ts`). Cada chat atiende las suyas dentro de la conversación (`SolicitudesChat`); las que piden la contraseña del equipo (`sudo`, credenciales) las pinta `ContrasenaGlobal` encima de cualquier pantalla.
 - Cerrar la celda con el Asistente trabajando pide confirmación y, si se cierra, cancela la ejecución. Al separar la celda a otra ventana viaja también su conversación (`PayloadVentana.terminales[].sesiones`); con el Asistente trabajando no se separa.
+- **Sacar a otra ventana arrastrando**: la cabecera de la celda (o una de sus pestañas Terminal / Asistente / Archivos, también duplicadas) se arrastra fuera de su sitio; aparece «Soltar para abrir…» y al soltar se abre la ventana. La cabecera soltada sobre otra celda las intercambia; volver a la cabecera cancela.
 - Al abrir un grupo (▶) siguen creándose terminales; el asistente se activa por celda.
 - El asistente integrado usa la suscripción de Claude Code (`claude -p`, por defecto) o la clave de API de Anthropic (núcleo propio); ver `CLAUDE.md`.
 
