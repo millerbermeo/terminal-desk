@@ -393,10 +393,11 @@ try {
 
   // ───────── quitar un proyecto (último: cambia la lista)
   fijarRespuesta('permitir')
+  const lateral = () => ev(`(() => { const a = document.querySelector('aside'); const n = (s) => [...a.querySelectorAll(s)].map((e) => e.textContent.trim()); return { locales: n('.fila-proyecto .item-nombre'), pendientes: n('.item-pendiente'), sinEnlazar: Number(a.querySelector('.insignia[title*="sin enlazar"]')?.textContent ?? 0) } })()`)
+  const antes = await lateral()
   const quitado = await mcp.tool('proyecto_quitar', { proyecto_id: idBlog })
-  // Sale de los proyectos de este equipo; sigue en la cuenta, así que pasa a «En tu cuenta» para enlazar su carpeta (no tiene repo).
-  const lateral = () => ev(`(() => { const a = document.querySelector('aside'); const n = (s) => [...a.querySelectorAll(s)].map((e) => e.textContent.trim()); return { locales: n('.fila-proyecto .item-nombre'), pendientes: n('.item-pendiente') } })()`)
-  const enCuenta = await hasta(async () => { const l = await lateral(); return !l.locales.includes('Blog') && l.pendientes.some((t) => /Blog/.test(t) && /enlazar/.test(t)) }, 8000)
+  // Sale de los proyectos de este equipo; sigue en la cuenta, así que la insignia de «Configurar proyectos» lo cuenta como sin enlazar (la barra lateral ya no lo lista).
+  const enCuenta = await hasta(async () => { const l = await lateral(); return !l.locales.includes('Blog') && l.pendientes.length === 0 && l.sinEnlazar === antes.sinEnlazar + 1 }, 8000)
   const quedan = (await mcp.json('odesk_proyectos')).proyectos.map((p) => p.nombre)
   paso('proyecto_quitar (permitido) lo suelta de este equipo y la interfaz se actualiza', !quitado.error && enCuenta && !quedan.includes('Blog') && existsSync(blog), `${quitado.texto} · ${JSON.stringify(await lateral())}`)
 } catch (e) {
