@@ -88,6 +88,8 @@ export interface PendienteClonar {
   /** Remoto del proyecto tal como lo registró el equipo que lo creó; vacío si no tiene (solo se puede enlazar una carpeta, no clonar). */
   repo: string
   grupoId?: string
+  /** Proyecto de una app móvil (para el filtro de móviles). */
+  movil?: boolean
 }
 
 export interface OperacionesEquipos {

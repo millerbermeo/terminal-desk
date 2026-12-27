@@ -155,6 +155,9 @@ export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorP
   const [menu, setMenu] = useState<MenuIA | null>(null)
   const [compacta, forzada, alternarCompacta] = useBarraCompacta()
   const [filtro, setFiltro] = useState('')
+  const [soloMovilesPedido, setSoloMoviles] = useState(false)
+  // En la barra compacta el botón del filtro no se ve: no se aplica, para no esconder proyectos sin que se sepa por qué.
+  const soloMoviles = soloMovilesPedido && !compacta
   const pie = useRef<HTMLElement>(null)
   // grupos de navegación plegados (se recuerda): deja más sitio a la lista de proyectos; el grupo de la vista abierta nunca se oculta
   const [navCerrados, setNavCerrados] = useState<Set<string>>(() => {
@@ -214,12 +217,15 @@ export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorP
     })
 
   const q = filtro.trim().toLowerCase()
+  const filtrando = !!q || soloMoviles
+  const sinMoviles = soloMoviles && !vacia && !datos.proyectos.some((p) => p.movil) && !faltan.some((p) => p.movil)
   const seccion = (id: string, nombre: string, todos: Proyecto[], faltan: PendienteClonar[] = []) => {
-    const proyectos = q ? todos.filter((p) => p.nombre.toLowerCase().includes(q)) : todos
-    const sinCarpeta = q ? faltan.filter((p) => p.nombre.toLowerCase().includes(q)) : faltan
-    if (q && proyectos.length === 0 && sinCarpeta.length === 0) return null
+    const pasa = (p: { nombre: string; movil?: boolean }): boolean => (!q || p.nombre.toLowerCase().includes(q)) && (!soloMoviles || p.movil === true)
+    const proyectos = filtrando ? todos.filter(pasa) : todos
+    const sinCarpeta = filtrando ? faltan.filter(pasa) : faltan
+    if (filtrando && proyectos.length === 0 && sinCarpeta.length === 0) return null
     return (
-    <section key={id} className={cerrados.has(id) && !q ? 'cerrada' : ''}>
+    <section key={id} className={cerrados.has(id) && !filtrando ? 'cerrada' : ''}>
       <div className="seccion-cab">
         <button className="seccion-toggle" onClick={() => alternar(id)} aria-expanded={!cerrados.has(id)}>
           <span className="chevron"><IconoChevron /></span>
@@ -347,7 +353,7 @@ export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorP
           <IconoMas />
         </button>
       </div>
-      <div className="buscar">
+      <div className="buscar con-filtro">
         <IconoBuscar />
         <input
           type="search"
@@ -358,12 +364,23 @@ export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorP
           aria-label="Filtrar proyectos"
           spellCheck={false}
         />
+        <button
+          type="button"
+          className="icono filtro-movil"
+          aria-pressed={soloMovilesPedido}
+          aria-label="Ver solo los proyectos móviles"
+          title={soloMovilesPedido ? 'Viendo solo los proyectos móviles: clic para verlos todos' : 'Ver solo los proyectos móviles (se marcan en Configurar proyectos)'}
+          onClick={() => setSoloMoviles((v) => !v)}
+        >
+          <IconoCelular />
+        </button>
       </div>
       <nav className="lista">
         {grupos.map((g) =>
           seccion(g.id, g.nombre, g.proyectos, faltan.filter((p) => p.grupoId === g.id))
         )}
         {(sinGrupo.length > 0 || faltanSinGrupo.length > 0) && seccion('__sin-grupo__', 'Sin grupo', sinGrupo, faltanSinGrupo)}
+        {sinMoviles && <div className="item-vacio">Ningún proyecto está marcado como móvil. Márcalo en «Configurar proyectos».</div>}
         {vacia && (
           <div className="item-vacio">
             Ningún proyecto en este equipo.

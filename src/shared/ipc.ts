@@ -71,6 +71,7 @@ export const Canales = {
   proyectosCambiarCarpeta: 'proyectos:cambiar-carpeta',
   proyectosMoverGrupo: 'proyectos:mover-grupo',
   proyectosRenombrar: 'proyectos:renombrar',
+  proyectosFijarMovil: 'proyectos:fijar-movil',
   grupoEliminar: 'grupo:eliminar',
   proyectosCambiarModo: 'proyectos:cambiar-modo',
   terminalCrear: 'terminal:crear',
@@ -266,6 +267,8 @@ export interface HistorialTerminal {
 export interface NuevoProyecto {
   nombre: string
   ruta: string // absoluta, relativa al home, o con ~
+  /** Es una app móvil (por defecto, no). */
+  movil?: boolean
 }
 
 export interface SolicitudAgregar {
@@ -713,6 +716,8 @@ export interface ApiCentro {
     moverAGrupo(id: string, grupoId: string | null): Promise<DatosProyectos>
     /** Cambia el nombre de un proyecto (no se admiten nombres repetidos). */
     renombrar(id: string, nombre: string): Promise<DatosProyectos>
+    /** Marca (o desmarca) un proyecto como de app móvil. */
+    fijarMovil(id: string, movil: boolean): Promise<DatosProyectos>
     eliminarGrupo(id: string): Promise<DatosProyectos>
     /**
      * Pasa un grupo (o los proyectos «sin grupo», `grupoId = null`) a local (siguen en la cuenta con el id de este equipo y solo

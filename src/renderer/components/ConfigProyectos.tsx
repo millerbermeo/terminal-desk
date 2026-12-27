@@ -5,7 +5,7 @@ import type { PendienteClonar } from '@shared/equipos'
 import { proyectosConNombreRepetido, type DatosProyectos } from '@shared/modelos'
 import type { GestorPendientes } from '../github/usePendientes'
 import { EstadoVacio } from './EstadoVacio'
-import { IconoBasura, IconoBuscar, IconoCarpeta, IconoCerrar, IconoChevron, IconoCheck, IconoCopiar, IconoLapiz, IconoMas } from './Iconos'
+import { IconoBasura, IconoBuscar, IconoCarpeta, IconoCelular, IconoCerrar, IconoChevron, IconoCheck, IconoCopiar, IconoLapiz, IconoMas } from './Iconos'
 import { ModalAgregar } from './ModalAgregar'
 import { ModalEliminarGrupo } from './ModalEliminarGrupo'
 import { pendienteCoincide, ProyectosSinEnlazar } from './ProyectosSinEnlazar'
@@ -31,6 +31,7 @@ export function ConfigProyectos({ datos, onDatos, pendientes, gestor, verSinEnla
   const [cambiando, setCambiando] = useState<string | null>(null)
   const [editando, setEditando] = useState<{ id: string; nombre: string } | null>(null)
   const [filtro, setFiltro] = useState('')
+  const [soloMoviles, setSoloMoviles] = useState(false)
   const [plegados, setPlegados] = useState<Set<string>>(new Set())
   const [copiado, setCopiado] = useState<string | null>(null)
   const [cambiandoModo, setCambiandoModo] = useState<string | null>(null)
@@ -116,7 +117,10 @@ export function ConfigProyectos({ datos, onDatos, pendientes, gestor, verSinEnla
 
   const sinGrupo = datos.proyectos.filter((p) => !p.grupo || !datos.grupos.some((g) => g.id === p.grupo))
   const q = filtro.trim().toLowerCase()
-  const coincide = (p: (typeof datos.proyectos)[number]): boolean => !q || p.nombre.toLowerCase().includes(q) || p.ruta.toLowerCase().includes(q)
+  const filtrando = !!q || soloMoviles
+  const coincide = (p: (typeof datos.proyectos)[number]): boolean => (!q || p.nombre.toLowerCase().includes(q) || p.ruta.toLowerCase().includes(q)) && (!soloMoviles || p.movil === true)
+  /** Los de la cuenta sin carpeta aquí también pasan por el filtro de móviles. */
+  const pendientesVisibles = soloMoviles ? pendientes.filter((p) => p.movil) : pendientes
 
   const alternar = (clave: string): void =>
     setPlegados((s) => {
@@ -137,9 +141,9 @@ export function ConfigProyectos({ datos, onDatos, pendientes, gestor, verSinEnla
 
   const lista = (grupoId: string | undefined, nombre: string, todos: typeof datos.proyectos) => {
     const proyectos = todos.filter(coincide)
-    if (q && proyectos.length === 0) return null
+    if (filtrando && proyectos.length === 0) return null
     const clave = grupoId ?? 'sin-grupo'
-    const abierto = q ? true : !plegados.has(clave)
+    const abierto = filtrando ? true : !plegados.has(clave)
     const h = matiz(nombre)
     const grupo = grupoId ? datos.grupos.find((g) => g.id === grupoId) : undefined
     const modo: 'local' | 'remoto' | 'mixto' | undefined = grupo?.local
@@ -228,6 +232,7 @@ export function ConfigProyectos({ datos, onDatos, pendientes, gestor, verSinEnla
                       <div className="pj-chips">
                         {repetidos.has(p.id) && !edit && <span className="chip chip-repetido" title="Otro proyecto tiene este mismo nombre: edítalo para distinguirlos">nombre repetido</span>}
                         {p.local && <span className="chip" title="En tu cuenta, pero solo visible en este equipo">local</span>}
+                        {p.movil && <span className="chip" title="Proyecto de una app móvil">móvil</span>}
                       </div>
                     </div>
                     {edit ? (
@@ -263,6 +268,17 @@ export function ConfigProyectos({ datos, onDatos, pendientes, gestor, verSinEnla
                     >
                       {cambiando === p.id ? <span className="spinner" /> : <IconoCarpeta />} Cambiar carpeta
                     </button>
+                    <label className="pj-mover" title="¿Este proyecto es una app móvil? Sirve para filtrar los proyectos móviles">
+                      <select
+                        value={p.movil ? 'si' : 'no'}
+                        aria-label={`¿«${p.nombre}» es una app móvil?`}
+                        onChange={(e) => void window.api.proyectos.fijarMovil(p.id, e.target.value === 'si').then(onDatos).catch((err) => setMensajes((m) => ({ ...m, [p.id]: { tipo: 'error', texto: mensajeDe(err) } })))}
+                      >
+                        <option value="no">Móvil: no</option>
+                        <option value="si">Móvil: sí</option>
+                      </select>
+                      <IconoChevron />
+                    </label>
                     <label className="pj-mover" title="Mover a otro grupo">
                       <select
                         value={grupoId ?? ''}
@@ -294,7 +310,7 @@ export function ConfigProyectos({ datos, onDatos, pendientes, gestor, verSinEnla
   }
 
   const total = datos.proyectos.length
-  const hayResultados = !q || datos.proyectos.some(coincide) || pendientes.some((p) => pendienteCoincide(p, q))
+  const hayResultados = !filtrando || datos.proyectos.some(coincide) || pendientesVisibles.some((p) => pendienteCoincide(p, q))
 
   return (
     <div className="config pj">
@@ -316,6 +332,14 @@ export function ConfigProyectos({ datos, onDatos, pendientes, gestor, verSinEnla
               </button>
             )}
           </label>
+          <button
+            className="pj-btn pj-filtro"
+            aria-pressed={soloMoviles}
+            title={soloMoviles ? 'Viendo solo los proyectos móviles: clic para verlos todos' : 'Ver solo los proyectos marcados como móvil'}
+            onClick={() => setSoloMoviles((v) => !v)}
+          >
+            <IconoCelular /> Solo móviles
+          </button>
           {datos.grupos.length > 0 && (
             <button className="pj-btn" onClick={() => setPlegados(plegados.size ? new Set() : new Set([...datos.grupos.map((g) => g.id), 'sin-grupo']))}>
               {plegados.size ? 'Expandir todo' : 'Contraer todo'}
@@ -327,10 +351,10 @@ export function ConfigProyectos({ datos, onDatos, pendientes, gestor, verSinEnla
         </div>
       </div>
 
-      {!hayResultados && <EstadoVacio icono={<IconoBuscar />} titulo="Sin resultados" texto={`Ningún proyecto coincide con «${filtro}».`} />}
+      {!hayResultados && <EstadoVacio icono={<IconoBuscar />} titulo="Sin resultados" texto={!q ? 'Ningún proyecto está marcado como móvil. Cámbialo en su tarjeta: «Móvil: sí».' : `Ningún proyecto${soloMoviles ? ' móvil' : ''} coincide con «${filtro}».`} />}
       <ProyectosSinEnlazar
         grupos={datos.grupos}
-        pendientes={pendientes}
+        pendientes={pendientesVisibles}
         gestor={gestor}
         filtro={q}
         verEnBarra={verSinEnlazar}

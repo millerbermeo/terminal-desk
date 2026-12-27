@@ -49,7 +49,7 @@ import { Boveda } from './servidor/boveda'
 import { seccionesSecretas } from './servidor/secretos'
 import { pasadaUnica } from './servidor/pasadas'
 import { FuenteArchivos, FuenteTareas, SincronizadorCuenta } from './servidor/sync-cuenta'
-import { DIR, MIGRACION_DATOS, rutasLocales, agregarProyectos, carpetaDeProyecto, cambiarCarpetaProyecto, cambiarModo, enlazarCarpetaExistente, fijarEquipoActual, migrarProyectosLocales, crearGrupo, eliminarGrupo, eliminarProyecto, moverProyectoAGrupo, renombrarGrupo, renombrarProyecto, leerProyectos, proyectosSinCarpeta, sugerirRutas, validarRuta } from './proyectos'
+import { DIR, MIGRACION_DATOS, rutasLocales, agregarProyectos, carpetaDeProyecto, cambiarCarpetaProyecto, cambiarModo, enlazarCarpetaExistente, fijarEquipoActual, migrarProyectosLocales, crearGrupo, eliminarGrupo, eliminarProyecto, moverProyectoAGrupo, renombrarGrupo, renombrarProyecto, fijarMovilProyecto, leerProyectos, proyectosSinCarpeta, sugerirRutas, validarRuta } from './proyectos'
 import { configurarMcpTareas } from './core/tareas/mcp-config'
 import { ejecutarOperacionGit } from './core/git/operaciones'
 import { appendFile, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -1429,6 +1429,7 @@ function registrarIpc(): void {
   ipcMain.handle(Canales.proyectosEliminar, (_e, id: string) => quitarProyecto(id))
   ipcMain.handle(Canales.proyectosMoverGrupo, (_e, id: string, grupoId: string | null) => moverProyectoAGrupo(String(id), grupoId ? String(grupoId) : null))
   ipcMain.handle(Canales.proyectosRenombrar, (_e, id: string, nombre: string) => renombrarProyecto(String(id), String(nombre ?? '')))
+  ipcMain.handle(Canales.proyectosFijarMovil, (_e, id: string, movil: boolean) => fijarMovilProyecto(String(id), movil === true))
   ipcMain.handle(Canales.proyectosCambiarCarpeta, (_e, id: string, ruta: string, confirmar?: boolean) => cambiarCarpeta(String(id), String(ruta ?? ''), confirmar === true))
   ipcMain.handle(Canales.grupoEliminar, (_e, id: string) => quitarGrupo(id))
   ipcMain.handle(Canales.proyectosCambiarModo, (_e, grupoId: string | null, modo: string) => cambiarModoGrupo(grupoId ? String(grupoId) : null, modo))
