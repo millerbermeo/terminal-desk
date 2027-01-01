@@ -116,6 +116,14 @@ describe('proyecto de otro grupo', () => {
     expect(eventos[0]).toMatchObject({ proyectoAjeno: 'Otro', sudo: true })
   })
 
+  it('lo detecta tras un «cd» relativo o a través de una variable', async () => {
+    for (const command of ['cd ../ && cd otro && rm -f a.ts', 'X=/p; rm -f $X/otro/a.ts', 'X=/p/otro && rm -rf "${X}"', 'cd /p; rm -rf otro', 'cp a.ts --target-directory=../otro']) {
+      const { permiso, eventos } = montar(false)
+      await permiso({ herramienta: 'Bash', entrada: { command } } as never)
+      expect(eventos[0], command).toMatchObject({ proyectoAjeno: 'Otro' })
+    }
+  })
+
   it('leerlo, o escribir en el propio, no pregunta', async () => {
     const { permiso, eventos } = montar(false)
     await permiso({ herramienta: 'Bash', entrada: { command: 'cat /p/otro/a.ts' } } as never)

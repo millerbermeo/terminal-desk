@@ -12,7 +12,7 @@ import {
   SCRIPT_ABI_LANDLOCK,
   aislaEn,
   clasificarEscritura,
-  comandoAislado,
+  comandoAislado, comandoProtegido,
   guiaAcceso,
   leerConfigGuardada,
   motivoCarpetaNoValida,
@@ -523,12 +523,12 @@ export class ServicioAcceso {
    * Lo que necesita una ejecución del Asistente: plugin del gancho, texto para el prompt de sistema y el `AccesoEjecucion` para
    * `permiso-cli.ts`. `ODESK_SIN_ACCESO=1` lo apaga (como antes de existir).
    */
-  async paraEjecucion(o: { cwd: string; extras: string[]; autonomia: string; base?: string }): Promise<{ plugin?: string; guia: string; acceso: AccesoEjecucion } | undefined> {
+  async paraEjecucion(o: { cwd: string; extras: string[]; autonomia: string; base?: string; hayAjenos?: boolean }): Promise<{ plugin?: string; guia: string; acceso: AccesoEjecucion } | undefined> {
     if (process.env.ODESK_SIN_ACCESO === '1') return undefined
     const config = await this.leer()
     const d = await this.aislamiento()
     const aisla = Boolean(d.disponible && d.ruta && aislaEn(config.aislamiento, o.autonomia))
-    const plugin = await materializarPlugin('acceso', archivosAcceso(aisla), o.base ?? join(this.dir, 'sesiones')).catch((err) => {
+    const plugin = await materializarPlugin('acceso', archivosAcceso(aisla || Boolean(o.hayAjenos)), o.base ?? join(this.dir, 'sesiones')).catch((err) => {
       console.error('No se pudo preparar el plugin de acceso:', err)
       return undefined
     })
@@ -544,8 +544,10 @@ export class ServicioAcceso {
         return { ...c, ruta: real, ...(noPermitible ? { noPermitible } : {}) }
       },
       respaldar: (ruta, herramienta) => this.respaldar(ruta, herramienta),
-      aislar: (cmd, extra = []) => {
-        if (!aisla || !d.ruta) return null
+      aislar: (cmd, extra = [], ajenos = []) => {
+        if (!d.disponible || !d.ruta) return null
+        const soloLectura = ajenos.map(resolverReal).filter((r) => existsSync(r))
+        if (!aisla) return soloLectura.length ? comandoProtegido(cmd, { bwrap: d.ruta, soloLectura, escribibles: [...proyecto, ...extra].filter((r) => existsSync(r)) }) : null
         const escribibles = [...proyecto, ...extra, ...temporales, ...this.actual().carpetas, ...CACHES_ESCRIBIBLES.map(enHome)].filter((r) => existsSync(r))
         const { carpeta, conservar } = carpetaDeSesion()
         return comandoAislado(cmd, {
@@ -554,6 +556,7 @@ export class ServicioAcceso {
           ocultarCarpetas: [...CARPETAS_SENSIBLES.map(enHome), ...(carpeta ? [carpeta] : [])].filter((r) => tipo(r) === 'carpeta'),
           ocultarArchivos: ARCHIVOS_SENSIBLES.map(enHome).filter((r) => tipo(r) === 'archivo'),
           conservar,
+          soloLectura,
           git: gitProtegido([...proyecto, ...extra, ...this.actual().carpetas]),
           entorno: entornoAislado(this.home),
           ...(d.python ? { landlock: d.python } : {})

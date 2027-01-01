@@ -11,7 +11,7 @@ import {
   SCRIPT_ABI_LANDLOCK,
   aislaEn,
   clasificarEscritura,
-  comandoAislado,
+  comandoAislado, comandoProtegido,
   guiaAcceso,
   leerConfigGuardada,
   motivoCarpetaNoValida,
@@ -135,6 +135,25 @@ describe('comandoAislado', () => {
     expect(c.endsWith(" 3</dev/null")).toBe(true)
     expect(c).toContain(`--chdir "$PWD" -- /bin/bash -c 'echo '\\''hola'\\'' && pwd'`)
   })
+
+  it.runIf(process.platform === 'linux' && spawnSync('bwrap', ['--ro-bind', '/', '/', '--dev-bind', '/dev', '/dev', '--proc', '/proc', '--', '/bin/true']).status === 0)(
+    'proyecto de otro grupo: no se escribe ni con la ruta calculada, con o sin aislamiento',
+    async () => {
+      const raiz = await temporal()
+      const [propio, otro] = [join(raiz, 'propio'), join(raiz, 'otro')]
+      for (const d of [propio, otro, join(otro, '.git')]) await mkdir(d, { recursive: true })
+      const cmd = 'n=tro; echo x > "$(dirname "$PWD")/o$n/a"; echo x > ../o$n/.git/b; echo y > propio.txt'
+      const protegido = comandoProtegido(cmd, { bwrap: 'bwrap', soloLectura: [otro], escribibles: [propio] })
+      const aislado = comandoAislado(cmd, { bwrap: 'bwrap', escribibles: [raiz], soloLectura: [otro], ocultarCarpetas: [], ocultarArchivos: [], git: { carpetas: [join(otro, '.git')], soloLectura: [] } })
+      for (const c of [protegido, aislado]) {
+        const r = spawnSync('bash', ['-c', c], { cwd: propio, encoding: 'utf8', env: { ...process.env, PWD: propio } })
+        expect(r.status, r.stderr).toBe(0)
+        expect(existsSync(join(otro, 'a'))).toBe(false)
+        expect(existsSync(join(otro, '.git', 'b'))).toBe(false)
+        expect(await readFile(join(propio, 'propio.txt'), 'utf8')).toBe('y\n')
+      }
+    }
+  )
 
   it('los sockets de «conservar» se vuelven a montar tras tapar su carpeta; fuera de una tapada no hace falta', () => {
     const c = comandoAislado('true', { bwrap: 'bwrap', escribibles: [], ocultarCarpetas: ['/run/user/1000'], ocultarArchivos: [], conservar: ['/run/user/1000/gcr/ssh', '/tmp/ssh-x/agent.1'] })
@@ -547,4 +566,20 @@ describe('permiso del CLI con «Acceso al equipo»', () => {
     const m = montar('preguntar', 'proyecto')
     expect(await m.permiso({ herramienta: 'Bash', entrada: { command: 'ls -la' } })).toEqual({ permitir: true, entrada: { command: 'AISLADO(ls -la)' } })
   })
+})
+
+describe('ServicioAcceso con proyectos de otro grupo', () => {
+  it.runIf(process.platform === 'linux' && spawnSync('bwrap', ['--ro-bind', '/', '/', '--', '/bin/true']).status === 0)(
+    'sin aislamiento pedido, el gancho cubre Bash y el ajeno queda de solo lectura',
+    async () => {
+      const raiz = await temporal()
+      const [proyecto, otro] = [join(raiz, 'proyecto'), join(raiz, 'otro')]
+      for (const d of [proyecto, otro]) await mkdir(d, { recursive: true })
+      const s = new ServicioAcceso({ dir: join(raiz, 'datos'), home: join(raiz, 'home') })
+      const e = (await s.paraEjecucion({ cwd: proyecto, extras: [], autonomia: 'preguntar', base: join(raiz, 'sesiones'), hayAjenos: true }))!
+      expect(await readFile(join(e.plugin!, 'hooks', 'hooks.json'), 'utf8')).toContain('"Bash"')
+      expect(e.acceso.aislar('true', [], [otro])).toContain(`'--ro-bind-try' '${otro}' '${otro}'`)
+      expect(e.acceso.aislar('true', [], [])).toBeNull()
+    }
+  )
 })

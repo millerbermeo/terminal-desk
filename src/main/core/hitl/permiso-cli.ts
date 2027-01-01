@@ -81,15 +81,38 @@ function duenoAjeno(ruta: string, ajenos: NonNullable<DepsPermisoCli['ajenos']>)
   return mejor
 }
 
-/** Proyectos de otro grupo que nombra un comando (ruta absoluta, `~`, `$HOME` o relativa a `cwd`). Es una revisión del texto, no una caja. */
+/**
+ * Proyectos de otro grupo que nombra un comando: rutas absolutas, `~`, variables asignadas en el mismo comando o del entorno, y rutas
+ * relativas a la carpeta en la que deja cada `cd`. Es una revisión del texto (pregunta antes de ejecutar), no una caja: lo que de verdad
+ * impide escribir es el montaje de solo lectura (`acceso.aislar`), que solo hay en Linux.
+ */
 function ajenosEnComando(comando: string, cwd: string, ajenos: NonNullable<DepsPermisoCli['ajenos']>): ProyectoAjeno[] {
   const casa = homedir()
   const vistos = new Map<string, ProyectoAjeno>()
   const apuntar = (p: ProyectoAjeno | null): void => void (p && vistos.set(p.ruta, p))
-  const texto = comando.replace(/\$\{HOME\}|\$HOME\b/g, casa).replace(/(^|[\s='"])~(?=\/|$)/g, `$1${casa}`)
-  // Rutas con espacios, entre comillas.
-  for (const p of ajenos.proyectos) if (texto.includes(p.ruta + '/') || new RegExp(`${p.ruta.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`).test(texto)) apuntar(duenoAjeno(p.ruta, ajenos))
-  for (const t of texto.split(/[\s'"`;&|()<>=]+/)) if (t.includes('/') || t === '..') apuntar(duenoAjeno(resolve(cwd, t), ajenos))
+  const variables = new Map([['HOME', casa]])
+  let actual = cwd
+  const expandir = (t: string): string =>
+    t
+      .replace(/\$\(pwd\)|`pwd`/g, () => actual)
+      .replace(/\$\{(\w+)\}|\$(\w+)/g, (todo, a: string | undefined, b: string | undefined) => {
+        const n = (a ?? b)!
+        return n === 'PWD' ? actual : (variables.get(n) ?? process.env[n] ?? todo)
+      })
+      .replace(/(^|[\s='"])~(?=\/|$)/g, (_t, antes: string) => antes + casa)
+  for (const tramo of comando.replace(/\$\(pwd\)|`pwd`/g, '$PWD').split(/&&|\|\||[;|&\n()]/)) {
+    const palabras = tramo.split(/[\s'"`<>]+/).filter(Boolean)
+    for (const palabra of palabras) {
+      const asignada = /^(\w+)=(.*)$/.exec(palabra)
+      const t = expandir(asignada ? asignada[2]! : palabra.replace(/^--?[\w-]+=/, ''))
+      if (asignada) variables.set(asignada[1]!, t)
+      if (t) apuntar(duenoAjeno(resolve(actual, t), ajenos))
+    }
+    // Rutas con espacios, entre comillas.
+    const texto = expandir(tramo)
+    for (const p of ajenos.proyectos) if (new RegExp(`${p.ruta.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`).test(texto)) apuntar(duenoAjeno(p.ruta, ajenos))
+    if (palabras[0] === 'cd' || palabras[0] === 'pushd') actual = resolve(actual, expandir(palabras.slice(1).find((x) => !x.startsWith('-')) ?? casa))
+  }
   return [...vistos.values()]
 }
 
@@ -382,7 +405,8 @@ export function crearPermisoCli(d: DepsPermisoCli): (p: PeticionPermiso) => Prom
     if (!r.permitir || p.herramienta !== 'Bash' || usaSudo(texto(p.entrada.command))) return r
     const entrada = r.entrada ?? p.entrada
     const cmd = texto(entrada.command)
-    const aislado = cmd ? acceso.aislar(cmd, [...puerta.abiertos]) : null
+    const cerrados = d.ajenos?.proyectos.map((x) => rutaReal(x.ruta)).filter((x) => !puerta.abiertos.has(x))
+    const aislado = cmd ? acceso.aislar(cmd, [...puerta.abiertos], cerrados) : null
     return aislado ? { permitir: true, entrada: { ...entrada, command: aislado } } : r
   }
 }

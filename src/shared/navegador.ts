@@ -300,6 +300,26 @@ export function esDireccionLocal(host: string): boolean {
 }
 
 /**
+ * ¿Se puede aceptar el certificado autofirmado de `host`? Además de parecer local, tiene que RESOLVER solo a direcciones locales: un
+ * nombre de una palabra puede acabar fuera por un dominio de búsqueda del DNS. Autocontenida: `navegador-ajuste.ts` copia su texto.
+ */
+export async function certificadoAceptable(
+  host: string,
+  esLocal: (h: string) => boolean,
+  buscar: (h: string) => Promise<readonly { address: string }[]>
+): Promise<boolean> {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '')
+  if (!h || !esLocal(h)) return false
+  if (h === 'localhost' || h.endsWith('.localhost')) return true
+  try {
+    const ips = await buscar(h)
+    return ips.length > 0 && ips.every((ip) => esLocal(ip.address))
+  } catch {
+    return false
+  }
+}
+
+/**
  * Convierte lo que escribe el usuario en una URL http(s) válida:
  * `3000` y `:3000/api` → localhost; `localhost:5173` → http; `ejemplo.com` → https. Solo http y https.
  */

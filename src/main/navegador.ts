@@ -1,3 +1,4 @@
+import { lookup } from 'node:dns/promises'
 import { app, BrowserWindow, clipboard, Menu, screen, session, shell, WebContentsView, type DownloadItem, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -11,6 +12,7 @@ import {
   moverEnLista,
   nombreDescarga,
   normalizarUrl,
+  certificadoAceptable,
   esDireccionLocal,
   guionPaginaError,
   siguienteZoom,
@@ -198,10 +200,8 @@ export class GestorNavegador {
       } catch {
         /* url ilegible: se rechaza */
       }
-      if (host && esDireccionLocal(host)) {
-        evento.preventDefault()
-        respuesta(true)
-      } else respuesta(false)
+      evento.preventDefault()
+      void certificadoAceptable(host, esDireccionLocal, (h) => lookup(h, { all: true })).then(respuesta)
     })
   }
 

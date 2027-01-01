@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { esDireccionLocal } from '../../../shared/navegador'
+import { certificadoAceptable, esDireccionLocal } from '../../../shared/navegador'
 import { DIR } from '../../proyectos'
 import { dirNavegadorSesion } from './navegador-sesion'
 
@@ -24,13 +24,15 @@ const { join } = require('node:path')
 const FIN_TURNO = join(__dirname, 'fin-turno')
 const CADA_MS = 500
 const esDireccionLocal = ${esDireccionLocal.toString()}
+const certificadoAceptable = ${certificadoAceptable.toString()}
+const { lookup } = require('node:dns/promises')
 
 async function aceptarCertificadosLocales(page) {
   const cdp = await page.context().newCDPSession(page)
-  cdp.on('Security.certificateError', ({ eventId, requestURL }) => {
+  cdp.on('Security.certificateError', async ({ eventId, requestURL }) => {
     let local = false
     try {
-      local = esDireccionLocal(new URL(requestURL).hostname)
+      local = await certificadoAceptable(new URL(requestURL).hostname, esDireccionLocal, (h) => lookup(h, { all: true }))
     } catch { /* url ilegible: se rechaza */ }
     cdp.send('Security.handleCertificateError', { eventId, action: local ? 'continue' : 'cancel' }).catch(() => undefined)
   })

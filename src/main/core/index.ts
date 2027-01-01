@@ -752,7 +752,7 @@ export class Nucleo {
         // Los de otro grupo: se pueden modificar, confirmando con la contraseña del equipo (`permiso-cli.ts`).
         const ajenos = await carpetasAjenas(proyecto?.id)
         // Hasta dónde llega fuera del proyecto: gancho de escrituras, respaldos y Bash aislado (`main/acceso-equipo.ts`).
-        const acceso = await this.acceso?.paraEjecucion({ cwd, extras: [...extras, ...(carpeta ? [carpeta] : [])], autonomia }).catch((err) => {
+        const acceso = await this.acceso?.paraEjecucion({ cwd, extras: [...extras, ...(carpeta ? [carpeta] : [])], autonomia, hayAjenos: ajenos.length > 0 }).catch((err) => {
           console.error('Acceso al equipo no disponible en esta ejecución:', err)
           return undefined
         })

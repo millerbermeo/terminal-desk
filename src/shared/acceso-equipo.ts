@@ -83,8 +83,11 @@ export interface AccesoEjecucion {
   clasificar(ruta: string): Promise<{ clase: ClaseEscritura; ruta: string; motivo?: string; noPermitible?: string }>
   respaldar(ruta: string, herramienta: string): Promise<void>
   /** Comando envuelto para correr aislado, o null si esta ejecución no aísla. */
-  /** `extra`: proyectos de otro grupo que la persona autorizó a modificar en esta ejecución. */
-  aislar(comando: string, extra?: readonly string[]): string | null
+  /**
+   * `extra`: proyectos de otro grupo que la persona autorizó a modificar en esta ejecución; `ajenos`: los demás, de solo lectura
+   * (también sin aislamiento, donde haya bubblewrap).
+   */
+  aislar(comando: string, extra?: readonly string[], ajenos?: readonly string[]): string | null
 }
 
 /** Carpetas de HOME con credenciales o datos privados: no se escriben, y dentro del aislamiento se ven vacías. */
@@ -281,6 +284,8 @@ export interface OpcionesAislamiento {
    * o `commit`, también en los que hace la propia app fuera del aislamiento.
    */
   git?: GitProtegido
+  /** Carpetas que NO se escriben aunque caigan dentro de una escribible (proyectos de otro grupo sin confirmar). */
+  soloLectura?: string[]
   /** python3 con el que se aplica Landlock (`SCRIPT_LANDLOCK`) antes de ejecutar el comando; sin él, solo bubblewrap. */
   landlock?: string
 }
@@ -347,6 +352,25 @@ const MAX_FD_VACIO = 9
  * Las escribibles que caen dentro de una carpeta oculta (un worktree en `~/.odesk-agent`) se vuelven a montar después de taparla,
  * igual que los sockets de `conservar`. Los archivos tapados se ven vacíos y de solo lectura.
  */
+/** `[opción, carpeta]` en orden de montaje: la más profunda manda y, a igualdad, la de solo lectura. */
+function montajes(escribibles: readonly string[], soloLectura: readonly string[]): [string, string][] {
+  const todos: [string, string][] = [
+    ...[...new Set(escribibles.map(normalizarRuta))].map((r): [string, string] => ['--bind', r]),
+    ...[...new Set(soloLectura.map(normalizarRuta))].map((r): [string, string] => ['--ro-bind-try', r])
+  ]
+  return todos.sort((a, b) => a[1].length - b[1].length)
+}
+
+/**
+ * Sin aislamiento pedido: todo se escribe como siempre salvo `soloLectura` (lo hace valer el núcleo, no una revisión del texto).
+ * `escribibles`: las carpetas propias que caigan dentro de una de esas.
+ */
+export function comandoProtegido(comando: string, o: { bwrap: string; soloLectura: readonly string[]; escribibles: readonly string[] }): string {
+  const args = ['--bind', '/', '/', '--dev-bind', '/dev', '/dev', '--proc', '/proc']
+  for (const [opcion, r] of montajes(o.escribibles, o.soloLectura)) args.push(opcion, r, r)
+  return `${citarShell(o.bwrap)} ${args.map(citarShell).join(' ')} --chdir "$PWD" -- /bin/bash -c ${citarShell(comando)}`
+}
+
 export function comandoAislado(comando: string, o: OpcionesAislamiento): string {
   const ordenar = (xs: string[]): string[] => [...new Set(xs.map(normalizarRuta))].sort((a, b) => a.length - b.length)
   const ocultas = ordenar(o.ocultarCarpetas)
@@ -354,7 +378,10 @@ export function comandoAislado(comando: string, o: OpcionesAislamiento): string 
   const tapada = (r: string): boolean => ocultas.some((h) => dentroDe(r, h))
   // `/dev` del equipo (USB para adb, /dev/kvm, GPU) pero `/dev/shm` propio: si no, se podía escribir ahí como en /tmp.
   const args: string[] = ['--ro-bind', '/', '/', '--dev-bind', '/dev', '/dev', '--tmpfs', '/dev/shm', '--proc', '/proc']
-  for (const e of escribibles) if (!tapada(e)) args.push('--bind', e, e)
+  const monta = montajes(o.escribibles, o.soloLectura ?? [])
+  for (const [opcion, r] of monta) if (!tapada(r)) args.push(opcion, r, r)
+  // El `.git` de un repositorio protegido no se vuelve a abrir.
+  const protegida = (r: string): boolean => monta.filter(([, m]) => dentroDe(r, m)).at(-1)?.[0] === '--ro-bind-try'
   // Siempre tapadas, aunque estén dentro de una escribible (un proyecto en HOME no destapa ~/.ssh).
   for (const h of ocultas) args.push('--tmpfs', h)
   const vacios: number[] = []
@@ -370,7 +397,7 @@ export function comandoAislado(comando: string, o: OpcionesAislamiento): string 
   for (const e of escribibles) if (tapada(e)) args.push('--bind', e, e)
   for (const c of ordenar(o.conservar ?? [])) if (tapada(c)) args.push('--bind', c, c)
   // `-try`: si desaparece entre que se mira y se lanza, no falla el comando.
-  for (const c of ordenar(o.git?.carpetas ?? [])) args.push('--bind-try', c, c)
+  for (const c of ordenar(o.git?.carpetas ?? []).filter((r) => !protegida(r))) args.push('--bind-try', c, c)
   for (const c of ordenar(o.git?.soloLectura ?? [])) args.push('--ro-bind-try', c, c)
   for (const [k, v] of Object.entries(o.entorno ?? {})) args.push('--setenv', k, v)
   args.push('--setenv', 'ODESK_AISLADO', '1')

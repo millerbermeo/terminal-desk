@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { brotliCompressSync, gzipSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { analizarCurl, analizarJson, dividirComando, formatearTamano, generarCurl, par, peticionVacia, resolverPeticion, sustituirVariables, variablesDe, variablesSinResolver, type PeticionApi } from '@shared/api'
-import { esDireccionLocal, normalizarUrl } from '@shared/navegador'
+import { certificadoAceptable, esDireccionLocal, normalizarUrl } from '@shared/navegador'
 import { AlmacenJson } from '../src/main/core/memory/almacen'
 import { cabecerasAlRedirigir, clasificarCuerpo, ejecutarPeticion, MAX_BYTES } from '../src/main/api/cliente'
 import { ejecutarOperacionApi } from '../src/main/api/operaciones'
@@ -429,5 +429,18 @@ describe('ServicioApi', () => {
     await expect(ejecutarOperacionApi(s, 'borrarTodo', {})).rejects.toThrow(/desconocida/)
     await expect(ejecutarOperacionApi(s, '__proto__', {})).rejects.toThrow(/desconocida/)
     expect(await ejecutarOperacionApi(s, 'datos', {})).toMatchObject({ colecciones: [] })
+  })
+})
+
+describe('certificados autofirmados', () => {
+  const ver = (host: string, ...ips: string[]) => certificadoAceptable(host, esDireccionLocal, async () => ips.map((address) => ({ address })))
+  it('un nombre solo vale si resuelve únicamente a la red local', async () => {
+    expect(await ver('servidor', '192.168.1.5')).toBe(true)
+    expect(await ver('servidor', '203.0.113.7')).toBe(false)
+    expect(await ver('servidor', '10.0.0.2', '203.0.113.7')).toBe(false)
+    expect(await ver('[::1]', '::1')).toBe(true)
+    expect(await ver('app.localhost')).toBe(true)
+    expect(await ver('ejemplo.com', '127.0.0.1')).toBe(false)
+    expect(await certificadoAceptable('servidor', esDireccionLocal, async () => Promise.reject(new Error('ENOTFOUND')))).toBe(false)
   })
 })
