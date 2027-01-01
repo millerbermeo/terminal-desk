@@ -544,9 +544,9 @@ export class ServicioAcceso {
         return { ...c, ruta: real, ...(noPermitible ? { noPermitible } : {}) }
       },
       respaldar: (ruta, herramienta) => this.respaldar(ruta, herramienta),
-      aislar: (cmd) => {
+      aislar: (cmd, extra = []) => {
         if (!aisla || !d.ruta) return null
-        const escribibles = [...proyecto, ...temporales, ...this.actual().carpetas, ...CACHES_ESCRIBIBLES.map(enHome)].filter((r) => existsSync(r))
+        const escribibles = [...proyecto, ...extra, ...temporales, ...this.actual().carpetas, ...CACHES_ESCRIBIBLES.map(enHome)].filter((r) => existsSync(r))
         const { carpeta, conservar } = carpetaDeSesion()
         return comandoAislado(cmd, {
           bwrap: d.ruta,
@@ -554,7 +554,7 @@ export class ServicioAcceso {
           ocultarCarpetas: [...CARPETAS_SENSIBLES.map(enHome), ...(carpeta ? [carpeta] : [])].filter((r) => tipo(r) === 'carpeta'),
           ocultarArchivos: ARCHIVOS_SENSIBLES.map(enHome).filter((r) => tipo(r) === 'archivo'),
           conservar,
-          git: gitProtegido([...proyecto, ...this.actual().carpetas]),
+          git: gitProtegido([...proyecto, ...extra, ...this.actual().carpetas]),
           entorno: entornoAislado(this.home),
           ...(d.python ? { landlock: d.python } : {})
         })

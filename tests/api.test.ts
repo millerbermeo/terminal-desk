@@ -35,6 +35,11 @@ describe('normalizarUrl (navegador)', () => {
     expect(esDireccionLocal('172.20.1.1')).toBe(true)
     expect(esDireccionLocal('172.40.1.1')).toBe(false)
     expect(esDireccionLocal('ejemplo.com')).toBe(false)
+    expect(esDireccionLocal('10.ejemplo.com')).toBe(false)
+    expect(esDireccionLocal('192.168.ejemplo.com')).toBe(false)
+    expect(esDireccionLocal('[2606:4700::1111]')).toBe(false)
+    expect(esDireccionLocal('[fd12:3456::1]')).toBe(true)
+    expect(esDireccionLocal('192.168.1.20')).toBe(true)
   })
 })
 

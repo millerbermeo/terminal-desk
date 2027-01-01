@@ -37,7 +37,8 @@ export function useGit(proyectoId: string, activo: boolean) {
   const [tick, setTick] = useState(0)
   const solicitud = useRef(0)
 
-  const recargar = useCallback(async (): Promise<void> => {
+  /** `callado`: relectura automática por cambios en disco; no borra el error de la última operación. */
+  const recargar = useCallback(async (callado = false): Promise<void> => {
     if (!proyectoId) return
     const mia = ++solicitud.current
     setCargando(true)
@@ -45,7 +46,7 @@ export function useGit(proyectoId: string, activo: boolean) {
       const e = await git('estado', { proyectoId })
       if (mia !== solicitud.current) return
       setEstado(e)
-      setError('')
+      if (!callado) setError('')
       if (e.repo) git('identidad', { proyectoId }).then((i) => mia === solicitud.current && setIdentidad(i)).catch(() => undefined)
     } catch (err) {
       if (mia !== solicitud.current) return

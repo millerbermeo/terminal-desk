@@ -8,7 +8,7 @@ import { useChat } from '../chat/almacen'
 import { IndicadorCompilaciones } from '../compilaciones/Indicador'
 import { resumenVideosActivos, useVideos } from '../videos/almacen'
 import { IconoMartillo } from '../compilaciones/Iconos'
-import { IconoCarpeta, IconoAbrirTodas, IconoChevron, IconoChispa, IconoEngranaje, IconoApi, IconoBuscar, IconoChat, IconoGitHub, IconoCelular, IconoEscudo, IconoGlobo, IconoInicio, IconoLibro, IconoMas, IconoMonitor, IconoNota, IconoNube, IconoPanelLateral, IconoRama, IconoRayo, IconoTareas, IconoTeclado, IconoUsuario } from './Iconos'
+import { IconoCarpeta, IconoAbrirTodas, IconoCandado, IconoChevron, IconoChispa, IconoEngranaje, IconoApi, IconoBuscar, IconoChat, IconoGitHub, IconoCelular, IconoEscudo, IconoGlobo, IconoInicio, IconoLibro, IconoMas, IconoMonitor, IconoNota, IconoNube, IconoPanelLateral, IconoRama, IconoRayo, IconoTareas, IconoTeclado, IconoUsuario } from './Iconos'
 
 interface Props {
   datos: DatosProyectos
@@ -41,6 +41,8 @@ interface Props {
   /** Cuenta con la que se entró al servidor; abre su panel (contraseña, cerrar sesión). */
   email?: string
   onCuenta: () => void
+  /** Sin PIN configurado no llega y no se muestra el botón. */
+  onBloquear?: () => void
   /** Abre el modal de notas de la cuenta. */
   onNotas: () => void
   /** Proyectos de la cuenta que aún no tienen carpeta en este equipo: solo se listan aquí con `verSinEnlazar`. */
@@ -148,7 +150,7 @@ interface MenuIA {
   left: number
 }
 
-export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorProyecto, caidos, onNueva, onMulti, onAbrirCarpeta, onAgregarRuta, proveedores, onAbrirConProveedor, vista, onVista, pendientesAsistente, onAbrirAsistente, onArranque, enMarcha, serviciosActivos, email, onCuenta, onNotas, pendientes, avisosPorProyecto, verSinEnlazar, proyectosCargados, onSinEnlazar }: Props) {
+export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorProyecto, caidos, onNueva, onMulti, onAbrirCarpeta, onAgregarRuta, proveedores, onAbrirConProveedor, vista, onVista, pendientesAsistente, onAbrirAsistente, onArranque, enMarcha, serviciosActivos, email, onCuenta, onBloquear, onNotas, pendientes, avisosPorProyecto, verSinEnlazar, proyectosCargados, onSinEnlazar }: Props) {
   const chatNoLeidos = useChat().noLeidos
   const videosActivos = resumenVideosActivos(useVideos())
   const [cerrados, setCerrados] = useState<Set<string>>(new Set())
@@ -430,6 +432,12 @@ export function Sidebar({ datos, onAbrir, onAbrirGrupo, abiertos, terminalesPorP
             </div>
           </div>
         ))}
+        {onBloquear && (
+          <button className="item item-config" onClick={onBloquear} title="Bloquear Odesk Code: pide el PIN para volver (las terminales siguen abiertas)">
+            <span className="item-icono"><IconoCandado /></span>
+            <span className="txt">Bloquear</span>
+          </button>
+        )}
         <button className="cuenta-tarjeta" onClick={onCuenta} title={`Cuenta${email ? ` · ${email}` : ''}: cambiar de cuenta, contraseña o cerrar sesión`}>
           <span className="avatar" aria-hidden="true">{(email ?? '?').charAt(0).toUpperCase()}</span>
           <span className="cuenta-datos txt">

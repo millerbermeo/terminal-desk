@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { EstadoVacio } from './EstadoVacio'
 import { IconoCarpeta, IconoCerrar, IconoChispa, IconoTerminal, IconoVentana } from './Iconos'
 import { LimiteErrores } from './LimiteErrores'
-import { extrasDe, extrasSinPty, MAX_PESTANAS, puedeDuplicar, TIPOS, tipoActivo, tituloPestana, type OperacionPestana, type PestanaExtra, type TipoCelda } from '../duplicar'
+import { extrasDe, extrasSinPty, TIPOS, tipoActivo, tituloPestana, type OperacionPestana, type PestanaExtra, type TipoCelda } from '../duplicar'
 import { ChatAgente } from './ChatAgente'
 import { TerminalPanel } from './TerminalPanel'
 import { useAgente } from '../agente/useAgente'
@@ -43,7 +43,7 @@ interface Props {
   onPty?: (terminalId: string, ptyId: string) => void
   /** Cambia lo que muestra una celda (terminal o asistente). */
   onVista?: (terminalId: string, vista: 'terminal' | 'asistente' | 'archivos') => void
-  /** Duplicar / cerrar / elegir las pestañas extra de una celda (hasta 3 duplicadas por tipo, `duplicar.ts`). */
+  /** Cerrar / elegir las pestañas extra de una celda (`duplicar.ts`). */
   onPestanas?: (terminalId: string, op: OperacionPestana) => void
   /** Abrir solo esta celda en una ventana aparte (sus procesos siguen vivos). */
   onSeparar?: (terminalId: string, pos?: Punto) => void
@@ -343,27 +343,6 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [carrusel, activa])
 
-  // menú «Duplicar» de una celda: añade una pestaña de terminal, asistente o archivos
-  const [menuDup, setMenuDup] = useState<{ id: string; x: number; y: number } | null>(null)
-  useEffect(() => {
-    if (!menuDup) return
-    const cerrar = (): void => setMenuDup(null)
-    const tecla = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') cerrar()
-    }
-    window.addEventListener('mousedown', cerrar)
-    window.addEventListener('keydown', tecla)
-    window.addEventListener('blur', cerrar)
-    window.addEventListener('resize', cerrar)
-    return () => {
-      window.removeEventListener('mousedown', cerrar)
-      window.removeEventListener('keydown', tecla)
-      window.removeEventListener('blur', cerrar)
-      window.removeEventListener('resize', cerrar)
-    }
-  }, [menuDup])
-  const origenDup = menuDup ? terminales.find((t) => t.id === menuDup.id) : undefined
-
   const avisoSacar = avisoCelda ?? avisoPestana
 
   const estiloPanel = (id: string): CSSProperties => {
@@ -476,22 +455,6 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
                       </Fragment>
                     )
                   })}
-                  {onPestanas && (
-                    <button
-                      type="button"
-                      className="panel-duplicar"
-                      aria-haspopup="menu"
-                      aria-expanded={menuDup?.id === t.id}
-                      title="Duplicar: abre otra pestaña de terminal, asistente o archivos en esta celda"
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        const r = e.currentTarget.getBoundingClientRect()
-                        setMenuDup((m) => (m?.id === t.id ? null : { id: t.id, x: r.right, y: r.bottom }))
-                      }}
-                    >
-                      <span aria-hidden="true">＋</span> Duplicar
-                    </button>
-                  )}
                 </div>
               )}
               {t.suelta && t.proyectoId && t.suelta.tipo === 'asistente' && (
@@ -641,39 +604,6 @@ export function TerminalGrid({ terminales, activa, modo, reiniciarLayout, claveL
         createPortal(
           <div className="pestana-fantasma" style={{ left: avisoSacar.x, top: avisoSacar.y }}>
             <IconoVentana /> Soltar para abrir «{avisoSacar.nombre}» en una ventana nueva
-          </div>,
-          document.body
-        )}
-      {menuDup &&
-        origenDup &&
-        onPestanas &&
-        createPortal(
-          <div className="menu-ia menu-duplicar" role="menu" style={{ left: Math.max(8, Math.min(menuDup.x - 240, window.innerWidth - 250)), top: Math.min(menuDup.y + 4, window.innerHeight - 190) }} onMouseDown={(e) => e.stopPropagation()}>
-            <div className="menu-ia-tit">
-              Duplicar en «{origenDup.titulo.split(' · ')[0]}» ({3 + (origenDup.extras?.length ?? 0)}/{MAX_PESTANAS} pestañas)
-            </div>
-            {TIPOS.map((tipo) => {
-              const p = puedeDuplicar(origenDup.extras, tipo)
-              const etiqueta = tituloPestana(tipo, 1)
-              return (
-                <button
-                  key={tipo}
-                  role="menuitem"
-                  disabled={!p.ok}
-                  title={p.ok ? `Abre otra pestaña de ${etiqueta.toLowerCase()} en esta celda` : p.motivo}
-                  onClick={() => {
-                    setMenuDup(null)
-                    onPestanas(origenDup.id, { t: 'agregar', tipo })
-                  }}
-                >
-                  {tipo === 'terminal' ? <IconoTerminal /> : tipo === 'asistente' ? <IconoChispa /> : <IconoCarpeta />}
-                  <span>{etiqueta}</span>
-                  <kbd>
-                    {p.usadas}/{p.max}
-                  </kbd>
-                </button>
-              )
-            })}
           </div>,
           document.body
         )}

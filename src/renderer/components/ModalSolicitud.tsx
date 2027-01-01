@@ -93,10 +93,12 @@ function PanelSudo({ solicitud: s, pendientes, onResponder }: Props) {
             </svg>
           )}
         </div>
-        <h3 id="sudo-titulo">{estado === 'ok' ? 'Permiso concedido' : s.escritura ? 'Escribir en un archivo protegido' : s.credenciales ? 'Acceso a credenciales' : 'Se requieren permisos de administrador'}</h3>
+        <h3 id="sudo-titulo">{estado === 'ok' ? 'Permiso concedido' : s.proyectoAjeno ? 'Modificar otro proyecto' : s.escritura ? 'Escribir en un archivo protegido' : s.credenciales ? 'Acceso a credenciales' : 'Se requieren permisos de administrador'}</h3>
         <p id="sudo-desc" className="sudo-sub">
           {s.destino ? <><strong>{s.destino}</strong> · </> : null}
-          {s.escritura
+          {s.proyectoAjeno
+            ? <>¿Seguro que deseas modificar el proyecto <strong>«{s.proyectoAjeno}»</strong>? Es de otro grupo. Escribe la contraseña de este equipo para confirmarlo.</>
+            : s.escritura
             ? <>El asistente quiere cambiar un archivo protegido{s.detalle ? <> ({s.detalle})</> : null}. Escribe la contraseña de este equipo para autorizarlo.</>
             : s.credenciales
             ? <>El asistente quiere acceder a variables de entorno o credenciales{s.detalle ? <> ({s.detalle.replace(/^.*?: /, '').replace(/\. Lo que lea.*$/, '')})</> : null}. Lo que lea se envía al modelo. Escribe la contraseña de este equipo para autorizarlo.</>

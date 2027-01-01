@@ -286,16 +286,16 @@ const ESQUEMA_PELIGROSO = /^(javascript|data|file|about|chrome|vbscript|blob|vie
 /** ¿La dirección apunta a esta máquina o a la red local? (se abre con http en vez de https cuando no se indica el esquema). */
 export function esDireccionLocal(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, '')
+  // Los rangos solo valen para una IP completa: `10.ejemplo.com` es un dominio público.
+  const ip = /^(\d{1,3}\.){3}\d{1,3}$/.test(h)
   return (
     h === 'localhost' ||
     h.endsWith('.localhost') ||
     h === '::1' ||
-    /^127\./.test(h) ||
-    /^10\./.test(h) ||
-    /^192\.168\./.test(h) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(h) ||
+    (ip && /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) ||
     h === '0.0.0.0' ||
-    /^[^.]+$/.test(h) // nombres de una sola palabra (hosts de la red local, contenedores)
+    /^(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(h) || // IPv6 de red local
+    /^[^.:]+$/.test(h) // nombres de una sola palabra (hosts de la red local, contenedores); una IPv6 pública no lo es
   )
 }
 

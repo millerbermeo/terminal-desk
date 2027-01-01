@@ -16,6 +16,7 @@ export interface Solicitud {
   sudo?: boolean // pide la contraseña de administrador
   credenciales?: boolean // con `sudo`: la contraseña autoriza un acceso a credenciales/variables de entorno
   escritura?: boolean // con `credenciales`: autoriza escribir en una carpeta protegida
+  proyectoAjeno?: string // modificar un proyecto de otro grupo
   secretos?: boolean // el contenido trae posibles credenciales que irían al modelo
   sinRecordar?: boolean // se pregunta cada vez: sin «No volver a preguntar»
 }
@@ -24,7 +25,8 @@ export interface Solicitud {
  * Nota al pie del modal de contraseña: cuánto vale lo que se autoriza. Leer credenciales queda autorizado para el resto de la
  * conversación (`Nucleo.credencialesAutorizadas`, solo en memoria); escribir en algo protegido y `sudo`, solo esa vez.
  */
-export function notaContrasena(s: Pick<Solicitud, 'credenciales' | 'escritura'>): string {
+export function notaContrasena(s: Pick<Solicitud, 'credenciales' | 'escritura' | 'proyectoAjeno'>): string {
+  if (s.proyectoAjeno) return 'La contraseña solo confirma que eres tú: no se guarda ni se envía a la IA. Vale para ese proyecto hasta que el asistente termine esta respuesta.'
   if (s.escritura) return 'La contraseña solo confirma que eres tú: no se guarda ni se envía a la IA. Vale solo para este cambio.'
   if (s.credenciales) return 'La contraseña solo confirma que eres tú: no se guarda ni se envía a la IA. Vale para el resto de esta conversación, hasta que cierres Odesk.'
   return 'La contraseña se usa solo para este comando: no se guarda ni se envía a la IA.'
@@ -80,7 +82,7 @@ export function sembrarSolicitud(e: Extract<EventoAgente, { tipo: 'solicitud_hum
     ...solicitudes,
     {
       solicitudId: e.solicitudId, ejecucionId: e.ejecucionId, agente: e.agente, clase: e.clase, contenido: e.contenido,
-      ...(e.detalle ? { detalle: e.detalle } : {}), ...(e.destructivo ? { destructivo: true } : {}), ...(e.herramienta ? { herramienta: e.herramienta } : {}), ...(e.puedeSiempre ? { puedeSiempre: true } : {}), ...(e.preguntas ? { preguntas: e.preguntas } : {}), ...(e.sudo ? { sudo: true } : {}), ...(e.credenciales ? { credenciales: true } : {}), ...(e.escritura ? { escritura: true } : {}), ...(e.secretos ? { secretos: true } : {}), ...(e.sinRecordar ? { sinRecordar: true } : {}),
+      ...(e.detalle ? { detalle: e.detalle } : {}), ...(e.destructivo ? { destructivo: true } : {}), ...(e.herramienta ? { herramienta: e.herramienta } : {}), ...(e.puedeSiempre ? { puedeSiempre: true } : {}), ...(e.preguntas ? { preguntas: e.preguntas } : {}), ...(e.sudo ? { sudo: true } : {}), ...(e.credenciales ? { credenciales: true } : {}), ...(e.escritura ? { escritura: true } : {}), ...(e.proyectoAjeno ? { proyectoAjeno: e.proyectoAjeno } : {}), ...(e.secretos ? { secretos: true } : {}), ...(e.sinRecordar ? { sinRecordar: true } : {}),
       ...(destino ? { destino } : {})
     }
   ])

@@ -68,6 +68,16 @@ describe('PIN de inicio', () => {
     expect((await new PinLocal(dir).estado()).bloqueado).toBe(false)
   })
 
+  it('bloquear a mano pide el PIN otra vez; sin PIN no bloquea', async () => {
+    const dir = await carpeta()
+    const pin = new PinLocal(dir)
+    expect(await pin.bloquear()).toMatchObject({ ok: false, estado: { bloqueado: false } })
+    await pin.crear('1234')
+    await pin.abrir()
+    expect((await pin.bloquear()).estado).toMatchObject({ bloqueado: true, pideActual: true })
+    expect((await pin.desbloquear('1234')).estado.bloqueado).toBe(false)
+  })
+
   it('desbloqueado con el PIN, cambiarlo o quitarlo pide el actual', async () => {
     const dir = await carpeta()
     await new PinLocal(dir).crear('1357')

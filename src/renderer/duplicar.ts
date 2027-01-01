@@ -2,18 +2,8 @@ import type { PestanaExtra, TipoCelda } from '@shared/ipc'
 
 export type { PestanaExtra, TipoCelda }
 
-/**
- * Cada celda de un proyecto tiene una pestaña de cada tipo (terminal, asistente, archivos) y se pueden **duplicar** hasta 3 veces cada
- * una: 4 por tipo, 12 pestañas como máximo por celda. Las duplicadas son pestañas extra dentro de la misma celda, cada una con su propio
- * proceso (terminal), su propia conversación (asistente) o su propio árbol y editor (archivos).
- */
-export const MAX_DUPLICADOS = 3
-export const MAX_POR_TIPO = 1 + MAX_DUPLICADOS
-export const MAX_PESTANAS = 3 * MAX_POR_TIPO
-
 export const TIPOS: readonly TipoCelda[] = ['terminal', 'asistente', 'archivos']
 const NOMBRE: Record<TipoCelda, string> = { terminal: 'Terminal', asistente: 'Asistente', archivos: 'Archivos' }
-const PLURAL: Record<TipoCelda, string> = { terminal: 'terminales', asistente: 'asistentes', archivos: 'paneles de archivos' }
 
 export const tituloPestana = (tipo: TipoCelda, n: number): string => (n > 1 ? `${NOMBRE[tipo]} ${n}` : NOMBRE[tipo])
 
@@ -26,28 +16,7 @@ export interface CeldaPestanas {
   extraActiva?: string
 }
 
-export interface PermisoDuplicar {
-  ok: boolean
-  /** Cuántas pestañas de ese tipo hay ya (con la original). */
-  usadas: number
-  max: number
-  motivo?: string
-}
-
-export function puedeDuplicar(extras: readonly PestanaExtra[] | undefined, tipo: TipoCelda): PermisoDuplicar {
-  const usadas = 1 + (extras ?? []).filter((x) => x.tipo === tipo).length
-  if (usadas >= MAX_POR_TIPO) return { ok: false, usadas, max: MAX_POR_TIPO, motivo: `Máximo ${MAX_POR_TIPO} ${PLURAL[tipo]} por celda (la original y ${MAX_DUPLICADOS} duplicadas).` }
-  return { ok: true, usadas, max: MAX_POR_TIPO }
-}
-
-/** Menor número libre (2, 3, 4) para una pestaña nueva de ese tipo: al cerrar una se reutiliza su número. */
-export function siguienteNumero(extras: readonly PestanaExtra[] | undefined, tipo: TipoCelda): number {
-  const usados = new Set((extras ?? []).filter((x) => x.tipo === tipo).map((x) => x.n))
-  for (let n = 2; ; n++) if (!usados.has(n)) return n
-}
-
 export type OperacionPestana =
-  | { t: 'agregar'; tipo: TipoCelda }
   | { t: 'cerrar'; id: string }
   | { t: 'activar'; id: string }
   | { t: 'pty'; id: string; ptyId: string }
@@ -56,12 +25,6 @@ export type OperacionPestana =
 export function reducirPestanas<T extends CeldaPestanas>(c: T, op: OperacionPestana): T {
   const extras = c.extras ?? []
   switch (op.t) {
-    case 'agregar': {
-      if (!puedeDuplicar(extras, op.tipo).ok) return c
-      const n = siguienteNumero(extras, op.tipo)
-      const nueva: PestanaExtra = { id: `${c.id}~${op.tipo}${n}`, tipo: op.tipo, n }
-      return { ...c, extras: [...extras, nueva], vista: op.tipo, extraActiva: nueva.id }
-    }
     case 'cerrar': {
       const x = extras.find((e) => e.id === op.id)
       if (!x) return c

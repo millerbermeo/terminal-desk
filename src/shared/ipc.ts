@@ -123,6 +123,8 @@ export const Canales = {
   coreCuentaCerrar: 'core:cuenta-cerrar',
   tareasOperar: 'tareas:operar',
   gitOperar: 'git:operar',
+  gitVigilar: 'git:vigilar',
+  gitCambios: 'git:cambios',
   apiOperar: 'api:operar',
   githubOperar: 'github:operar',
   equiposOperar: 'equipos:operar',
@@ -534,6 +536,9 @@ export interface ApiCentro {
   /** Control de versiones con git: una sola operación tipada (`OperacionesGit`); main resuelve la carpeta del proyecto. */
   git: {
     operar<K extends NombreOperacionGit>(op: K, entrada: OperacionesGit[K]['entrada']): Promise<OperacionesGit[K]['salida']>
+    /** Vigila (o deja de vigilar) los archivos del proyecto para esta ventana. */
+    vigilar(proyectoId: string, activo: boolean): Promise<void>
+    onCambios(cb: (proyectoId: string) => void): () => void
   }
   /** Historial local de versiones de los archivos de cada proyecto (independiente de git): consultar, comparar y restaurar. */
   historial: {

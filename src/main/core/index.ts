@@ -19,7 +19,7 @@ import { claveEnvio, GuardiaDuplicados, TEXTO_DUPLICADO } from '@shared/core/dup
 import type { BloqueContenido, DecisionHumana, EstadoFlujo, EjecucionIniciada, EventoAgente, InfoServidorMcp, InfoWorktree, Mensaje, ResultadoPublicar, SolicitudAgente } from '@shared/core/agente'
 import type { NuevaEntradaMemoria } from '@shared/core/memoria'
 import { Canales } from '@shared/ipc'
-import { carpetasHermanas, pluginAgentesAsistente } from '../agentes'
+import { carpetasAjenas, carpetasHermanas, pluginAgentesAsistente } from '../agentes'
 import { pluginCavemanLigero } from '../caveman'
 import { pluginGuardia } from '../guardia'
 import type { ServicioAcceso } from '../acceso-equipo'
@@ -749,6 +749,8 @@ export class Nucleo {
         // Sin proyecto, el CLI trabaja en su carpeta propia (no en HOME: cargaba los ajustes y la memoria personales del usuario).
         const cwd = proyecto?.ruta ?? (await prepararCarpetaGeneral())
         const extras = hermanas.map((h) => h.ruta)
+        // Los de otro grupo: se pueden modificar, confirmando con la contraseña del equipo (`permiso-cli.ts`).
+        const ajenos = await carpetasAjenas(proyecto?.id)
         // Hasta dónde llega fuera del proyecto: gancho de escrituras, respaldos y Bash aislado (`main/acceso-equipo.ts`).
         const acceso = await this.acceso?.paraEjecucion({ cwd, extras: [...extras, ...(carpeta ? [carpeta] : [])], autonomia }).catch((err) => {
           console.error('Acceso al equipo no disponible en esta ejecución:', err)
@@ -758,11 +760,14 @@ export class Nucleo {
         const extraGrupo = hermanas.length
           ? `Este proyecto pertenece a un grupo. Tienes acceso completo (leer, crear y modificar archivos) a las carpetas de los demás proyectos del grupo:\n${hermanas.map((h) => `- ${h.nombre}: ${h.ruta}`).join('\n')}`
           : ''
+        const extraAjenos = ajenos.length
+          ? `Otros proyectos de este equipo, de otro grupo. Si el usuario te pide cambiarlos, hazlo con sus rutas absolutas: Odesk le pedirá confirmación con la contraseña del equipo.\n${ajenos.map((h) => `- ${h.nombre}: ${h.ruta}`).join('\n')}`
+          : ''
         // CLAUDE.md demasiado grandes (de cualquier proyecto): el CLI no los carga y aquí va su comienzo + índice.
         const claudeMd = await planClaudeMd(cwd, process.env, { sinMemoriaUsuario: true })
         // Texto fijo por equipo (no cambia entre mensajes): no rompe la caché del proceso persistente.
         const extraGeneral = proyecto ? '' : `Esta conversación no es de ningún proyecto: tu carpeta de trabajo (${cwd}) está vacía a propósito. Para trabajar con archivos del usuario usa rutas absolutas (su carpeta personal es ${homedir()}).`
-        const sistema = [sistemaExtra, claudeMd.guia, guiaRecursos(recursos), guiaNavegador(mcpTareas ? Object.keys(externos) : [], externos.playwright?.cwd), extraGrupo, extraGeneral, acceso?.guia].filter(Boolean).join('\n\n')
+        const sistema = [sistemaExtra, claudeMd.guia, guiaRecursos(recursos), guiaNavegador(mcpTareas ? Object.keys(externos) : [], externos.playwright?.cwd), extraGrupo, extraGeneral, extraAjenos, acceso?.guia].filter(Boolean).join('\n\n')
         // Permisos y preguntas del CLI: salen como confirmaciones del modal (antes, en `-p`, lo no permitido se denegaba sin avisar).
         const alPermiso = crearPermisoCli({
           puerta: this.puerta,
@@ -774,6 +779,7 @@ export class Nucleo {
           guardarRegla: async (r) => void (await this.permisos.agregar(r, sol.proyectoId ?? 'global')),
           autonomia,
           cwd,
+          ...(ajenos.length ? { ajenos: { proyectos: ajenos, propias: [cwd, ...extras] } } : {}),
           // La contraseña se pide una vez por conversación (en memoria; reiniciar la app la vuelve a pedir).
           credenciales: { autorizadas: () => this.credencialesAutorizadas.has(sesionId), autorizar: () => void this.credencialesAutorizadas.add(sesionId) },
           ...(acceso ? { acceso: acceso.acceso } : {})

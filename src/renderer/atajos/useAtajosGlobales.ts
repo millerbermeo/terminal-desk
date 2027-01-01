@@ -11,6 +11,7 @@ export function useAtajosGlobales(acciones: Record<string, () => void>): void {
   useEffect(() => {
     const tecla = (e: KeyboardEvent): void => {
       if (e.isComposing || e.repeat) return
+      if (document.querySelector('dialog.bloqueo')) return // bloqueada con el PIN: ningún atajo actúa por debajo
       const id = atajoGlobal(e)
       if (!id) return
       // Dentro del editor de archivos, sus atajos (Ctrl+Shift+P, Ctrl+Shift+O, Ctrl+Shift+T, F1…) son suyos.

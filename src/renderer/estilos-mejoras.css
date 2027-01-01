@@ -448,13 +448,6 @@ body {
 .limite-acciones { display: flex; gap: 8px; margin-top: 6px; }
 .cargando-app { display: grid; place-items: center; height: 100vh; color: var(--texto-tenue); font-size: 13px; }
 
-/* Duplicar celdas */
-.panel-duplicar { margin-left: auto; }
-/* «Duplicar» siempre a la vista aunque las pestañas no quepan: la barra se desplaza por debajo de él */
-.panel-vista .panel-duplicar { position: sticky; right: 0; z-index: 1; flex: none; white-space: nowrap; background: var(--bg); box-shadow: -12px 0 10px -4px var(--bg), 10px 0 0 var(--bg); }
-.panel-vista .panel-duplicar:hover:not(:disabled) { background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg); }
-.menu-duplicar { min-width: 220px; z-index: 60; }
-.menu-duplicar kbd { margin-left: auto; }
 
 /* Carrusel: cuando las celdas no caben a la vez, una a la vista y un deslizador para ver las demás */
 .paneles.rejilla.carrusel { display: flex; flex-direction: row; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scroll-padding-left: 4px; scrollbar-width: none; }
@@ -797,3 +790,20 @@ body {
 .panel-fuera svg { width: 28px; height: 28px; opacity: 0.6; }
 .panel-fuera strong { color: var(--texto, #e6e9ef); font-weight: 600; }
 .panel-fuera span { max-width: 360px; font-size: 12.5px; line-height: 1.5; }
+
+/* App bloqueada a mano: fondo opaco para que no se lea nada de debajo. */
+dialog.bloqueo { padding: 0; border: 0; background: none; color: inherit; }
+dialog.bloqueo::backdrop { background: var(--bg); }
+dialog.bloqueo .modal-fondo { background: var(--bg); backdrop-filter: none; }
+
+/* «Cambios» junto al chat. Sin `transform` ni `backdrop-filter`: las confirmaciones de dentro son `fixed` respecto a la ventana. */
+.pcb { position: fixed; top: 12px; right: 12px; bottom: 12px; width: min(460px, calc(100vw - 24px)); z-index: 9; display: flex; flex-direction: column; min-height: 0; background: var(--bg-popover); border: 1px solid var(--borde-fuerte); border-radius: var(--radio-xl); box-shadow: var(--sombra); overflow: hidden; }
+.pcb:focus { outline: none; }
+.pcb-cab { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--borde); }
+.pcb-cab button.on { background: var(--bg-hover); border-color: var(--borde-fuerte); }
+.pcb-nota { margin: 0; padding: 6px 12px; white-space: pre-wrap; max-height: 20%; overflow-y: auto; }
+/* Una sola columna: lista arriba (con el commit), diff o detalle debajo. */
+.pcb .vc-cambios, .pcb .vc-historial { display: flex; flex-direction: column; }
+.pcb .vc-lista { flex: 1 1 55%; border-right: 0; border-bottom: 1px solid var(--borde); }
+.pcb .vc-cambios > :not(.vc-lista, .modal-fondo), .pcb .vc-historial > :not(.vc-lista, .modal-fondo) { flex: 1 1 45%; min-height: 0; }
+.pcb .vc-cambios .vc-commit { order: -1; }

@@ -16,6 +16,8 @@ export interface SolicitudHumana {
   credenciales?: boolean
   /** Con `credenciales`: la contraseña autoriza escribir en una carpeta protegida (sistema o credenciales), no leer. */
   escritura?: boolean
+  /** Con `escritura`: nombre del proyecto de otro grupo que se va a modificar. */
+  proyectoAjeno?: string
   /** Lo que se va a enviar al modelo trae posibles credenciales: «Permitir» lo envía tal cual, «Rechazar» lo envía tapado. */
   secretos?: boolean
   /** Se pregunta cada vez (escrituras fuera del proyecto): sin la casilla «No volver a preguntar». */

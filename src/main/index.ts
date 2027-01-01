@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, net, Notification, powerMonitor, session, shell, webContents } from 'electron'
+import { Menu, app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, net, Notification, powerMonitor, session, shell, webContents, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { homedir, hostname } from 'node:os'
 import { basename, join, resolve } from 'node:path'
@@ -39,6 +39,7 @@ import { importarProyectosLocales } from './servidor/importar'
 import { iniciarSesionGoogle } from './servidor/google'
 import { ErrorServidor, ErrorSesion, servidor } from './servidor/cliente'
 import { PinLocal } from './pin'
+import { VigilanteGit } from './git-vigilante'
 import type { NombreOperacionPin, ResultadoPin } from '@shared/pin'
 import { DecodificadorPorVentana, ServicioVoz, crearMotorWhisper, crearMotorFalso } from './voz'
 import { servidorPorDefecto } from './servidor/por-defecto'
@@ -115,6 +116,9 @@ app.setName('Odesk Agent')
 app.setPath('userData', resolverPerfil(app.getPath('appData'), 'Odesk Agent'))
 // Linux: enlaza la ventana con odesk-agent.desktop (nombre e icono en el dock/menú de aplicaciones)
 app.setDesktopName('odesk-agent.desktop')
+// Sin menú de Electron: aunque está oculto, sus atajos seguían activos y Ctrl+W o Ctrl+Q cerraban Odesk con todas las terminales
+// (Ctrl+R lo recargaba). En macOS se deja, porque ahí copiar y pegar dependen del menú.
+if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
 
 let principal: BrowserWindow | null = null
 
@@ -1169,11 +1173,26 @@ async function paso(fn: () => Promise<{ mensaje?: string } | void>, exito: strin
   }
 }
 
+/** Ventanas ocultadas al bloquear con el PIN (terminales separadas, navegador, control de otro PC): vuelven al desbloquear. */
+const ocultasPorBloqueo = new Set<BrowserWindow>()
+function ocultarSecundarias(): void {
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (w === principal || w.isDestroyed() || !w.isVisible()) continue
+    ocultasPorBloqueo.add(w)
+    w.hide()
+  }
+}
+function mostrarSecundarias(): void {
+  for (const w of ocultasPorBloqueo) if (!w.isDestroyed()) w.showInactive()
+  ocultasPorBloqueo.clear()
+}
+
 /** «Cerrar sesión» en este equipo (también tras agotar los intentos del PIN). */
 function cerrarSesionAqui(): Promise<EstadoSesion> {
   detenerBucleCuenta()
   controlPc.cerrarVentanas()
   void pinLocal.cerrar()
+  mostrarSecundarias()
   return servidor.cerrar()
 }
 
@@ -1185,6 +1204,11 @@ async function operarPin(op: NombreOperacionPin, e: Record<string, unknown>): Pr
       return pinLocal.estado()
     case 'desbloquear':
       r = await pinLocal.desbloquear(e.pin)
+      if (r.ok) mostrarSecundarias()
+      break
+    case 'bloquear':
+      r = await pinLocal.bloquear()
+      if (r.ok) ocultarSecundarias()
       break
     case 'crear':
       r = await pinLocal.crear(e.pin)
@@ -1316,6 +1340,22 @@ function registrarIpc(): void {
   busAsistente.oir((a) => espejo.alBus(a))
   gestorArchivosRemoto = registrarIpcArchivos(historial)
   ipcMain.handle(Canales.gitOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionGit(carpetaDeProyecto, op, entrada, nucleo.github.credencialesPara))
+  const vigilanteGit = new VigilanteGit(carpetaDeProyecto, (id, proyectoId) => {
+    const wc = webContents.fromId(id)
+    if (wc && !wc.isDestroyed()) wc.send(Canales.gitCambios, proyectoId)
+  })
+  const vigiladasGit = new WeakSet<WebContents>()
+  ipcMain.handle(Canales.gitVigilar, async (e, proyectoId: unknown, activo: unknown) => {
+    const wc = e.sender
+    if (!activo) return vigilanteGit.soltar(wc.id, String(proyectoId))
+    if (!vigiladasGit.has(wc)) {
+      vigiladasGit.add(wc)
+      const id = wc.id
+      wc.once('destroyed', () => vigilanteGit.soltarVentana(id))
+      wc.on('did-start-navigation', (_ev, _url, enLugar, enPrincipal) => enPrincipal && !enLugar && vigilanteGit.soltarVentana(id))
+    }
+    await vigilanteGit.vigilar(wc.id, String(proyectoId))
+  })
   ipcMain.handle(Canales.githubOperar, (_e, op: string, entrada: unknown) => ejecutarOperacionGitHub(nucleo.github, op, entrada))
   ipcMain.handle(Canales.mcpExterno, (_e, op: string, cliente?: string) => {
     if (op === 'estado') return estadoMcpExterno()
@@ -1568,6 +1608,7 @@ app.whenReady().then(async () => {
   })
   servidor.alPerderSesion = () => {
     void pinLocal.cerrar()
+    mostrarSecundarias()
     controlPc.cerrarVentanas()
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(Canales.sesionPerdida)
   }

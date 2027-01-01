@@ -83,7 +83,8 @@ export interface AccesoEjecucion {
   clasificar(ruta: string): Promise<{ clase: ClaseEscritura; ruta: string; motivo?: string; noPermitible?: string }>
   respaldar(ruta: string, herramienta: string): Promise<void>
   /** Comando envuelto para correr aislado, o null si esta ejecución no aísla. */
-  aislar(comando: string): string | null
+  /** `extra`: proyectos de otro grupo que la persona autorizó a modificar en esta ejecución. */
+  aislar(comando: string, extra?: readonly string[]): string | null
 }
 
 /** Carpetas de HOME con credenciales o datos privados: no se escriben, y dentro del aislamiento se ven vacías. */

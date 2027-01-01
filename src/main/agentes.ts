@@ -455,6 +455,19 @@ export async function carpetasHermanas(proyectoId?: string): Promise<{ nombre: s
   }
 }
 
+/** Los proyectos de este equipo que NO son `proyectoId` ni de su grupo (vacío sin proyecto). */
+export async function carpetasAjenas(proyectoId?: string): Promise<{ nombre: string; ruta: string }[]> {
+  if (!proyectoId) return []
+  try {
+    const { proyectos } = await leerProyectos()
+    const yo = proyectos.find((p) => p.id === proyectoId)
+    if (!yo) return []
+    return proyectos.filter((p) => p.id !== yo.id && !(yo.grupo && p.grupo === yo.grupo) && p.ruta).map((p) => ({ nombre: p.nombre, ruta: p.ruta }))
+  } catch {
+    return []
+  }
+}
+
 /**
  * Si el proveedor es Claude Code añade `--plugin-dir` con Caveman y, si el proyecto tiene agentes o skills activos, con su plugin.
  * Si el proyecto está en un grupo, añade `--add-dir` con las carpetas de los demás proyectos del grupo.

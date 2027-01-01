@@ -3,6 +3,8 @@ import { alCambiarArchivos } from '../versiones/cambios-locales'
 import { validarNombreRef, type EstadoGit, type Rama } from '@shared/versiones'
 import { mensajeDe } from '../tareas/useTareas'
 import { git } from '../versiones/useGit'
+import { vigilarGit } from '../versiones/vigilar-git'
+import { PanelCambios } from './PanelCambios'
 import { revisarSecretosAntesDeCommit } from '../versiones/secretos'
 import { IconoRama, IconoCerrar } from './Iconos'
 
@@ -26,6 +28,7 @@ export function BarraRama({ proyectoId, ocupadoAgente }: Props) {
   const [trabajando, setTrabajando] = useState('')
   const [error, setError] = useState('')
   const [aviso, setAviso] = useState('')
+  const [verCambios, setVerCambios] = useState(false)
   const raiz = useRef<HTMLDivElement>(null)
 
   const leer = useCallback(async (): Promise<EstadoGit | null> => {
@@ -59,6 +62,10 @@ export function BarraRama({ proyectoId, ocupadoAgente }: Props) {
     if (!ocupadoAgente) void leer()
   }, [ocupadoAgente, leer])
   useEffect(() => alCambiarArchivos(proyectoId, () => void leer()), [proyectoId, leer])
+
+  const esRepo = Boolean(estado?.repo)
+  useEffect(() => (esRepo ? vigilarGit(proyectoId) : undefined), [proyectoId, esRepo])
+  useEffect(() => setVerCambios(false), [proyectoId])
 
   useEffect(() => {
     if (!abierto) return
@@ -173,11 +180,10 @@ export function BarraRama({ proyectoId, ocupadoAgente }: Props) {
       <button className="ag-rama-btn" disabled={bloqueado || Boolean(motivoBloqueo && enCurso)} onClick={() => setAbierto((v) => !v)} aria-expanded={abierto} title={motivoBloqueo || 'Cambiar de rama'}>
         <IconoRama /> <strong>{estado.rama ?? `desacoplado (${estado.desacoplado ?? '?'})`}</strong> <span aria-hidden="true">▾</span>
       </button>
-      {cambios > 0 && (
-        <span className="chip chip-aviso" title="Archivos con cambios sin confirmar">
-          {cambios} {cambios === 1 ? 'cambio' : 'cambios'}
-        </span>
-      )}
+      <button className={cambios > 0 ? 'chip chip-aviso' : 'chip'} onClick={() => setVerCambios((v) => !v)} aria-expanded={verCambios} title="Ver los cambios, prepararlos y hacer commit">
+        Cambios ({cambios})
+      </button>
+      {verCambios && <PanelCambios proyectoId={proyectoId} onCerrar={() => setVerCambios(false)} />}
       {(estado.adelante > 0 || estado.atras > 0) && (
         <span className="chip" title={`Respecto a ${estado.upstream ?? 'la remota'}`}>
           {estado.adelante > 0 && `↑${estado.adelante}`} {estado.atras > 0 && `↓${estado.atras}`}

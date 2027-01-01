@@ -213,7 +213,8 @@ describe('Registro: archivo y cola de subida', () => {
     // Formato de versiones anteriores: un solo archivo con la lista.
     await writeFile(join(dir, 'logs', 'pendientes.json'), JSON.stringify([{ level: 'warn', source: 'main', kind: 'x', message: 'de la vez anterior', at: 5 }]))
     const { r, subidos } = await entorno({ dir })
-    r.registrar(evento('al arrancar'))
+    // 'warn': un 'error' programa la subida enseguida y, con el equipo cargado, se adelantaba a la lectura de la cola vieja.
+    r.registrar({ ...evento('al arrancar'), level: 'warn' })
     await r.iniciar()
     await r.vaciar()
     await r.asentar()

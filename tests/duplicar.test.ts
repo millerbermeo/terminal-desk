@@ -1,38 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { extrasDe, extrasSinPty, MAX_PESTANAS, MAX_POR_TIPO, ptysDeExtras, puedeDuplicar, reducirPestanas, siguienteNumero, tituloPestana, type CeldaPestanas } from '../src/renderer/duplicar'
+import { extrasDe, extrasSinPty, ptysDeExtras, reducirPestanas, tituloPestana, type CeldaPestanas } from '../src/renderer/duplicar'
 
 const celda = (extra: Partial<CeldaPestanas> = {}): CeldaPestanas => ({ id: 'c1', ...extra })
-const agregar = (c: CeldaPestanas, tipo: 'terminal' | 'asistente' | 'archivos') => reducirPestanas(c, { t: 'agregar', tipo })
+const agregar = (c: CeldaPestanas, tipo: 'terminal' | 'asistente' | 'archivos'): CeldaPestanas => {
+  const n = 2 + extrasDe(c.extras, tipo).length
+  const id = `${c.id}~${tipo}${n}`
+  return { ...c, extras: [...(c.extras ?? []), { id, tipo, n }], vista: tipo, extraActiva: id }
+}
 
-describe('duplicar pestañas dentro de una celda', () => {
-  it('cada tipo admite la original más 3 duplicadas (4 por tipo, 12 en total)', () => {
-    expect(MAX_POR_TIPO).toBe(4)
-    expect(MAX_PESTANAS).toBe(12)
-    let c = celda()
-    for (let i = 0; i < 3; i++) c = agregar(c, 'terminal')
-    expect(extrasDe(c.extras, 'terminal').map((x) => x.n)).toEqual([2, 3, 4])
-    const p = puedeDuplicar(c.extras, 'terminal')
-    expect(p).toMatchObject({ ok: false, usadas: 4, max: 4 })
-    expect(p.motivo).toMatch(/Máximo 4 terminales/)
-    expect(agregar(c, 'terminal')).toBe(c) // la cuarta duplicada no se crea
-  })
-
-  it('se pueden llenar los tres tipos hasta 12 pestañas, y ningún tipo quita cupo a otro', () => {
-    let c = celda()
-    for (const tipo of ['terminal', 'asistente', 'archivos'] as const) for (let i = 0; i < 3; i++) c = agregar(c, tipo)
-    expect(c.extras).toHaveLength(9) // + 3 originales = 12
-    for (const tipo of ['terminal', 'asistente', 'archivos'] as const) expect(puedeDuplicar(c.extras, tipo).ok).toBe(false)
-    expect(puedeDuplicar(celda({ extras: [{ id: 'x', tipo: 'terminal', n: 2 }] }).extras, 'asistente')).toMatchObject({ ok: true, usadas: 1 })
-  })
-
-  it('la pestaña nueva queda a la vista, con su tipo, y los ids no chocan entre tipos', () => {
-    let c = agregar(celda(), 'asistente')
-    expect(c).toMatchObject({ vista: 'asistente', extraActiva: 'c1~asistente2' })
-    c = agregar(c, 'archivos')
-    expect(c).toMatchObject({ vista: 'archivos', extraActiva: 'c1~archivos2' })
-    expect(new Set(c.extras!.map((x) => x.id)).size).toBe(2)
-  })
-
+describe('pestañas extra dentro de una celda', () => {
   it('cerrar la que está a la vista vuelve a la original de su tipo; cerrar otra no cambia la vista', () => {
     let c = agregar(agregar(celda(), 'terminal'), 'terminal') // terminal 2 y 3
     expect(c.extraActiva).toBe('c1~terminal3')
@@ -42,14 +18,6 @@ describe('duplicar pestañas dentro de una celda', () => {
     c = reducirPestanas(c, { t: 'cerrar', id: 'c1~terminal2' })
     expect(c.extraActiva).toBe('c1~terminal3') // seguía a la vista la 3
     expect(reducirPestanas(c, { t: 'cerrar', id: 'no-existe' })).toBe(c)
-  })
-
-  it('al cerrar una se reutiliza su número para la siguiente', () => {
-    let c = agregar(agregar(agregar(celda(), 'terminal'), 'terminal'), 'terminal') // 2,3,4
-    c = reducirPestanas(c, { t: 'cerrar', id: 'c1~terminal3' })
-    expect(siguienteNumero(c.extras, 'terminal')).toBe(3)
-    c = agregar(c, 'terminal')
-    expect(extrasDe(c.extras, 'terminal').map((x) => x.n)).toEqual([2, 3, 4])
   })
 
   it('activar una duplicada la muestra; activar una que no existe no hace nada', () => {

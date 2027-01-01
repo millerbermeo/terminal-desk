@@ -80,3 +80,67 @@ describe('permiso del CLI de suscripción', () => {
     await vi.waitFor(() => expect(eventos).toHaveLength(1))
   })
 })
+
+describe('proyecto de otro grupo', () => {
+  const montar = (aprobar: boolean) => {
+    const eventos: Record<string, unknown>[] = []
+    const puerta = new PuertaHumana()
+    const permiso = crearPermisoCli({
+      puerta,
+      ejecucionId: 'e1',
+      alEvento: (e) => {
+        const ev = e as unknown as Record<string, unknown>
+        if (ev.tipo !== 'solicitud_humana') return
+        eventos.push(ev)
+        // La contraseña no se verifica en la prueba: aprobar sin verificarla debe denegar.
+        queueMicrotask(() => puerta.responder(ev.solicitudId as string, { aprobado: aprobar }))
+      },
+      validar: async () => null,
+      reglas: async () => [],
+      guardarRegla: async () => undefined,
+      autonomia: 'autonomo',
+      cwd: '/p/mio',
+      ajenos: { proyectos: [{ nombre: 'Otro', ruta: '/p/otro' }], propias: ['/p/mio'] }
+    })
+    return { permiso, eventos }
+  }
+
+  it('editar o ejecutar sobre él pide confirmación con contraseña; sin verificarla no se permite', async () => {
+    const { permiso, eventos } = montar(true)
+    const llamadas = [
+      { herramienta: 'Edit', entrada: { file_path: '/p/otro/a.ts', old_string: 'a', new_string: 'b' } },
+      { herramienta: 'Bash', entrada: { command: 'echo x > ../otro/a.ts' } }
+    ]
+    for (const l of llamadas) expect((await permiso(l as never)).permitir).toBe(false)
+    expect(eventos).toHaveLength(2)
+    expect(eventos[0]).toMatchObject({ proyectoAjeno: 'Otro', sudo: true })
+  })
+
+  it('leerlo, o escribir en el propio, no pregunta', async () => {
+    const { permiso, eventos } = montar(false)
+    await permiso({ herramienta: 'Bash', entrada: { command: 'cat /p/otro/a.ts' } } as never)
+    await permiso({ herramienta: 'Bash', entrada: { command: 'echo x > ./a.ts' } } as never)
+    await permiso({ herramienta: 'Bash', entrada: { command: 'echo x > /p/otro-mas/a.ts' } } as never)
+    expect(eventos).toHaveLength(0)
+  })
+})
+
+describe('proyecto de otro grupo: reglas', () => {
+  it('una regla que deniega la edición gana, sin pedir la contraseña', async () => {
+    const eventos: unknown[] = []
+    const permiso = crearPermisoCli({
+      puerta: new PuertaHumana(),
+      ejecucionId: 'e1',
+      alEvento: (e) => void eventos.push(e),
+      validar: async () => null,
+      reglas: async () => [{ tipo: 'herramienta', patron: 'escribir_archivo', accion: 'denegar' }] as never,
+      guardarRegla: async () => undefined,
+      autonomia: 'autonomo',
+      cwd: '/p/mio',
+      ajenos: { proyectos: [{ nombre: 'Otro', ruta: '/p/otro' }], propias: ['/p/mio'] }
+    })
+    const r = await permiso({ herramienta: 'Write', entrada: { file_path: '/p/otro/a.ts', content: 'x' } } as never)
+    expect(r.permitir).toBe(false)
+    expect(eventos).toEqual([])
+  })
+})

@@ -1,5 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
-import { isAbsolute } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { sinValoresCredencial } from '@shared/credenciales-herramientas'
 import type { EventoAgente, PreguntaUsuario } from '@shared/core/agente'
 import type { LlamadaHerramienta } from '@shared/core/herramientas'
@@ -40,8 +42,55 @@ export interface DepsPermisoCli {
    * cómo se aísla cada comando. Sin esto, todo sigue como antes.
    */
   acceso?: AccesoEjecucion
+  /**
+   * Proyectos de este equipo de OTRO grupo (solo en el Asistente de un proyecto). Modificarlos exige confirmar con la contraseña
+   * del equipo, aunque ya se haya escrito para otra cosa. `propias`: las carpetas del proyecto y de su grupo.
+   */
+  ajenos?: { proyectos: readonly ProyectoAjeno[]; propias: readonly string[] }
   /** Carpeta donde el CLI ejecuta los comandos (para mirar si la configuración de git que enseñarían lleva un token). */
   cwd?: string
+}
+
+export interface ProyectoAjeno {
+  nombre: string
+  ruta: string
+}
+
+/** Ruta real, aunque el archivo aún no exista (se resuelve el primer antecesor que sí). */
+function rutaReal(ruta: string): string {
+  try {
+    return realpathSync(ruta)
+  } catch {
+    const padre = dirname(ruta)
+    return padre === ruta ? ruta : join(rutaReal(padre), relative(padre, ruta))
+  }
+}
+
+const contiene = (raiz: string, ruta: string): boolean => ruta === raiz || ruta.startsWith(raiz.endsWith(sep) ? raiz : raiz + sep)
+
+/** El proyecto de otro grupo al que pertenece `ruta`; si hay carpetas anidadas, manda la más profunda. */
+function duenoAjeno(ruta: string, ajenos: NonNullable<DepsPermisoCli['ajenos']>): ProyectoAjeno | null {
+  const real = rutaReal(resolve(ruta))
+  const propia = Math.max(0, ...ajenos.propias.map(rutaReal).filter((r) => contiene(r, real)).map((r) => r.length))
+  let mejor: ProyectoAjeno | null = null
+  let largo = propia
+  for (const p of ajenos.proyectos) {
+    const raiz = rutaReal(p.ruta)
+    if (raiz.length > largo && contiene(raiz, real)) [mejor, largo] = [{ nombre: p.nombre, ruta: raiz }, raiz.length]
+  }
+  return mejor
+}
+
+/** Proyectos de otro grupo que nombra un comando (ruta absoluta, `~`, `$HOME` o relativa a `cwd`). Es una revisión del texto, no una caja. */
+function ajenosEnComando(comando: string, cwd: string, ajenos: NonNullable<DepsPermisoCli['ajenos']>): ProyectoAjeno[] {
+  const casa = homedir()
+  const vistos = new Map<string, ProyectoAjeno>()
+  const apuntar = (p: ProyectoAjeno | null): void => void (p && vistos.set(p.ruta, p))
+  const texto = comando.replace(/\$\{HOME\}|\$HOME\b/g, casa).replace(/(^|[\s='"])~(?=\/|$)/g, `$1${casa}`)
+  // Rutas con espacios, entre comillas.
+  for (const p of ajenos.proyectos) if (texto.includes(p.ruta + '/') || new RegExp(`${p.ruta.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`).test(texto)) apuntar(duenoAjeno(p.ruta, ajenos))
+  for (const t of texto.split(/[\s'"`;&|()<>=]+/)) if (t.includes('/') || t === '..') apuntar(duenoAjeno(resolve(cwd, t), ajenos))
+  return [...vistos.values()]
 }
 
 const MAX_DETALLE = 1500
@@ -193,6 +242,54 @@ async function pedirContrasenaEscritura(d: DepsPermisoCli, o: { herramienta: str
   }
 }
 
+/** «¿Seguro que deseas modificar el proyecto X?» + contraseña del equipo (aquí y desde el celular). Sin nadie delante, se deniega. */
+async function confirmarAjeno(d: DepsPermisoCli, p: ProyectoAjeno, herramienta: string, contenido: string): Promise<RespuestaPermiso> {
+  const evento = (m: string): void => d.alEvento({ ejecucionId: d.ejecucionId, agente: 'asistente', profundidad: 0, tipo: 'guardrail', herramienta, motivo: m } as EventoAgente)
+  const pregunta = `¿Seguro que deseas modificar el proyecto «${p.nombre}»? Es de otro grupo.`
+  let sid = ''
+  try {
+    const dec = await d.puerta.solicitar(
+      { clase: 'accion', contenido: `${pregunta}\n\n${contenido}`, detalle: pregunta, herramienta, sudo: true, credenciales: true, escritura: true, proyectoAjeno: p.nombre },
+      (id, sol) => {
+        sid = id
+        registrarSolicitudSudo(id)
+        d.alEvento({ ejecucionId: d.ejecucionId, agente: 'asistente', profundidad: 0, tipo: 'solicitud_humana', solicitudId: id, ...sol } as EventoAgente)
+      },
+      d.senal
+    )
+    const verificada = sid ? tomarPasswordSudo(sid) !== undefined : false
+    if (!dec.aprobado || !verificada) {
+      evento(`cambio denegado en el proyecto de otro grupo «${p.nombre}»`)
+      return { permitir: false, mensaje: `El usuario no autorizó modificar el proyecto «${p.nombre}». No lo intentes por otra vía; explícale qué cambio hace falta.` }
+    }
+    evento(`cambios en el proyecto de otro grupo «${p.nombre}» autorizados con la contraseña del equipo`)
+    return { permitir: true }
+  } finally {
+    if (sid) olvidarSolicitudSudo(sid)
+  }
+}
+
+/** Una confirmación por proyecto y por ejecución (las llamadas en paralelo comparten la misma); si se niega, se vuelve a preguntar. */
+function crearPuertaAjenos(d: DepsPermisoCli): { abiertos: Set<string>; pedir: (p: ProyectoAjeno, herramienta: string, contenido: string) => Promise<RespuestaPermiso> } {
+  const abiertos = new Set<string>()
+  const pedidas = new Map<string, Promise<RespuestaPermiso>>()
+  return {
+    abiertos,
+    pedir: (p, herramienta, contenido) => {
+      let r = pedidas.get(p.ruta)
+      if (!r) {
+        r = confirmarAjeno(d, p, herramienta, contenido).then((res) => {
+          if (res.permitir) abiertos.add(p.ruta)
+          else pedidas.delete(p.ruta)
+          return res
+        })
+        pedidas.set(p.ruta, r)
+      }
+      return r
+    }
+  }
+}
+
 const EDICIONES = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 
 /**
@@ -274,7 +371,8 @@ async function leerConSecretos(p: PeticionPermiso, d: DepsPermisoCli, alSolicita
  * las reglas de denegación van primero, lo destructivo siempre se pregunta y nunca se recuerda.
  */
 export function crearPermisoCli(d: DepsPermisoCli): (p: PeticionPermiso) => Promise<RespuestaPermiso> {
-  const decision = crearDecision(d)
+  const puerta = crearPuertaAjenos(d)
+  const decision = crearDecision(d, puerta)
   if (!d.acceso) return decision
   const acceso = d.acceso
   // Un comando aprobado se ejecuta aislado (si esta ejecución aísla). Los de `sudo` no: ya los confirmó la persona con su contraseña
@@ -284,12 +382,12 @@ export function crearPermisoCli(d: DepsPermisoCli): (p: PeticionPermiso) => Prom
     if (!r.permitir || p.herramienta !== 'Bash' || usaSudo(texto(p.entrada.command))) return r
     const entrada = r.entrada ?? p.entrada
     const cmd = texto(entrada.command)
-    const aislado = cmd ? acceso.aislar(cmd) : null
+    const aislado = cmd ? acceso.aislar(cmd, [...puerta.abiertos]) : null
     return aislado ? { permitir: true, entrada: { ...entrada, command: aislado } } : r
   }
 }
 
-function crearDecision(d: DepsPermisoCli): (p: PeticionPermiso) => Promise<RespuestaPermiso> {
+function crearDecision(d: DepsPermisoCli, ajenos: ReturnType<typeof crearPuertaAjenos>): (p: PeticionPermiso) => Promise<RespuestaPermiso> {
   const recordadas = new Set<string>()
   const alSolicitar = (solicitudId: string, s: SolicitudHumana): void =>
     d.alEvento({ ejecucionId: d.ejecucionId, agente: 'asistente', profundidad: 0, tipo: 'solicitud_humana', solicitudId, ...s } as EventoAgente)
@@ -321,6 +419,37 @@ function crearDecision(d: DepsPermisoCli): (p: PeticionPermiso) => Promise<Respu
       if (p.herramienta === `${PREFIJO_MCP}credenciales_obtener`) {
         const nombre = texto(p.entrada.nombre) || 'credencial'
         return await pedirContrasena(d, alSolicitar, { herramienta: p.herramienta, contenido: `Obtener los valores de la credencial «${nombre}»`, motivo: `obtener los valores de «${nombre}»` })
+      }
+
+      // Proyecto de otro grupo: primero la confirmación con contraseña, en cualquier modo de autonomía.
+      if (d.ajenos && EDICIONES.has(p.herramienta)) {
+        const ruta = texto(p.entrada.file_path) || texto(p.entrada.notebook_path)
+        const ajeno = ruta ? duenoAjeno(resolve(d.cwd ?? '/', ruta), d.ajenos) : null
+        if (ajeno) {
+          const { llamada, simple } = traducir(p)
+          const bloqueoAjeno = await d.validar(llamada)
+          if (bloqueoAjeno) return { permitir: false, mensaje: `Bloqueado: ${bloqueoAjeno}` }
+          if (simple && decidir(await d.reglas(), llamada) === 'denegar') return { permitir: false, mensaje: 'Una regla de permisos de este proyecto lo deniega.' }
+          const r = await ajenos.pedir(ajeno, p.herramienta, `${p.herramienta} «${ruta}»`)
+          if (!r.permitir) return r
+          const c = d.acceso ? await d.acceso.clasificar(resolve(d.cwd ?? '/', ruta)) : null
+          if (c && c.clase !== 'protegida') {
+            try {
+              await d.acceso!.respaldar(c.ruta, p.herramienta)
+            } catch (err) {
+              return { permitir: false, mensaje: `No se pudo guardar la copia de respaldo de «${c.ruta}» antes de cambiarlo (${(err as Error).message}); no se cambia.` }
+            }
+            return { permitir: true }
+          }
+          if (!c) return { permitir: true }
+          // Además protegido: sigue el flujo normal, que pide su propia confirmación.
+        }
+      }
+      if (d.ajenos && p.herramienta === 'Bash' && !esBashSoloLectura(texto(p.entrada.command))) {
+        for (const ajeno of ajenosEnComando(texto(p.entrada.command), d.cwd ?? '/', d.ajenos)) {
+          const r = await ajenos.pedir(ajeno, 'Bash', `$ ${texto(p.entrada.command)}`)
+          if (!r.permitir) return r
+        }
       }
 
       if (d.acceso && EDICIONES.has(p.herramienta)) {

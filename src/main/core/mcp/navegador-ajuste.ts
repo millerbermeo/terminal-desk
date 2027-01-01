@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { esDireccionLocal } from '../../../shared/navegador'
 import { DIR } from '../../proyectos'
 import { dirNavegadorSesion } from './navegador-sesion'
 
@@ -13,12 +14,29 @@ import { dirNavegadorSesion } from './navegador-sesion'
  * Playwright no tiene forma pública de volver a «sin tamaño fijo»: el módulo (`browser.initPage`, corre dentro de su servidor MCP) lo
  * hace por dentro. Si una versión futura cambia esas piezas, no hace nada y todo queda como lo deja Playwright: nunca lanza, porque un
  * error en `initPage` impediría abrir pestañas.
+ *
+ * El mismo módulo acepta los certificados autofirmados, solo de esta máquina o la red local (como el navegador integrado): sin esto la
+ * IA y la persona se topan con «La conexión no es privada». En internet el certificado se sigue exigiendo.
  */
 const MODULO = `// Lo escribe Odesk Code (navegador-ajuste.ts): no lo edites, se sobrescribe.
 const { stat } = require('node:fs/promises')
 const { join } = require('node:path')
 const FIN_TURNO = join(__dirname, 'fin-turno')
 const CADA_MS = 500
+const esDireccionLocal = ${esDireccionLocal.toString()}
+
+async function aceptarCertificadosLocales(page) {
+  const cdp = await page.context().newCDPSession(page)
+  cdp.on('Security.certificateError', ({ eventId, requestURL }) => {
+    let local = false
+    try {
+      local = esDireccionLocal(new URL(requestURL).hostname)
+    } catch { /* url ilegible: se rechaza */ }
+    cdp.send('Security.handleCertificateError', { eventId, action: local ? 'continue' : 'cancel' }).catch(() => undefined)
+  })
+  await cdp.send('Security.enable')
+  await cdp.send('Security.setOverrideCertificateErrors', { override: true })
+}
 
 async function preparar(page) {
   const fijar = page.setViewportSize.bind(page)
@@ -67,6 +85,9 @@ async function preparar(page) {
 
 module.exports = {
   default: async ({ page }) => {
+    try {
+      await aceptarCertificadosLocales(page)
+    } catch { /* sin esto solo queda el aviso de certificado */ }
     try {
       // con tamaño fijo pedido en la configuración (o sin ventana) se respeta
       if (page.viewportSize() === null) await preparar(page)

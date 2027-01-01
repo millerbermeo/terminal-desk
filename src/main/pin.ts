@@ -188,6 +188,17 @@ export class PinLocal {
     })
   }
 
+  /** «Bloquear» desde la app abierta: pide el PIN otra vez. Sin PIN no hace nada (no habría con qué desbloquear). */
+  bloquear(): Promise<Resultado> {
+    return this.enCola(async () => {
+      const a = await this.leer()
+      if (!a) return { ok: false, mensaje: 'No tienes PIN.', estado: this.estadoDe(null) }
+      this.bloqueado = true
+      this.porContrasena = false
+      return { ok: true, estado: this.estadoDe(a) }
+    })
+  }
+
   /** Se entró con la contraseña de la cuenta (o con Google). Llamar con los datos de ESA cuenta ya en la carpeta. */
   abrir(): Promise<void> {
     return this.enCola(async () => {

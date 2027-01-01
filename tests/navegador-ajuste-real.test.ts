@@ -1,6 +1,9 @@
 // Prueba REAL (opt-in, abre una ventana): `ODESK_PW_REAL=1 pnpm exec vitest run tests/navegador-ajuste-real.test.ts`
 // browser_resize fija el tamaño mientras la IA trabaja; al acabar el turno o al cambiar la ventana, la página se adapta otra vez.
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { createServer as createServerHttps } from 'node:https'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,6 +24,10 @@ it.runIf(process.env.ODESK_PW_REAL === '1')('la página vuelve a adaptarse a la 
   const puertoWeb = (web.address() as { port: number }).port
   const dir = await mkdtemp(join(tmpdir(), 'pwajuste-'))
   const clave = `ajuste-${Date.now()}`
+  const [llave, cert] = [join(dir, 'k.pem'), join(dir, 'c.pem')]
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', llave, '-out', cert, '-days', '1', '-subj', '/CN=x'], { stdio: 'ignore' })
+  const segura = createServerHttps({ key: readFileSync(llave), cert: readFileSync(cert) }, (_req, res) => res.end('<!doctype html><title>segura</title>')).listen(0, '127.0.0.1')
+  await new Promise((r) => segura.once('listening', r))
   const s = await navegadorCompartido(conServidoresDeSerie({ servidores: {} }).servidores, clave, dir)
   const c = new Client({ name: 'prueba', version: '1' })
   await c.connect(new StdioClientTransport({ command: 'npx', args: s.playwright!.args, cwd: s.playwright!.cwd!, env: process.env as Record<string, string>, stderr: 'ignore' }))
@@ -46,6 +53,8 @@ it.runIf(process.env.ODESK_PW_REAL === '1')('la página vuelve a adaptarse a la 
     ws.close()
   }
   try {
+    // certificado autofirmado en red local: carga sin aviso
+    expect(await llamar('browser_navigate', { url: `https://127.0.0.1:${(segura.address() as { port: number }).port}/` })).toContain('segura')
     await llamar('browser_navigate', { url: `http://127.0.0.1:${puertoWeb}/` })
     await dormir(1500)
     const natural = await ancho()
@@ -74,5 +83,6 @@ it.runIf(process.env.ODESK_PW_REAL === '1')('la página vuelve a adaptarse a la 
   } finally {
     await c.close()
     web.close()
+    segura.close()
   }
 }, 120_000)

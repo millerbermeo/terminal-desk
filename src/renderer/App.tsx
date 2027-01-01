@@ -142,9 +142,11 @@ interface PropsApp {
   onCuenta: () => void
   /** El servidor rechazó el token: hay que volver a la pantalla de acceso. */
   onSesionPerdida: () => void
+  /** Bloquea la app hasta escribir el PIN. Solo llega si hay PIN configurado. */
+  onBloquear?: () => void
 }
 
-export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
+export function App({ email, onCuenta, onSesionPerdida, onBloquear }: PropsApp) {
   const [datos, setDatos] = useState<DatosProyectos>({ grupos: [], proyectos: [] })
   /** Ya llegó la lista de proyectos de este equipo (hasta entonces `datos` está vacío aunque haya proyectos). */
   const [proyectosCargados, setProyectosCargados] = useState(false)
@@ -488,7 +490,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
     agregar(id, 'Terminales', [nuevaTerminal('Terminal')])
   }, [agregar])
 
-  // «Duplicar»: pestañas extra dentro de la celda (terminal, asistente o archivos), hasta 3 duplicadas por tipo.
+  // Pestañas extra dentro de la celda (terminal, asistente o archivos).
   const sobrePestanas = useCallback(
     (ventanaId: string, termId: string, op: OperacionPestana): void =>
       cambiar(ventanaId, (v) => ({ ...v, terminales: v.terminales.map((t) => (t.id === termId ? reducirPestanas(t, op) : t)) })),
@@ -1023,6 +1025,7 @@ export function App({ email, onCuenta, onSesionPerdida }: PropsApp) {
         serviciosActivos={servicios.length}
         email={email}
         onCuenta={onCuenta}
+        onBloquear={onBloquear}
         onNotas={() => setNotasAbiertas(true)}
         pendientes={pendientes}
         avisosPorProyecto={avisosPorProyecto}

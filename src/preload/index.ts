@@ -112,7 +112,13 @@ const api: ApiCentro = {
     onCambio: (cb) => suscribir<null>(Canales.tareasCambio, () => cb())
   },
   git: {
-    operar: (op, entrada) => ipcRenderer.invoke(Canales.gitOperar, op, entrada)
+    operar: (op, entrada) => ipcRenderer.invoke(Canales.gitOperar, op, entrada),
+    vigilar: (proyectoId, activo) => ipcRenderer.invoke(Canales.gitVigilar, proyectoId, activo),
+    onCambios: (cb) => {
+      const oir = (_e: unknown, proyectoId: string): void => cb(proyectoId)
+      ipcRenderer.on(Canales.gitCambios, oir)
+      return () => void ipcRenderer.removeListener(Canales.gitCambios, oir)
+    }
   },
   historial: {
     operar: (op, entrada) => ipcRenderer.invoke(Canales.historialOperar, op, entrada)

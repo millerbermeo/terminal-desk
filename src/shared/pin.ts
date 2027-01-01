@@ -34,6 +34,7 @@ export type ResultadoPin =
 export interface OperacionesPin {
   estado: { entrada: Record<string, never>; salida: EstadoPin }
   desbloquear: { entrada: { pin: string }; salida: ResultadoPin }
+  bloquear: { entrada: Record<string, never>; salida: ResultadoPin }
   crear: { entrada: { pin: string }; salida: ResultadoPin }
   /** `actual` solo hace falta si `EstadoPin.pideActual`. */
   cambiar: { entrada: { actual?: string; nuevo: string }; salida: ResultadoPin }

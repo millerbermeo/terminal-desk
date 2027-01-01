@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type Ref } from 'react'
 import { MAX_FALLOS_PIN, limpiarPin, type EstadoPin } from '@shared/pin'
 import type { EstadoSesion } from '@shared/sesion'
-import { confirmar } from '../confirmar'
 
 /** Campo de 4 cifras (solo números, oculto). */
 export function CampoPin({ valor, onCambio, autoFocus, etiqueta, entrada }: { valor: string; onCambio: (v: string) => void; autoFocus?: boolean; etiqueta: string; entrada?: Ref<HTMLInputElement> }) {
@@ -37,6 +36,7 @@ export function DesbloqueoPin({ email, estado, onDesbloqueado, onSesion }: Props
   const [error, setError] = useState('')
   const [enviando, setEnviando] = useState(false)
   const [restantes, setRestantes] = useState(estado.restantes)
+  const [olvidado, setOlvidado] = useState(false)
   const campo = useRef<HTMLInputElement>(null)
 
   const enviar = async (valor: string): Promise<void> => {
@@ -60,14 +60,8 @@ export function DesbloqueoPin({ email, estado, onDesbloqueado, onSesion }: Props
     if (!enviando) campo.current?.focus()
   }, [enviando])
 
+  // La confirmación va dentro del propio formulario: con la app bloqueada a mano, nada de fuera de esta capa se puede pulsar.
   const olvido = async (): Promise<void> => {
-    const ok = await confirmar({
-      titulo: '¿Olvidaste el PIN?',
-      texto: 'Se cerrará la sesión en este equipo y entrarás con tu correo y tu contraseña. Después puedes quitar o cambiar el PIN en Cuenta sin escribir el actual.',
-      etiqueta: 'Cerrar sesión',
-      tono: 'aviso'
-    })
-    if (!ok) return
     setEnviando(true)
     try {
       onSesion(await window.api.sesion.cerrar())
@@ -118,9 +112,25 @@ export function DesbloqueoPin({ email, estado, onDesbloqueado, onSesion }: Props
             {enviando ? 'Comprobando…' : 'Desbloquear'}
           </button>
         </div>
-        <button type="button" className="enlace pin-olvido" disabled={enviando} onClick={() => void olvido()}>
-          ¿Olvidaste el PIN? Cierra sesión y entra con tu contraseña
-        </button>
+        {olvidado ? (
+          <>
+            <p className="modal-texto" role="alert">
+              Se cerrará la sesión en este equipo, se cerrarán las terminales abiertas y entrarás con tu correo y tu contraseña. Después puedes quitar o cambiar el PIN en Cuenta sin escribir el actual.
+            </p>
+            <div className="cfg-acciones">
+              <button type="button" disabled={enviando} onClick={() => setOlvidado(false)}>
+                Cancelar
+              </button>
+              <button type="button" className="peligro" disabled={enviando} onClick={() => void olvido()}>
+                Cerrar sesión
+              </button>
+            </div>
+          </>
+        ) : (
+          <button type="button" className="enlace pin-olvido" disabled={enviando} onClick={() => setOlvidado(true)}>
+            ¿Olvidaste el PIN? Cierra sesión y entra con tu contraseña
+          </button>
+        )}
       </form>
     </div>
   )

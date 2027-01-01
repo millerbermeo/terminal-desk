@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { EstadoSesion } from '@shared/sesion'
 import type { EstadoPin } from '@shared/pin'
@@ -59,10 +59,23 @@ const VentanaControlPc = () => (
   </div>
 )
 
+/** `<dialog>` modal: queda encima de todo (también de los portales) y el resto de la página no recibe foco ni clics. */
+function CapaBloqueo({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => ref.current?.showModal(), [])
+  return (
+    // Escape no la cierra; si el navegador la cierra igualmente (segundo Escape), se vuelve a abrir.
+    <dialog ref={ref} className="bloqueo" onCancel={(e) => e.preventDefault()} onClose={() => ref.current?.showModal()}>
+      {children}
+    </dialog>
+  )
+}
+
 /** Ventana principal: sin sesión en el servidor solo se ve el acceso; con sesión y PIN de inicio, primero el PIN; si no, la app. */
 function Raiz() {
   const [sesion, setSesion] = useState<EstadoSesion | null>(null)
   const [pin, setPin] = useState<EstadoPin | null>(null)
+  const [bloqueadaEnUso, setBloqueadaEnUso] = useState(false)
   const [cuenta, setCuenta] = useState(false)
   const [agregando, setAgregando] = useState(false) // acceso para añadir otra cuenta sin cerrar la actual
   const [fallo, setFallo] = useState(false)
@@ -87,6 +100,14 @@ function Raiz() {
     })
   }, [aplicar])
   useEffect(refrescar, [refrescar])
+  // En «Cuenta» se puede activar o quitar el PIN: al cerrarla se vuelve a mirar, para mostrar u ocultar «Bloquear».
+  useEffect(() => {
+    if (!cuenta && sesion?.activa) void window.api.sesion.pin('estado', {}).then(setPin, () => undefined)
+  }, [cuenta, sesion])
+  const bloquear = (): void => void window.api.sesion.pin('bloquear', {}).then((r) => {
+    if (r.ok) setBloqueadaEnUso(true)
+    setPin(r.estado)
+  }, () => undefined)
   useEffect(() => window.api.sesion.onPerdida(refrescar), [refrescar]) // el token venció: vuelve el acceso
 
   const cerrarSesion = async (todas: boolean): Promise<void> => {
@@ -126,7 +147,9 @@ function Raiz() {
   }
   const conSesion = (e: EstadoSesion): void => void aplicar(e)
   if (!sesion.activa) return <Acceso servidor={sesion.servidor} servidorPendiente={sesion.servidorPendiente} onEntrar={conSesion} onServidor={conSesion} />
-  if (pin?.bloqueado) return <DesbloqueoPin email={sesion.email} estado={pin} onDesbloqueado={setPin} onSesion={conSesion} />
+  const desbloqueo = pin?.bloqueado && <DesbloqueoPin email={sesion.email} estado={pin} onDesbloqueado={(p) => (setBloqueadaEnUso(false), setPin(p))} onSesion={(s) => (setBloqueadaEnUso(false), conSesion(s))} />
+  // Al arrancar bloqueada no se monta nada; bloqueada a mano, la app sigue montada debajo (las terminales no se cierran).
+  if (desbloqueo && !bloqueadaEnUso) return desbloqueo
   if (agregando)
     return (
       <Acceso
@@ -138,7 +161,8 @@ function Raiz() {
     )
   return (
     <>
-      <App key={sesion.email} email={sesion.email} onCuenta={() => setCuenta(true)} onSesionPerdida={refrescar} />
+      <App key={sesion.email} email={sesion.email} onCuenta={() => setCuenta(true)} onSesionPerdida={refrescar} onBloquear={pin?.configurado ? bloquear : undefined} />
+      {desbloqueo && <CapaBloqueo>{desbloqueo}</CapaBloqueo>}
       {cuenta && (
         <Cuenta
           email={sesion.email}
